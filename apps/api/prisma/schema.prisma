@@ -16,15 +16,130 @@ enum AccountRole {
   ADMIN
 }
 
-// Baseline user identity record linking Firebase Auth UID to AeroPool role.
-// Additional domain models will be added incrementally per feature scope.
+enum VerificationStatus {
+  PENDING
+  VERIFIED
+  REJECTED
+}
+
+enum IdentityDocumentType {
+  PASSPORT
+  AADHAAR_REDACTED
+  PAN
+  DRIVING_LICENSE
+  NATIONAL_ID
+}
+
 model User {
   id          String      @id @default(cuid())
   firebaseUid String      @unique
+  phone       String      @unique
   email       String?     @unique
-  phone       String?     @unique
+  fullName    String?
   role        AccountRole @default(PASSENGER)
-  isVerified  Boolean     @default(false)
+  isActive    Boolean     @default(true)
   createdAt   DateTime    @default(now())
   updatedAt   DateTime    @updatedAt
+
+  sessions           Session[]
+  passengerProfile   PassengerProfile?
+  driverProfile      DriverProfile?
+  reviewedPassengers PassengerVerification[]      @relation("PassengerReviewedBy")
+  reviewedDrivers    DriverDocumentVerification[] @relation("DriverReviewedBy")
+}
+
+model Session {
+  id        String    @id @default(cuid())
+  userId    String
+  tokenHash String    @unique
+  expiresAt DateTime
+  revokedAt DateTime?
+  ipAddress String?
+  userAgent String?
+  createdAt DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+model PassengerProfile {
+  id                    String   @id @default(cuid())
+  userId                String   @unique
+  emergencyContactName  String?
+  emergencyContactPhone String?
+  preferredTerminal     String?
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+
+  user         User                   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  verification PassengerVerification?
+}
+
+model PassengerVerification {
+  id                 String                @id @default(cuid())
+  passengerProfileId String                @unique
+  status             VerificationStatus    @default(PENDING)
+  documentType       IdentityDocumentType?
+  documentReference  String?
+  rejectionReason    String?
+  submittedAt        DateTime              @default(now())
+  reviewedAt         DateTime?
+  reviewedById       String?
+  updatedAt          DateTime              @updatedAt
+
+  passengerProfile PassengerProfile @relation(fields: [passengerProfileId], references: [id], onDelete: Cascade)
+  reviewedBy       User?            @relation("PassengerReviewedBy", fields: [reviewedById], references: [id], onDelete: SetNull)
+
+  @@index([status])
+}
+
+model DriverProfile {
+  id                 String   @id @default(cuid())
+  userId             String   @unique
+  vehicleMakeModel   String
+  vehiclePlateNumber String   @unique
+  seatCapacity       Int      @default(3)
+  luggageCapacity    Int      @default(3)
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  user         User                        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  verification DriverDocumentVerification?
+}
+
+model DriverDocumentVerification {
+  id                  String             @id @default(cuid())
+  driverProfileId     String             @unique
+  status              VerificationStatus @default(PENDING)
+  licenseNumber       String
+  licenseExpiryDate   DateTime
+  rcNumber            String
+  commercialPermitRef String?
+  rejectionReason     String?
+  submittedAt         DateTime           @default(now())
+  reviewedAt          DateTime?
+  reviewedById        String?
+  updatedAt           DateTime           @updatedAt
+
+  driverProfile DriverProfile @relation(fields: [driverProfileId], references: [id], onDelete: Cascade)
+  reviewedBy    User?         @relation("DriverReviewedBy", fields: [reviewedById], references: [id], onDelete: SetNull)
+
+  @@index([status])
+}
+
+// Foundational PostGIS spatial anchor table for Mumbai Airport (BOM) terminals
+// and upcoming geospatial route/drop-off corridor matching.
+model AirportZone {
+  id           String                                 @id @default(cuid())
+  airportCode  String
+  terminalCode String
+  name         String
+  latitude     Float
+  longitude    Float
+  location     Unsupported("geography(Point, 4326)")?
+  createdAt    DateTime                               @default(now())
+
+  @@unique([airportCode, terminalCode])
 }

@@ -1,5 +1,6 @@
 import { MUMBAI_AIRPORT } from "@aeropool/shared";
 import { CarFront, PlaneLanding, ShieldCheck, Users } from "lucide-react";
+import Link from "next/link";
 import { Badge } from "@/components/ui/badge";
 import {
   Card,
@@ -14,32 +15,32 @@ const ACCOUNT_PORTALS = [
   {
     role: "PASSENGER",
     title: "Passenger Portal",
+    href: "/passenger",
     description:
-      "Flight-aware matching, seat & luggage capacity booking, transparent split fares, and live safety tracking.",
+      "Verified passenger identity onboarding, BOM terminal preference, and upcoming flight-aware ride pooling.",
     icon: Users,
-    status: "Architecture Scaffolded",
   },
   {
     role: "DRIVER",
     title: "Driver Console",
+    href: "/driver",
     description:
-      "Terminal pickup allocation, multi-destination route guidance, delay waiting updates, and predictable payouts.",
+      "Driver license, RC, and vehicle capacity verification with terminal pickup readiness.",
     icon: CarFront,
-    status: "Architecture Scaffolded",
   },
   {
     role: "ADMIN",
     title: "Administrator Ops",
+    href: "/admin",
     description:
-      "Passenger & driver verification, BOM terminal bay oversight, commission rules, and refund governance.",
+      "Provisioned administrator governance for reviewing passenger and driver verification queues.",
     icon: ShieldCheck,
-    status: "Architecture Scaffolded",
   },
 ] as const;
 
 export default function HomePage() {
   return (
-    <main className="mx-auto flex min-h-screen max-w-5xl flex-col justify-between px-4 py-10 sm:px-6 lg:px-8">
+    <main className="mx-auto flex min-h-[calc(100vh-57px)] max-w-5xl flex-col justify-between px-4 py-8 sm:px-6 lg:px-8">
       <div className="space-y-8">
         <header className="space-y-4">
           <div className="flex flex-wrap items-center gap-2">
@@ -47,7 +48,7 @@ export default function HomePage() {
             <Badge variant="secondary">
               Initial Hub: {MUMBAI_AIRPORT.iataCode} ({MUMBAI_AIRPORT.city})
             </Badge>
-            <Badge variant="outline">Client Mode: {webEnv.appMode}</Badge>
+            <Badge variant="outline">Auth Mode: {webEnv.appMode}</Badge>
           </div>
           <h1 className="text-3xl font-bold tracking-tight sm:text-4xl">
             Flight-Aware Shared Airport Mobility
@@ -58,6 +59,20 @@ export default function HomePage() {
             share premium cabs, lower individual fares, and deliver predictable driver
             earnings.
           </p>
+          <div className="flex flex-wrap gap-3 pt-1">
+            <Link
+              href="/login"
+              className="inline-flex h-10 items-center rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground hover:opacity-90"
+            >
+              Sign In with Phone OTP
+            </Link>
+            <Link
+              href="/register"
+              className="inline-flex h-10 items-center rounded-md border border-border bg-card px-4 text-sm font-medium text-foreground hover:bg-secondary"
+            >
+              Register Passenger / Driver
+            </Link>
+          </div>
         </header>
 
         <section className="grid gap-4 md:grid-cols-2">
@@ -83,7 +98,7 @@ export default function HomePage() {
 
         <section className="space-y-3">
           <h2 className="text-lg font-semibold tracking-tight">
-            Account Portals (Modular Monolith Baseline)
+            Role-Protected Account Portals
           </h2>
           <div className="grid gap-4 md:grid-cols-3">
             {ACCOUNT_PORTALS.map((portal) => {
@@ -99,9 +114,12 @@ export default function HomePage() {
                     <CardDescription>{portal.description}</CardDescription>
                   </CardHeader>
                   <CardContent>
-                    <span className="text-xs font-medium text-muted-foreground">
-                      Status: {portal.status}
-                    </span>
+                    <Link
+                      href={portal.href}
+                      className="text-xs font-semibold text-primary hover:underline"
+                    >
+                      Open {portal.title} →
+                    </Link>
                   </CardContent>
                 </Card>
               );

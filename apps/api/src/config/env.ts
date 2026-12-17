@@ -10,6 +10,14 @@ const EnvSchema = z.object({
   DATABASE_URL: z.string().optional(),
   DIRECT_URL: z.string().optional(),
 
+  SESSION_COOKIE_NAME: z.string().min(1).default("aeropool_session"),
+  SESSION_TTL_HOURS: z.coerce.number().int().min(1).max(720).default(168),
+  AUTH_RATE_LIMIT_WINDOW_MS: z.coerce.number().int().min(1000).default(900_000),
+  AUTH_RATE_LIMIT_MAX_ATTEMPTS: z.coerce.number().int().min(1).max(1000).default(10),
+
+  ADMIN_PROVISIONING_SECRET: z.string().optional(),
+  PROVISIONED_ADMIN_PHONES: z.string().optional(),
+
   AUTH_PROVIDER_MODE: z.enum(["mock", "live"]).default("mock"),
   MAPS_PROVIDER_MODE: z.enum(["mock", "live"]).default("mock"),
   FLIGHT_PROVIDER_MODE: z.enum(["mock", "sandbox", "live"]).default("mock"),
@@ -36,6 +44,7 @@ const EnvSchema = z.object({
 });
 
 export type AppEnv = z.infer<typeof EnvSchema> & {
+  provisionedAdminPhones: string[];
   integrations: IntegrationStatusMap;
 };
 
@@ -59,10 +68,27 @@ function assertRequiredKeys(
 
 /**
  * Parses and validates backend environment configuration, failing fast when
- * non-mock external integrations are enabled without required credentials.
+ * non-mock external integrations are enabled without required credentials or
+ * when mock auth is configured in production.
  */
 export function loadEnv(source: Record<string, string | undefined> = process.env): AppEnv {
   const parsed = EnvSchema.parse(source);
+
+  if (parsed.NODE_ENV === "production" && parsed.AUTH_PROVIDER_MODE === "mock") {
+    throw new Error(
+      "Invalid configuration: AUTH_PROVIDER_MODE cannot be \"mock\" when NODE_ENV=production.",
+    );
+  }
+
+  if (
+    parsed.ADMIN_PROVISIONING_SECRET &&
+    parsed.ADMIN_PROVISIONING_SECRET.trim().length > 0 &&
+    parsed.ADMIN_PROVISIONING_SECRET.trim().length < 16
+  ) {
+    throw new Error(
+      "Invalid configuration: ADMIN_PROVISIONING_SECRET must be at least 16 characters when set.",
+    );
+  }
 
   assertRequiredKeys(source, "AUTH_PROVIDER_MODE", parsed.AUTH_PROVIDER_MODE, [
     "FIREBASE_PROJECT_ID",
@@ -89,8 +115,14 @@ export function loadEnv(source: Record<string, string | undefined> = process.env
     "RAZORPAY_KEY_SECRET",
   ]);
 
+  const provisionedAdminPhones = (parsed.PROVISIONED_ADMIN_PHONES ?? "")
+    .split(",")
+    .map((entry) => entry.trim())
+    .filter((entry) => entry.length > 0);
+
   return {
     ...parsed,
+    provisionedAdminPhones,
     integrations: {
       auth: parsed.AUTH_PROVIDER_MODE,
       maps: parsed.MAPS_PROVIDER_MODE,

@@ -3,23 +3,22 @@
 Last Updated: 2026-12-17
 
 ## Completed
-- Initialized npm workspaces modular monolith (`apps/web`, `apps/api`, `packages/shared`).
-- Created Git configuration (`.gitignore`, `.gitattributes`, `.editorconfig`) and `tsconfig.base.json`.
-- Created permanent engineering rules (`AGENTS.md`), repository `README.md`, and environment templates (`.env.example`, `apps/api/.env.example`, `apps/web/.env.example`) with explicit `mock` / `sandbox` / `live` mode separation.
-- Set up `@aeropool/shared` with Mumbai Airport (`BOM`) Terminal 1/2 constants, `AccountRole` (`PASSENGER`, `DRIVER`, `ADMIN`), integration mode types, and unit tests.
-- Set up `@aeropool/api` modular monolith skeleton with Express, Socket.IO scaffolding, Zod env validation, domain module directories, Prisma + PostgreSQL/PostGIS baseline schema, `/api/v1/health` endpoint, and targeted tests.
-- Set up `@aeropool/web` Next.js App Router frontend with Tailwind CSS, shadcn/ui primitives, PWA `manifest.ts`, and architectural status landing page.
+- Initialized npm workspaces modular monolith (`apps/web`, `apps/api`, `packages/shared`) with Git config, `AGENTS.md`, `README.md`, and `.env.example` templates.
+- Configured PostgreSQL + PostGIS Prisma schema (`User`, `Session`, `PassengerProfile`, `PassengerVerification`, `DriverProfile`, `DriverDocumentVerification`, `AirportZone`), initial SQL migration (`20261217000000_init_foundation_auth`), and development-only seed (`prisma/seed.ts`).
+- Implemented Firebase Phone OTP authentication (`firebase-admin` live verifier + explicit `mock` OTP flow blocked in production), `HttpOnly` SHA-256 hashed server sessions, logout, session expiration, and configurable login rate limiting.
+- Implemented Passenger and Driver registration with explicit `PENDING` / `VERIFIED` / `REJECTED` verification status models (enforcing that mock or unreviewed identities are never marked `VERIFIED`).
+- Restricted Administrator creation to authorized server provisioning (`X-Admin-Provision-Secret` or `PROVISIONED_ADMIN_PHONES`), blocking public admin self-registration (`403`).
+- Enforced server-side RBAC middleware and protected `/passenger`, `/driver`, and `/admin` dashboards with responsive navigation, `/login`, `/register`, and `/unauthorized` UI.
+- Verified with unit & HTTP integration tests covering shared schemas, auth, RBAC, invalid/expired sessions, logout, rate limiting, and route-protection logic.
 
 ## Pending Work
-1. Database core schema & PostGIS migrations + Firebase Auth RBAC (`Passenger`, `Driver`, `Administrator`).
-2. Passenger verification & profile management (including emergency/safety contacts).
-3. FlightAware AeroAPI integration + flight delay & smart waiting handling.
-4. Flight-aware & cross-flight passenger matching + seat/luggage capacity constraints.
-5. Google Maps multi-destination route optimization & PostGIS corridor matching.
-6. Intelligent individual fare splitting & platform commission calculation.
-7. Driver allocation, ride lifecycle management & Socket.IO live tracking + safety.
-8. Razorpay payments, captures, driver payouts & refunds.
-9. Firebase Cloud Messaging push alerts & Admin operations dashboard for `BOM`.
+1. FlightAware AeroAPI integration + flight delay & smart waiting handling.
+2. Flight-aware & cross-flight passenger matching + seat/luggage capacity constraints.
+3. Google Maps multi-destination route optimization & PostGIS corridor matching.
+4. Intelligent individual fare splitting & platform commission calculation.
+5. Driver allocation, ride lifecycle management & Socket.IO live tracking + safety.
+6. Razorpay payments, captures, driver payouts & refunds.
+7. Firebase Cloud Messaging push alerts & Admin BOM operations controls.
 
 ## Blockers
-- External service credentials (PostgreSQL/PostGIS instance, Firebase, Google Maps, FlightAware AeroAPI, Razorpay) are not yet provisioned in local `.env`. The platform explicitly defaults to `mock` provider mode flags until live/sandbox credentials are supplied.
+- Local PostgreSQL/PostGIS instance and live Firebase/Google Maps/FlightAware/Razorpay credentials are not yet provisioned in `.env`; live database migration deployment (`npm run db:migrate`) and live SMS OTP verification require a running PostgreSQL+PostGIS server and Firebase project credentials.

@@ -8,7 +8,7 @@ export const DOMAIN_MODULES: readonly DomainModuleDescriptor[] = [
   {
     name: "auth",
     responsibility: "Firebase Auth token verification and Passenger/Driver/Admin RBAC",
-    status: "scaffolded",
+    status: "active",
   },
   {
     name: "users",

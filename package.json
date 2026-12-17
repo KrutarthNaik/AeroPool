@@ -1,0 +1,24 @@
+{
+  "name": "aeropool",
+  "version": "0.1.0",
+  "private": true,
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "dev:web": "npm run dev -w @aeropool/web",
+    "dev:api": "npm run dev -w @aeropool/api",
+    "build": "npm run build -w @aeropool/shared && npm run build -w @aeropool/api && npm run build -w @aeropool/web",
+    "typecheck": "npm run typecheck -w @aeropool/shared && npm run typecheck -w @aeropool/api && npm run typecheck -w @aeropool/web",
+    "lint": "npm run lint -w @aeropool/shared && npm run lint -w @aeropool/api && npm run lint -w @aeropool/web",
+    "test": "npm run test -w @aeropool/shared && npm run test -w @aeropool/api",
+    "db:generate": "npm run db:generate -w @aeropool/api"
+  },
+  "devDependencies": {
+    "typescript": "^5.7.3"
+  }
+}

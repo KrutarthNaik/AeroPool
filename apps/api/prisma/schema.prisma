@@ -1,0 +1,30 @@
+generator client {
+  provider        = "prisma-client-js"
+  previewFeatures = ["postgresqlExtensions"]
+}
+
+datasource db {
+  provider   = "postgresql"
+  url        = env("DATABASE_URL")
+  directUrl  = env("DIRECT_URL")
+  extensions = [postgis]
+}
+
+enum AccountRole {
+  PASSENGER
+  DRIVER
+  ADMIN
+}
+
+// Baseline user identity record linking Firebase Auth UID to AeroPool role.
+// Additional domain models will be added incrementally per feature scope.
+model User {
+  id          String      @id @default(cuid())
+  firebaseUid String      @unique
+  email       String?     @unique
+  phone       String?     @unique
+  role        AccountRole @default(PASSENGER)
+  isVerified  Boolean     @default(false)
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
+}

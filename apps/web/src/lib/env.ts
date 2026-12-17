@@ -1,0 +1,7 @@
+export const webEnv = {
+  appUrl: process.env.NEXT_PUBLIC_APP_URL ?? "http://localhost:3000",
+  apiUrl: process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000/api/v1",
+  wsUrl: process.env.NEXT_PUBLIC_WS_URL ?? "http://localhost:4000",
+  defaultAirportCode: process.env.NEXT_PUBLIC_DEFAULT_AIRPORT_CODE ?? "BOM",
+  appMode: process.env.NEXT_PUBLIC_APP_MODE ?? "mock",
+} as const;

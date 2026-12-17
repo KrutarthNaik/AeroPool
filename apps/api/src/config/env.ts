@@ -1,0 +1,102 @@
+import { z } from "zod";
+import type { IntegrationStatusMap } from "@aeropool/shared";
+
+const EnvSchema = z.object({
+  NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
+  API_PORT: z.coerce.number().int().min(1).max(65535).default(4000),
+  CORS_ORIGIN: z.string().min(1).default("http://localhost:3000"),
+  DEFAULT_AIRPORT_CODE: z.literal("BOM").default("BOM"),
+
+  DATABASE_URL: z.string().optional(),
+  DIRECT_URL: z.string().optional(),
+
+  AUTH_PROVIDER_MODE: z.enum(["mock", "live"]).default("mock"),
+  MAPS_PROVIDER_MODE: z.enum(["mock", "live"]).default("mock"),
+  FLIGHT_PROVIDER_MODE: z.enum(["mock", "sandbox", "live"]).default("mock"),
+  PAYMENT_PROVIDER_MODE: z.enum(["mock", "sandbox", "live"]).default("mock"),
+  FCM_PROVIDER_MODE: z.enum(["mock", "live"]).default("mock"),
+
+  FIREBASE_PROJECT_ID: z.string().optional(),
+  FIREBASE_CLIENT_EMAIL: z.string().optional(),
+  FIREBASE_PRIVATE_KEY: z.string().optional(),
+
+  GOOGLE_MAPS_SERVER_API_KEY: z.string().optional(),
+
+  FLIGHTAWARE_API_KEY: z.string().optional(),
+  FLIGHTAWARE_BASE_URL: z
+    .string()
+    .url()
+    .default("https://aeroapi.flightaware.com/aeroapi"),
+
+  RAZORPAY_KEY_ID: z.string().optional(),
+  RAZORPAY_KEY_SECRET: z.string().optional(),
+  RAZORPAY_WEBHOOK_SECRET: z.string().optional(),
+
+  PLATFORM_COMMISSION_BPS: z.coerce.number().int().min(0).max(5000).default(1500),
+});
+
+export type AppEnv = z.infer<typeof EnvSchema> & {
+  integrations: IntegrationStatusMap;
+};
+
+function assertRequiredKeys(
+  raw: Record<string, string | undefined>,
+  modeLabel: string,
+  modeValue: string,
+  requiredKeys: readonly string[],
+): void {
+  if (modeValue === "mock") {
+    return;
+  }
+
+  const missing = requiredKeys.filter((key) => !raw[key]?.trim());
+  if (missing.length > 0) {
+    throw new Error(
+      `Invalid configuration: ${modeLabel} is set to "${modeValue}" but missing required environment variables: ${missing.join(", ")}`,
+    );
+  }
+}
+
+/**
+ * Parses and validates backend environment configuration, failing fast when
+ * non-mock external integrations are enabled without required credentials.
+ */
+export function loadEnv(source: Record<string, string | undefined> = process.env): AppEnv {
+  const parsed = EnvSchema.parse(source);
+
+  assertRequiredKeys(source, "AUTH_PROVIDER_MODE", parsed.AUTH_PROVIDER_MODE, [
+    "FIREBASE_PROJECT_ID",
+    "FIREBASE_CLIENT_EMAIL",
+    "FIREBASE_PRIVATE_KEY",
+  ]);
+
+  assertRequiredKeys(source, "FCM_PROVIDER_MODE", parsed.FCM_PROVIDER_MODE, [
+    "FIREBASE_PROJECT_ID",
+    "FIREBASE_CLIENT_EMAIL",
+    "FIREBASE_PRIVATE_KEY",
+  ]);
+
+  assertRequiredKeys(source, "MAPS_PROVIDER_MODE", parsed.MAPS_PROVIDER_MODE, [
+    "GOOGLE_MAPS_SERVER_API_KEY",
+  ]);
+
+  assertRequiredKeys(source, "FLIGHT_PROVIDER_MODE", parsed.FLIGHT_PROVIDER_MODE, [
+    "FLIGHTAWARE_API_KEY",
+  ]);
+
+  assertRequiredKeys(source, "PAYMENT_PROVIDER_MODE", parsed.PAYMENT_PROVIDER_MODE, [
+    "RAZORPAY_KEY_ID",
+    "RAZORPAY_KEY_SECRET",
+  ]);
+
+  return {
+    ...parsed,
+    integrations: {
+      auth: parsed.AUTH_PROVIDER_MODE,
+      maps: parsed.MAPS_PROVIDER_MODE,
+      flightAware: parsed.FLIGHT_PROVIDER_MODE,
+      razorpay: parsed.PAYMENT_PROVIDER_MODE,
+      fcm: parsed.FCM_PROVIDER_MODE,
+    },
+  };
+}

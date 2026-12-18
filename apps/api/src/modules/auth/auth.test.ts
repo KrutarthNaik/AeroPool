@@ -110,6 +110,57 @@ describe("@aeropool/api Clerk authentication, RBAC & verification", () => {
     });
     assert.equal(regRes.status, 201);
 
+    // Retrying registration for the same Clerk user + same role is idempotent (200)
+    const retryRes = await fetch(`${baseUrl}/auth/register/passenger`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({
+        fullName: "Asha Mehta",
+        phone: "+919820000001",
+        preferredTerminal: "T2",
+        documentType: "PASSPORT",
+        documentReference: "Z9988776",
+      }),
+    });
+    assert.equal(retryRes.status, 200);
+
+    // Cross-role switch attempt is rejected with 409 ROLE_ALREADY_ASSIGNED
+    const crossRoleRes = await fetch(`${baseUrl}/auth/register/driver`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({
+        fullName: "Asha Mehta",
+        vehicleMakeModel: "Toyota Innova",
+        vehiclePlateNumber: "MH02ZZ9999",
+        licenseNumber: "MH02-2020-9999999",
+        licenseExpiryDate: "2031-05-01",
+        rcNumber: "RC99999999",
+      }),
+    });
+    assert.equal(crossRoleRes.status, 409);
+
+    // Another user claiming the same phone number receives 409 CONFLICT
+    const dupPhoneRes = await fetch(`${baseUrl}/auth/register/passenger`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: "Bearer mock-clerk:user_pass_dup:dup@example.com",
+      },
+      body: JSON.stringify({
+        fullName: "Duplicate Phone",
+        phone: "+919820000001",
+        documentType: "PASSPORT",
+        documentReference: "Z0000001",
+      }),
+    });
+    assert.equal(dupPhoneRes.status, 409);
+
     const dashRes = await fetch(`${baseUrl}/passenger/dashboard`, {
       headers: { Authorization: `Bearer ${token}` },
     });

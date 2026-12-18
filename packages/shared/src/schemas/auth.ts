@@ -18,7 +18,39 @@ export const IdentityDocumentTypeSchema = z.enum(IDENTITY_DOCUMENT_TYPES);
 export const E164PhoneSchema = z
   .string()
   .trim()
-  .regex(/^\+[1-9]\d{7,14}$/, "Phone number must be in E.164 format (e.g. +919876543210)");
+  .transform((val) => val.replace(/[\s-]+/g, ""))
+  .refine(
+    (val) => /^\+[1-9]\d{7,14}$/.test(val),
+    "Phone number must be in E.164 format (e.g. +919876543210)",
+  );
+
+const OptionalBlank = z.literal("").transform(() => undefined);
+const OptionalTrimmedString = (min: number, max: number) =>
+  z.union([OptionalBlank, z.string().trim().min(min).max(max)]).optional();
+const OptionalEmailSchema = z.union([OptionalBlank, z.string().trim().email()]).optional();
+const OptionalPhoneSchema = z.union([OptionalBlank, E164PhoneSchema]).optional();
+
+function isRawTwelveDigitAadhaar(reference: string): boolean {
+  const compact = reference.replace(/[\s-]+/g, "");
+  return /^\d{12}$/.test(compact);
+}
+
+function validateDocumentReference(
+  data: { documentType: IdentityDocumentType; documentReference: string },
+  ctx: z.RefinementCtx,
+): void {
+  if (
+    data.documentType === "AADHAAR_REDACTED" &&
+    isRawTwelveDigitAadhaar(data.documentReference)
+  ) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["documentReference"],
+      message:
+        "Do not enter a full 12-digit Aadhaar number. Provide a masked reference (e.g. XXXX-XXXX-1234).",
+    });
+  }
+}
 
 export const TerminalCodeSchema = z.enum(["T1", "T2"]);
 export type TerminalCode = z.infer<typeof TerminalCodeSchema>;
@@ -26,10 +58,10 @@ export type TerminalCode = z.infer<typeof TerminalCodeSchema>;
 export const RegisterPassengerSchema = z
   .object({
     fullName: z.string().trim().min(2).max(100),
-    email: z.string().trim().email().optional().or(z.literal("")),
-    phone: E164PhoneSchema.optional().or(z.literal("")),
-    emergencyContactName: z.string().trim().min(2).max(100).optional().or(z.literal("")),
-    emergencyContactPhone: E164PhoneSchema.optional().or(z.literal("")),
+    email: OptionalEmailSchema,
+    phone: OptionalPhoneSchema,
+    emergencyContactName: OptionalTrimmedString(2, 100),
+    emergencyContactPhone: OptionalPhoneSchema,
     preferredTerminal: TerminalCodeSchema.optional(),
     documentType: IdentityDocumentTypeSchema,
     documentReference: z
@@ -38,13 +70,14 @@ export const RegisterPassengerSchema = z
       .min(4, "Document reference must be at least 4 characters")
       .max(64),
   })
-  .strict();
+  .strict()
+  .superRefine(validateDocumentReference);
 
 export const RegisterDriverSchema = z
   .object({
     fullName: z.string().trim().min(2).max(100),
-    email: z.string().trim().email().optional().or(z.literal("")),
-    phone: E164PhoneSchema.optional().or(z.literal("")),
+    email: OptionalEmailSchema,
+    phone: OptionalPhoneSchema,
     vehicleMakeModel: z.string().trim().min(2).max(80),
     vehiclePlateNumber: z
       .string()
@@ -60,7 +93,7 @@ export const RegisterDriverSchema = z
       "Valid license expiry date is required",
     ),
     rcNumber: z.string().trim().min(5).max(40),
-    commercialPermitRef: z.string().trim().max(60).optional().or(z.literal("")),
+    commercialPermitRef: OptionalTrimmedString(1, 60),
   })
   .strict();
 
@@ -69,7 +102,8 @@ export const UpdatePassengerVerificationSchema = z
     documentType: IdentityDocumentTypeSchema,
     documentReference: z.string().trim().min(4).max(64),
   })
-  .strict();
+  .strict()
+  .superRefine(validateDocumentReference);
 
 export const UpdateDriverVerificationSchema = z
   .object({
@@ -79,14 +113,14 @@ export const UpdateDriverVerificationSchema = z
       "Valid license expiry date is required",
     ),
     rcNumber: z.string().trim().min(5).max(40),
-    commercialPermitRef: z.string().trim().max(60).optional().or(z.literal("")),
+    commercialPermitRef: OptionalTrimmedString(1, 60),
   })
   .strict();
 
 export const ProvisionAdminSchema = z
   .object({
     fullName: z.string().trim().min(2).max(100),
-    email: z.string().trim().email().optional().or(z.literal("")),
+    email: OptionalEmailSchema,
   })
   .strict();
 

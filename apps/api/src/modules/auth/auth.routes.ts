@@ -3,6 +3,8 @@ import {
   ProvisionAdminSchema,
   RegisterDriverSchema,
   RegisterPassengerSchema,
+  type AccountRole,
+  type AuthUserDto,
   type SessionResponseDto,
 } from "@aeropool/shared";
 import { Router } from "express";
@@ -15,7 +17,7 @@ import {
 import { createRateLimiter } from "../../shared/middleware/rate-limiter.js";
 import { parseBody } from "../../shared/utils/validate.js";
 import type { AuthRepository } from "./auth.repository.js";
-import type { AuthIdentityResolver } from "./clerk-verifier.js";
+import type { AuthIdentityResolver, ClerkIdentity } from "./clerk-verifier.js";
 
 function timingSafeSecretEquals(provided: string | undefined, expected: string | undefined): boolean {
   if (!provided || !expected) return false;
@@ -36,6 +38,67 @@ export function createAuthRouter(
     maxAttempts: env.AUTH_RATE_LIMIT_MAX_ATTEMPTS,
     keyPrefix: "auth",
   });
+
+  function toSessionResponse(
+    identity: ClerkIdentity,
+    user: AuthUserDto | null,
+  ): SessionResponseDto {
+    return {
+      success: true,
+      authenticated: true,
+      needsRegistration: !user,
+      authMode: resolver.mode,
+      clerkUserId: identity.clerkUserId,
+      email: user?.email ?? identity.email,
+      fullName: user?.fullName ?? identity.fullName,
+      user,
+    };
+  }
+
+  async function assertUniqueContacts(
+    phone: string | undefined,
+    email: string | undefined,
+  ): Promise<void> {
+    if (phone) {
+      const phoneOwner = await repository.findUserByPhone(phone);
+      if (phoneOwner) {
+        throw new AppError(
+          "This phone number is already associated with another account.",
+          409,
+          "CONFLICT",
+        );
+      }
+    }
+
+    if (email) {
+      const emailOwner = await repository.findUserByEmail(email);
+      if (emailOwner) {
+        throw new AppError(
+          "This email address is already associated with another account.",
+          409,
+          "CONFLICT",
+        );
+      }
+    }
+  }
+
+  function handleExistingRegistration(
+    identity: ClerkIdentity,
+    existing: AuthUserDto,
+    expectedRole: AccountRole,
+  ): SessionResponseDto {
+    if (!existing.isActive) {
+      throw new AppError("Account has been disabled.", 403, "ACCOUNT_DISABLED");
+    }
+    if (existing.role !== expectedRole) {
+      throw new AppError(
+        `Account is already registered with role ${existing.role}.`,
+        409,
+        "ROLE_ALREADY_ASSIGNED",
+      );
+    }
+    return toSessionResponse(identity, existing);
+  }
 
   router.get("/me", requireClerkIdentity, async (req, res, next) => {
     try {
@@ -59,17 +122,7 @@ export function createAuthRouter(
         throw new AppError("Account has been disabled.", 403, "ACCOUNT_DISABLED");
       }
 
-      const payload: SessionResponseDto = {
-        success: true,
-        authenticated: true,
-        needsRegistration: !user,
-        authMode: resolver.mode,
-        clerkUserId: identity.clerkUserId,
-        email: user?.email ?? identity.email,
-        fullName: user?.fullName ?? identity.fullName,
-        user,
-      };
-      res.status(200).json(payload);
+      res.status(200).json(toSessionResponse(identity, user));
     } catch (error) {
       next(error);
     }
@@ -82,14 +135,19 @@ export function createAuthRouter(
 
       const existing = await resolveAndLinkUser(repository, identity);
       if (existing) {
-        throw new AppError("An account is already registered for this Clerk user.", 409, "CONFLICT");
+        res.status(200).json(handleExistingRegistration(identity, existing, "PASSENGER"));
+        return;
       }
+
+      const resolvedPhone = data.phone || identity.phone || undefined;
+      const resolvedEmail = data.email || identity.email || undefined;
+      await assertUniqueContacts(resolvedPhone, resolvedEmail);
 
       const user = await repository.createPassengerUser({
         clerkUserId: identity.clerkUserId,
-        phone: data.phone || identity.phone || undefined,
+        phone: resolvedPhone,
         fullName: data.fullName,
-        email: data.email || identity.email || undefined,
+        email: resolvedEmail,
         emergencyContactName: data.emergencyContactName || undefined,
         emergencyContactPhone: data.emergencyContactPhone || undefined,
         preferredTerminal: data.preferredTerminal,
@@ -97,17 +155,7 @@ export function createAuthRouter(
         documentReference: data.documentReference,
       });
 
-      const payload: SessionResponseDto = {
-        success: true,
-        authenticated: true,
-        needsRegistration: false,
-        authMode: resolver.mode,
-        clerkUserId: identity.clerkUserId,
-        email: user.email,
-        fullName: user.fullName,
-        user,
-      };
-      res.status(201).json(payload);
+      res.status(201).json(toSessionResponse(identity, user));
     } catch (error) {
       next(error);
     }
@@ -120,14 +168,19 @@ export function createAuthRouter(
 
       const existing = await resolveAndLinkUser(repository, identity);
       if (existing) {
-        throw new AppError("An account is already registered for this Clerk user.", 409, "CONFLICT");
+        res.status(200).json(handleExistingRegistration(identity, existing, "DRIVER"));
+        return;
       }
+
+      const resolvedPhone = data.phone || identity.phone || undefined;
+      const resolvedEmail = data.email || identity.email || undefined;
+      await assertUniqueContacts(resolvedPhone, resolvedEmail);
 
       const user = await repository.createDriverUser({
         clerkUserId: identity.clerkUserId,
-        phone: data.phone || identity.phone || undefined,
+        phone: resolvedPhone,
         fullName: data.fullName,
-        email: data.email || identity.email || undefined,
+        email: resolvedEmail,
         vehicleMakeModel: data.vehicleMakeModel,
         vehiclePlateNumber: data.vehiclePlateNumber,
         seatCapacity: data.seatCapacity,
@@ -138,17 +191,7 @@ export function createAuthRouter(
         commercialPermitRef: data.commercialPermitRef || undefined,
       });
 
-      const payload: SessionResponseDto = {
-        success: true,
-        authenticated: true,
-        needsRegistration: false,
-        authMode: resolver.mode,
-        clerkUserId: identity.clerkUserId,
-        email: user.email,
-        fullName: user.fullName,
-        user,
-      };
-      res.status(201).json(payload);
+      res.status(201).json(toSessionResponse(identity, user));
     } catch (error) {
       next(error);
     }
@@ -192,17 +235,7 @@ export function createAuthRouter(
         email: data.email || identity.email || undefined,
       });
 
-      const payload: SessionResponseDto = {
-        success: true,
-        authenticated: true,
-        needsRegistration: false,
-        authMode: resolver.mode,
-        clerkUserId: identity.clerkUserId,
-        email: user.email,
-        fullName: user.fullName,
-        user,
-      };
-      res.status(201).json(payload);
+      res.status(201).json(toSessionResponse(identity, user));
     } catch (error) {
       next(error);
     }

@@ -83,8 +83,14 @@ export default function RegisterPage() {
           router.replace(getDashboardPathForRole(me.user.role));
           return;
         }
-      } catch {
-        // User may still complete registration or see API error below
+      } catch (err) {
+        if (active) {
+          setError(
+            err instanceof Error
+              ? err.message
+              : "Unable to verify onboarding status with the backend API.",
+          );
+        }
       } finally {
         if (active) setCheckingExisting(false);
       }
@@ -287,9 +293,18 @@ export default function RegisterPage() {
                     <Input
                       value={documentReference}
                       onChange={(e) => setDocumentReference(e.target.value)}
-                      placeholder="e.g. Z1234567"
+                      placeholder={
+                        documentType === "AADHAAR_REDACTED"
+                          ? "XXXX-XXXX-1234"
+                          : "e.g. Z1234567"
+                      }
                       required
                     />
+                    {documentType === "AADHAAR_REDACTED" && (
+                      <p className="text-[11px] text-muted-foreground">
+                        Enter a masked reference only (e.g. XXXX-XXXX-1234), never a full 12-digit Aadhaar number.
+                      </p>
+                    )}
                   </div>
                   <div className="space-y-1">
                     <label className="text-xs font-medium">Preferred BOM Terminal</label>

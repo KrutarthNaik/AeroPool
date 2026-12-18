@@ -3,8 +3,10 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { describe, it } from "node:test";
 import type { ApiHealthResponse } from "@aeropool/shared";
+import type { Request, Response } from "express";
 import { createApp } from "../app.js";
 import { loadEnv } from "../config/env.js";
+import { errorHandler } from "../shared/middleware/error-handler.js";
 
 describe("@aeropool/api configuration and health endpoint", () => {
   it("defaults safely to mock integration modes when no external secrets are provided", () => {
@@ -49,6 +51,42 @@ describe("@aeropool/api configuration and health endpoint", () => {
         }),
       /CLERK_SECRET_KEY/,
     );
+  });
+
+  it("parses multi-origin CORS_ORIGIN values and maps Prisma errors to structured HTTP responses", () => {
+    const env = loadEnv({
+      NODE_ENV: "test",
+      CORS_ORIGIN: "http://localhost:3000, http://localhost:3001",
+    });
+    assert.deepEqual(env.corsOrigins, ["http://localhost:3000", "http://localhost:3001"]);
+
+    const runError = (err: unknown) => {
+      let status = 0;
+      let body: unknown = null;
+      const res = {
+        status(code: number) {
+          status = code;
+          return this;
+        },
+        json(payload: unknown) {
+          body = payload;
+        },
+      } as unknown as Response;
+      errorHandler(err, {} as Request, res, () => {});
+      return { status, body: body as { error: { code: string } } };
+    };
+
+    const conflict = runError({ code: "P2002", meta: { target: ["phone"] } });
+    assert.equal(conflict.status, 409);
+    assert.equal(conflict.body.error.code, "CONFLICT");
+
+    const dbDown = runError({ name: "PrismaClientInitializationError", code: "P1001" });
+    assert.equal(dbDown.status, 503);
+    assert.equal(dbDown.body.error.code, "DATABASE_UNAVAILABLE");
+
+    const schemaOutdated = runError({ code: "P2022" });
+    assert.equal(schemaOutdated.status, 503);
+    assert.equal(schemaOutdated.body.error.code, "DATABASE_SCHEMA_OUTDATED");
   });
 
   it("serves GET /api/v1/health with BOM airport and integration modes", async () => {

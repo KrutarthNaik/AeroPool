@@ -9,6 +9,7 @@ import {
   RegisterPassengerSchema,
   ReviewVerificationSchema,
   SUPPORTED_AIRPORTS,
+  UpdatePassengerVerificationSchema,
   VERIFICATION_STATUSES,
 } from "./index.js";
 
@@ -30,10 +31,41 @@ describe("@aeropool/shared constants and schemas", () => {
     assert.throws(() => AccountRoleSchema.parse("GUEST"));
   });
 
-  it("validates E.164 phone numbers and rejects malformed numbers", () => {
+  it("normalizes formatted E.164 phone numbers and rejects malformed numbers", () => {
     assert.equal(E164PhoneSchema.parse("+919876543210"), "+919876543210");
+    assert.equal(E164PhoneSchema.parse("+91 98765-43210"), "+919876543210");
     assert.throws(() => E164PhoneSchema.parse("9876543210"));
     assert.throws(() => E164PhoneSchema.parse("+01234567"));
+  });
+
+  it("rejects raw 12-digit Aadhaar numbers and accepts masked Aadhaar references", () => {
+    assert.throws(() =>
+      RegisterPassengerSchema.parse({
+        fullName: "Asha Mehta",
+        documentType: "AADHAAR_REDACTED",
+        documentReference: "1234 5678 9012",
+      }),
+    );
+
+    assert.throws(() =>
+      UpdatePassengerVerificationSchema.parse({
+        documentType: "AADHAAR_REDACTED",
+        documentReference: "123456789012",
+      }),
+    );
+
+    const valid = RegisterPassengerSchema.parse({
+      fullName: "Asha Mehta",
+      email: "",
+      phone: "",
+      emergencyContactName: "",
+      emergencyContactPhone: "",
+      documentType: "AADHAAR_REDACTED",
+      documentReference: "XXXX-XXXX-9012",
+    });
+    assert.equal(valid.documentReference, "XXXX-XXXX-9012");
+    assert.equal(valid.email, undefined);
+    assert.equal(valid.phone, undefined);
   });
 
   it("rejects extra fields such as role or status on public registration schemas", () => {
@@ -57,6 +89,20 @@ describe("@aeropool/shared constants and schemas", () => {
         status: "VERIFIED",
       }),
     );
+
+    const validDriver = RegisterDriverSchema.parse({
+      fullName: "Rohan Patil",
+      email: "",
+      phone: "",
+      vehicleMakeModel: "Toyota Innova Hycross",
+      vehiclePlateNumber: "mh02ab1234",
+      licenseNumber: "MH0220201234567",
+      licenseExpiryDate: "2030-01-01",
+      rcNumber: "RC99887766",
+      commercialPermitRef: "",
+    });
+    assert.equal(validDriver.vehiclePlateNumber, "MH02AB1234");
+    assert.equal(validDriver.commercialPermitRef, undefined);
   });
 
   it("requires a rejectionReason when verification status is REJECTED", () => {

@@ -36,10 +36,17 @@ export async function apiFetch<T>(path: string, init: ApiFetchOptions = {}): Pro
     | null;
 
   if (!response.ok) {
+    const fallbackMessage =
+      response.status >= 500 && !payload
+        ? `Backend API is unavailable (HTTP ${response.status}). Ensure the Express API server and database are running.`
+        : `Request failed (${response.status})`;
+    const fallbackCode =
+      response.status >= 500 && !payload ? "API_UNAVAILABLE" : "API_ERROR";
+
     throw new ApiClientError(
-      payload?.error?.message ?? `Request failed (${response.status})`,
+      payload?.error?.message ?? fallbackMessage,
       response.status,
-      payload?.error?.code ?? "API_ERROR",
+      payload?.error?.code ?? fallbackCode,
     );
   }
 

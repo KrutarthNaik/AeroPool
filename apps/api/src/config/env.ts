@@ -4,7 +4,7 @@ import type { IntegrationStatusMap } from "@aeropool/shared";
 const EnvSchema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
   API_PORT: z.coerce.number().int().min(1).max(65535).default(4000),
-  CORS_ORIGIN: z.string().min(1).default("http://localhost:3000"),
+  CORS_ORIGIN: z.string().min(1).default("http://localhost:3000,http://localhost:3001"),
   DEFAULT_AIRPORT_CODE: z.literal("BOM").default("BOM"),
 
   DATABASE_URL: z.string().optional(),
@@ -48,6 +48,7 @@ const EnvSchema = z.object({
 });
 
 export type AppEnv = z.infer<typeof EnvSchema> & {
+  corsOrigins: string[];
   provisionedAdminEmails: string[];
   provisionedAdminPhones: string[];
   integrations: IntegrationStatusMap;
@@ -125,6 +126,10 @@ export function loadEnv(source: Record<string, string | undefined> = process.env
     "RAZORPAY_KEY_SECRET",
   ]);
 
+  const corsOrigins = parsed.CORS_ORIGIN.split(",")
+    .map((entry) => entry.trim())
+    .filter((entry) => entry.length > 0);
+
   const provisionedAdminEmails = (parsed.PROVISIONED_ADMIN_EMAILS ?? "")
     .split(",")
     .map((entry) => entry.trim().toLowerCase())
@@ -137,6 +142,7 @@ export function loadEnv(source: Record<string, string | undefined> = process.env
 
   return {
     ...parsed,
+    corsOrigins,
     provisionedAdminEmails,
     provisionedAdminPhones,
     integrations: {

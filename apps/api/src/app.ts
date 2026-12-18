@@ -42,7 +42,7 @@ export function createApp(env: AppEnv, deps: AppDependencies = {}): Express {
   app.use(helmet());
   app.use(
     cors({
-      origin: env.CORS_ORIGIN,
+      origin: env.corsOrigins,
       credentials: true,
     }),
   );
@@ -52,7 +52,7 @@ export function createApp(env: AppEnv, deps: AppDependencies = {}): Express {
     app.use(
       clerkMiddleware({
         clerkClient: liveClerkClient,
-        authorizedParties: [env.CORS_ORIGIN],
+        authorizedParties: env.corsOrigins,
       }),
     );
   }

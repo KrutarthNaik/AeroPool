@@ -1,14 +1,17 @@
 import { ReviewVerificationSchema } from "@aeropool/shared";
 import { Router } from "express";
-import type { AppEnv } from "../../config/env.js";
 import { AppError } from "../../shared/errors/app-error.js";
 import { createAuthMiddleware } from "../../shared/middleware/auth.middleware.js";
 import { parseBody } from "../../shared/utils/validate.js";
 import type { AuthRepository } from "../auth/auth.repository.js";
+import type { AuthIdentityResolver } from "../auth/clerk-verifier.js";
 
-export function createAdminRouter(repository: AuthRepository, env: AppEnv): Router {
+export function createAdminRouter(
+  repository: AuthRepository,
+  resolver: AuthIdentityResolver,
+): Router {
   const router = Router();
-  const { requireAuth, requireRole } = createAuthMiddleware(repository, env);
+  const { requireAuth, requireRole } = createAuthMiddleware(repository, resolver);
 
   router.use(requireAuth, requireRole("ADMIN"));
 

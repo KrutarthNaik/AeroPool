@@ -12,10 +12,10 @@ import {
 import { fetchProtectedJson, requireServerRole } from "@/lib/server-auth";
 
 export default async function PassengerDashboardPage() {
-  const { user, cookieHeader } = await requireServerRole("PASSENGER");
+  const { user, token } = await requireServerRole("PASSENGER");
   const data = await fetchProtectedJson<PassengerDashboardDto>(
     "/passenger/dashboard",
-    cookieHeader,
+    token,
   );
 
   return (
@@ -24,7 +24,7 @@ export default async function PassengerDashboardPage() {
         <div>
           <h1 className="text-2xl font-bold tracking-tight">Passenger Dashboard</h1>
           <p className="text-sm text-muted-foreground">
-            {user.fullName ?? "Passenger"} • {user.phone}
+            {user.fullName ?? "Passenger"} • {user.email ?? user.phone ?? user.id}
           </p>
         </div>
         <div className="flex items-center gap-2">

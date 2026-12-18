@@ -11,10 +11,10 @@ import {
 import { fetchProtectedJson, requireServerRole } from "@/lib/server-auth";
 
 export default async function AdminDashboardPage() {
-  const { user, cookieHeader } = await requireServerRole("ADMIN");
+  const { user, token } = await requireServerRole("ADMIN");
   const data = await fetchProtectedJson<AdminDashboardDto>(
     "/admin/dashboard",
-    cookieHeader,
+    token,
   );
 
   return (
@@ -23,7 +23,7 @@ export default async function AdminDashboardPage() {
         <div>
           <h1 className="text-2xl font-bold tracking-tight">Administrator Operations</h1>
           <p className="text-sm text-muted-foreground">
-            {user.fullName ?? "Administrator"} • {user.phone}
+            {user.fullName ?? "Administrator"} • {user.email ?? user.phone ?? user.id}
           </p>
         </div>
         <Badge variant="outline">ADMIN</Badge>

@@ -3,15 +3,18 @@ import {
   type PassengerDashboardDto,
 } from "@aeropool/shared";
 import { Router } from "express";
-import type { AppEnv } from "../../config/env.js";
 import { AppError } from "../../shared/errors/app-error.js";
 import { createAuthMiddleware } from "../../shared/middleware/auth.middleware.js";
 import { parseBody } from "../../shared/utils/validate.js";
 import type { AuthRepository } from "../auth/auth.repository.js";
+import type { AuthIdentityResolver } from "../auth/clerk-verifier.js";
 
-export function createPassengerRouter(repository: AuthRepository, env: AppEnv): Router {
+export function createPassengerRouter(
+  repository: AuthRepository,
+  resolver: AuthIdentityResolver,
+): Router {
   const router = Router();
-  const { requireAuth, requireRole } = createAuthMiddleware(repository, env);
+  const { requireAuth, requireRole } = createAuthMiddleware(repository, resolver);
 
   router.use(requireAuth, requireRole("PASSENGER"));
 
@@ -24,7 +27,7 @@ export function createPassengerRouter(repository: AuthRepository, env: AppEnv): 
 
       const payload: PassengerDashboardDto = {
         success: true,
-        activeAirport: env.DEFAULT_AIRPORT_CODE,
+        activeAirport: "BOM",
         ...dashboard,
       };
       res.status(200).json(payload);
@@ -43,7 +46,7 @@ export function createPassengerRouter(repository: AuthRepository, env: AppEnv): 
       }
       res.status(200).json({
         success: true,
-        activeAirport: env.DEFAULT_AIRPORT_CODE,
+        activeAirport: "BOM",
         ...dashboard,
       });
     } catch (error) {

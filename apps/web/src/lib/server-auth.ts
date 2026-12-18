@@ -1,28 +1,45 @@
 import type { AccountRole, AuthUserDto, SessionResponseDto } from "@aeropool/shared";
-import { cookies } from "next/headers";
+import { auth } from "@clerk/nextjs/server";
 import { redirect } from "next/navigation";
 import { webEnv } from "./env";
 import { resolveRoleAccess } from "./route-guard";
 
 export async function getServerSession(): Promise<{
+  isSignedIn: boolean;
+  needsRegistration: boolean;
   user: AuthUserDto | null;
   statusCode: number;
   errorCode?: string;
-  cookieHeader: string | null;
+  token: string | null;
 }> {
-  const cookieStore = await cookies();
-  const sessionCookie = cookieStore.get(webEnv.sessionCookieName);
-
-  if (!sessionCookie?.value) {
-    return { user: null, statusCode: 401, errorCode: "AUTH_REQUIRED", cookieHeader: null };
+  const { userId, getToken } = await auth();
+  if (!userId) {
+    return {
+      isSignedIn: false,
+      needsRegistration: false,
+      user: null,
+      statusCode: 401,
+      errorCode: "AUTH_REQUIRED",
+      token: null,
+    };
   }
 
-  const cookieHeader = `${webEnv.sessionCookieName}=${encodeURIComponent(sessionCookie.value)}`;
+  const token = await getToken();
+  if (!token) {
+    return {
+      isSignedIn: false,
+      needsRegistration: false,
+      user: null,
+      statusCode: 401,
+      errorCode: "AUTH_REQUIRED",
+      token: null,
+    };
+  }
 
   try {
     const response = await fetch(`${webEnv.apiInternalUrl}/auth/me`, {
       method: "GET",
-      headers: { Cookie: cookieHeader },
+      headers: { Authorization: `Bearer ${token}` },
       cache: "no-store",
     });
 
@@ -30,30 +47,41 @@ export async function getServerSession(): Promise<{
       | (SessionResponseDto & { error?: { code?: string } })
       | null;
 
-    if (!response.ok || !data?.user) {
+    if (!response.ok || !data) {
       return {
+        isSignedIn: true,
+        needsRegistration: false,
         user: null,
         statusCode: response.status,
         errorCode: data?.error?.code,
-        cookieHeader: null,
+        token: null,
       };
     }
 
     return {
-      user: data.user,
+      isSignedIn: true,
+      needsRegistration: Boolean(data.needsRegistration),
+      user: data.user ?? null,
       statusCode: 200,
-      cookieHeader,
+      token,
     };
   } catch {
-    return { user: null, statusCode: 503, errorCode: "API_UNAVAILABLE", cookieHeader: null };
+    return {
+      isSignedIn: true,
+      needsRegistration: false,
+      user: null,
+      statusCode: 503,
+      errorCode: "API_UNAVAILABLE",
+      token: null,
+    };
   }
 }
 
-export async function fetchProtectedJson<T>(path: string, cookieHeader: string): Promise<T | null> {
+export async function fetchProtectedJson<T>(path: string, token: string): Promise<T | null> {
   try {
     const response = await fetch(`${webEnv.apiInternalUrl}${path}`, {
       method: "GET",
-      headers: { Cookie: cookieHeader },
+      headers: { Authorization: `Bearer ${token}` },
       cache: "no-store",
     });
     if (!response.ok) return null;
@@ -65,20 +93,14 @@ export async function fetchProtectedJson<T>(path: string, cookieHeader: string):
 
 export async function requireServerRole(requiredRole: AccountRole): Promise<{
   user: AuthUserDto;
-  cookieHeader: string;
+  token: string;
 }> {
-  const cookieStore = await cookies();
-  const hasCookie = Boolean(cookieStore.get(webEnv.sessionCookieName)?.value);
-
-  if (!hasCookie) {
-    redirect("/login?reason=auth_required");
-  }
-
   const session = await getServerSession();
   const decision = resolveRoleAccess({
-    hasSessionCookie: hasCookie,
+    isSignedIn: session.isSignedIn,
     meStatusCode: session.statusCode,
     meErrorCode: session.errorCode,
+    needsRegistration: session.needsRegistration,
     userRole: session.user?.role,
     requiredRole,
   });
@@ -89,6 +111,6 @@ export async function requireServerRole(requiredRole: AccountRole): Promise<{
 
   return {
     user: session.user!,
-    cookieHeader: session.cookieHeader!,
+    token: session.token!,
   };
 }

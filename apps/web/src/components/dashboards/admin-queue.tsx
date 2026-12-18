@@ -1,6 +1,7 @@
 "use client";
 
 import type { AdminVerificationQueueItem } from "@aeropool/shared";
+import { useAuth } from "@clerk/nextjs";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { VerificationBadge } from "@/components/auth/verification-badge";
@@ -16,6 +17,7 @@ export function AdminQueue({
   items: AdminVerificationQueueItem[];
 }) {
   const router = useRouter();
+  const { getToken } = useAuth();
   const [error, setError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
 
@@ -27,8 +29,10 @@ export function AdminQueue({
     setError(null);
     setBusyId(profileId);
     try {
+      const token = await getToken();
       await apiFetch(`/admin/verifications/${kind}/${profileId}`, {
         method: "PATCH",
+        token,
         body: JSON.stringify({ status, rejectionReason }),
       });
       router.refresh();
@@ -65,7 +69,7 @@ export function AdminQueue({
                   {item.isMockIdentity && <Badge variant="secondary">MOCK</Badge>}
                 </div>
                 <p className="text-xs text-muted-foreground">
-                  {item.phone} • {item.summary}
+                  {item.email ?? item.phone ?? item.userId} • {item.summary}
                 </p>
                 {item.rejectionReason && (
                   <p className="text-xs text-red-700">Reason: {item.rejectionReason}</p>

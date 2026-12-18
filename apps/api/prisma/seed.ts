@@ -42,10 +42,10 @@ async function main(): Promise<void> {
 
   // IMPORTANT: Mock/unreviewed identities are ALWAYS seeded as PENDING or REJECTED — never VERIFIED.
   await prisma.user.upsert({
-    where: { phone: "+919000000001" },
-    update: {},
+    where: { email: "passenger.dev@aeropool.local" },
+    update: { clerkUserId: "mock:clerk_passenger_1" },
     create: {
-      firebaseUid: "mock:+919000000001",
+      clerkUserId: "mock:clerk_passenger_1",
       phone: "+919000000001",
       email: "passenger.dev@aeropool.local",
       fullName: "Dev Passenger (Pending)",
@@ -68,10 +68,10 @@ async function main(): Promise<void> {
   });
 
   await prisma.user.upsert({
-    where: { phone: "+919000000002" },
-    update: {},
+    where: { email: "driver.dev@aeropool.local" },
+    update: { clerkUserId: "mock:clerk_driver_1" },
     create: {
-      firebaseUid: "mock:+919000000002",
+      clerkUserId: "mock:clerk_driver_1",
       phone: "+919000000002",
       email: "driver.dev@aeropool.local",
       fullName: "Dev Driver (Pending)",
@@ -97,10 +97,10 @@ async function main(): Promise<void> {
   });
 
   await prisma.user.upsert({
-    where: { phone: "+919000000003" },
-    update: {},
+    where: { email: "driver.rejected@aeropool.local" },
+    update: { clerkUserId: "mock:clerk_driver_rejected_1" },
     create: {
-      firebaseUid: "mock:+919000000003",
+      clerkUserId: "mock:clerk_driver_rejected_1",
       phone: "+919000000003",
       email: "driver.rejected@aeropool.local",
       fullName: "Dev Driver (Rejected)",
@@ -126,10 +126,10 @@ async function main(): Promise<void> {
   });
 
   await prisma.user.upsert({
-    where: { phone: "+919000000099" },
-    update: {},
+    where: { email: "admin.dev@aeropool.local" },
+    update: { clerkUserId: "mock:clerk_admin_1" },
     create: {
-      firebaseUid: "mock:+919000000099",
+      clerkUserId: "mock:clerk_admin_1",
       phone: "+919000000099",
       email: "admin.dev@aeropool.local",
       fullName: "Dev Provisioned Admin",

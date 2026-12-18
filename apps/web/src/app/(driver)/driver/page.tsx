@@ -12,10 +12,10 @@ import {
 import { fetchProtectedJson, requireServerRole } from "@/lib/server-auth";
 
 export default async function DriverDashboardPage() {
-  const { user, cookieHeader } = await requireServerRole("DRIVER");
+  const { user, token } = await requireServerRole("DRIVER");
   const data = await fetchProtectedJson<DriverDashboardDto>(
     "/driver/dashboard",
-    cookieHeader,
+    token,
   );
 
   return (
@@ -24,7 +24,7 @@ export default async function DriverDashboardPage() {
         <div>
           <h1 className="text-2xl font-bold tracking-tight">Driver Console</h1>
           <p className="text-sm text-muted-foreground">
-            {user.fullName ?? "Driver"} • {user.phone}
+            {user.fullName ?? "Driver"} • {user.email ?? user.phone ?? user.id}
           </p>
         </div>
         <div className="flex items-center gap-2">

@@ -61,16 +61,16 @@ export default function HomePage() {
           </p>
           <div className="flex flex-wrap gap-3 pt-1">
             <Link
-              href="/login"
+              href="/sign-in"
               className="inline-flex h-10 items-center rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground hover:opacity-90"
             >
-              Sign In with Phone OTP
+              Sign In (Email / Google)
             </Link>
             <Link
-              href="/register"
+              href="/sign-up"
               className="inline-flex h-10 items-center rounded-md border border-border bg-card px-4 text-sm font-medium text-foreground hover:bg-secondary"
             >
-              Register Passenger / Driver
+              Create Account
             </Link>
           </div>
         </header>

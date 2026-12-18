@@ -10,12 +10,11 @@ const EnvSchema = z.object({
   DATABASE_URL: z.string().optional(),
   DIRECT_URL: z.string().optional(),
 
-  SESSION_COOKIE_NAME: z.string().min(1).default("aeropool_session"),
-  SESSION_TTL_HOURS: z.coerce.number().int().min(1).max(720).default(168),
   AUTH_RATE_LIMIT_WINDOW_MS: z.coerce.number().int().min(1000).default(900_000),
   AUTH_RATE_LIMIT_MAX_ATTEMPTS: z.coerce.number().int().min(1).max(1000).default(10),
 
   ADMIN_PROVISIONING_SECRET: z.string().optional(),
+  PROVISIONED_ADMIN_EMAILS: z.string().optional(),
   PROVISIONED_ADMIN_PHONES: z.string().optional(),
 
   AUTH_PROVIDER_MODE: z.enum(["mock", "live"]).default("mock"),
@@ -24,6 +23,11 @@ const EnvSchema = z.object({
   PAYMENT_PROVIDER_MODE: z.enum(["mock", "sandbox", "live"]).default("mock"),
   FCM_PROVIDER_MODE: z.enum(["mock", "live"]).default("mock"),
 
+  CLERK_PUBLISHABLE_KEY: z.string().optional(),
+  CLERK_SECRET_KEY: z.string().optional(),
+  CLERK_JWT_KEY: z.string().optional(),
+
+  // Retained exclusively for future Firebase Cloud Messaging (FCM) notifications
   FIREBASE_PROJECT_ID: z.string().optional(),
   FIREBASE_CLIENT_EMAIL: z.string().optional(),
   FIREBASE_PRIVATE_KEY: z.string().optional(),
@@ -44,6 +48,7 @@ const EnvSchema = z.object({
 });
 
 export type AppEnv = z.infer<typeof EnvSchema> & {
+  provisionedAdminEmails: string[];
   provisionedAdminPhones: string[];
   integrations: IntegrationStatusMap;
 };
@@ -76,7 +81,7 @@ export function loadEnv(source: Record<string, string | undefined> = process.env
 
   if (parsed.NODE_ENV === "production" && parsed.AUTH_PROVIDER_MODE === "mock") {
     throw new Error(
-      "Invalid configuration: AUTH_PROVIDER_MODE cannot be \"mock\" when NODE_ENV=production.",
+      'Invalid configuration: AUTH_PROVIDER_MODE cannot be "mock" when NODE_ENV=production.',
     );
   }
 
@@ -91,9 +96,8 @@ export function loadEnv(source: Record<string, string | undefined> = process.env
   }
 
   assertRequiredKeys(source, "AUTH_PROVIDER_MODE", parsed.AUTH_PROVIDER_MODE, [
-    "FIREBASE_PROJECT_ID",
-    "FIREBASE_CLIENT_EMAIL",
-    "FIREBASE_PRIVATE_KEY",
+    "CLERK_PUBLISHABLE_KEY",
+    "CLERK_SECRET_KEY",
   ]);
 
   assertRequiredKeys(source, "FCM_PROVIDER_MODE", parsed.FCM_PROVIDER_MODE, [
@@ -115,6 +119,11 @@ export function loadEnv(source: Record<string, string | undefined> = process.env
     "RAZORPAY_KEY_SECRET",
   ]);
 
+  const provisionedAdminEmails = (parsed.PROVISIONED_ADMIN_EMAILS ?? "")
+    .split(",")
+    .map((entry) => entry.trim().toLowerCase())
+    .filter((entry) => entry.length > 0);
+
   const provisionedAdminPhones = (parsed.PROVISIONED_ADMIN_PHONES ?? "")
     .split(",")
     .map((entry) => entry.trim())
@@ -122,6 +131,7 @@ export function loadEnv(source: Record<string, string | undefined> = process.env
 
   return {
     ...parsed,
+    provisionedAdminEmails,
     provisionedAdminPhones,
     integrations: {
       auth: parsed.AUTH_PROVIDER_MODE,

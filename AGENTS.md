@@ -28,7 +28,7 @@
 - **Backend**: Node.js, Express, TypeScript, Socket.IO.
 - **Database**: PostgreSQL, PostGIS, Prisma.
 - **External Services**:
-  - Firebase Authentication
+  - Clerk Authentication
   - Google Maps Platform
   - FlightAware AeroAPI
   - Razorpay

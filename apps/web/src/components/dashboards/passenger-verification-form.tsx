@@ -5,6 +5,7 @@ import {
   type IdentityDocumentType,
   type VerificationStatus,
 } from "@aeropool/shared";
+import { useAuth } from "@clerk/nextjs";
 import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
@@ -21,6 +22,7 @@ export function PassengerVerificationForm({
   initialDocumentReference: string | null;
 }) {
   const router = useRouter();
+  const { getToken } = useAuth();
   const [documentType, setDocumentType] = useState<IdentityDocumentType>(
     initialDocumentType ?? "PASSPORT",
   );
@@ -37,8 +39,10 @@ export function PassengerVerificationForm({
     setMessage(null);
     setSaving(true);
     try {
+      const token = await getToken();
       await apiFetch("/passenger/verification", {
         method: "PATCH",
+        token,
         body: JSON.stringify({ documentType, documentReference }),
       });
       setMessage("Identity document submitted. Status is PENDING review.");

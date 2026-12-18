@@ -23,25 +23,11 @@ export const E164PhoneSchema = z
 export const TerminalCodeSchema = z.enum(["T1", "T2"]);
 export type TerminalCode = z.infer<typeof TerminalCodeSchema>;
 
-export const CreateSessionSchema = z.object({
-  idToken: z.string().trim().min(1, "Firebase ID token is required"),
-});
-
-export const MockOtpRequestSchema = z.object({
-  phone: E164PhoneSchema,
-});
-
-export const MockOtpVerifySchema = z.object({
-  phone: E164PhoneSchema,
-  otp: z.string().trim().regex(/^\d{6}$/, "OTP must be a 6-digit code"),
-  challengeId: z.string().trim().min(1, "Challenge ID is required"),
-});
-
 export const RegisterPassengerSchema = z
   .object({
-    idToken: z.string().trim().min(1),
     fullName: z.string().trim().min(2).max(100),
     email: z.string().trim().email().optional().or(z.literal("")),
+    phone: E164PhoneSchema.optional().or(z.literal("")),
     emergencyContactName: z.string().trim().min(2).max(100).optional().or(z.literal("")),
     emergencyContactPhone: E164PhoneSchema.optional().or(z.literal("")),
     preferredTerminal: TerminalCodeSchema.optional(),
@@ -56,9 +42,9 @@ export const RegisterPassengerSchema = z
 
 export const RegisterDriverSchema = z
   .object({
-    idToken: z.string().trim().min(1),
     fullName: z.string().trim().min(2).max(100),
     email: z.string().trim().email().optional().or(z.literal("")),
+    phone: E164PhoneSchema.optional().or(z.literal("")),
     vehicleMakeModel: z.string().trim().min(2).max(80),
     vehiclePlateNumber: z
       .string()
@@ -99,7 +85,6 @@ export const UpdateDriverVerificationSchema = z
 
 export const ProvisionAdminSchema = z
   .object({
-    idToken: z.string().trim().min(1),
     fullName: z.string().trim().min(2).max(100),
     email: z.string().trim().email().optional().or(z.literal("")),
   })
@@ -128,8 +113,9 @@ export interface VerificationSummaryDto {
 
 export interface AuthUserDto {
   id: string;
-  firebaseUid: string;
-  phone: string;
+  clerkUserId: string | null;
+  firebaseUid: string | null;
+  phone: string | null;
   email: string | null;
   fullName: string | null;
   role: AccountRole;
@@ -143,8 +129,9 @@ export interface SessionResponseDto {
   authenticated: boolean;
   needsRegistration: boolean;
   authMode: "mock" | "live";
-  phone: string;
-  sessionExpiresAt: string | null;
+  clerkUserId: string;
+  email: string | null;
+  fullName: string | null;
   user: AuthUserDto | null;
 }
 
@@ -189,7 +176,8 @@ export interface AdminVerificationQueueItem {
   profileId: string;
   userId: string;
   fullName: string | null;
-  phone: string;
+  phone: string | null;
+  email: string | null;
   isMockIdentity: boolean;
   status: VerificationStatus;
   submittedAt: string;

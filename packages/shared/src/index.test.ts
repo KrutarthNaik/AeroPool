@@ -39,7 +39,6 @@ describe("@aeropool/shared constants and schemas", () => {
   it("rejects extra fields such as role or status on public registration schemas", () => {
     assert.throws(() =>
       RegisterPassengerSchema.parse({
-        idToken: "tok",
         fullName: "Asha Mehta",
         documentType: "PASSPORT",
         documentReference: "Z1234567",
@@ -49,7 +48,6 @@ describe("@aeropool/shared constants and schemas", () => {
 
     assert.throws(() =>
       RegisterDriverSchema.parse({
-        idToken: "tok",
         fullName: "Rohan Patil",
         vehicleMakeModel: "Toyota Innova Hycross",
         vehiclePlateNumber: "MH02AB1234",

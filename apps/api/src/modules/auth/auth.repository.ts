@@ -19,8 +19,9 @@ import { AppError } from "../../shared/errors/app-error.js";
 
 export interface StoredUserRecord {
   id: string;
-  firebaseUid: string;
-  phone: string;
+  clerkUserId: string | null;
+  firebaseUid: string | null;
+  phone: string | null;
   email: string | null;
   fullName: string | null;
   role: AccountRole;
@@ -29,20 +30,9 @@ export interface StoredUserRecord {
   updatedAt: Date;
 }
 
-export interface StoredSessionRecord {
-  id: string;
-  userId: string;
-  tokenHash: string;
-  expiresAt: Date;
-  revokedAt: Date | null;
-  ipAddress: string | null;
-  userAgent: string | null;
-  createdAt: Date;
-}
-
 export interface CreatePassengerInput {
-  firebaseUid: string;
-  phone: string;
+  clerkUserId: string;
+  phone?: string;
   fullName: string;
   email?: string;
   emergencyContactName?: string;
@@ -53,8 +43,8 @@ export interface CreatePassengerInput {
 }
 
 export interface CreateDriverInput {
-  firebaseUid: string;
-  phone: string;
+  clerkUserId: string;
+  phone?: string;
   fullName: string;
   email?: string;
   vehicleMakeModel: string;
@@ -68,8 +58,8 @@ export interface CreateDriverInput {
 }
 
 export interface CreateAdminInput {
-  firebaseUid: string;
-  phone: string;
+  clerkUserId: string;
+  phone?: string;
   fullName: string;
   email?: string;
 }
@@ -92,23 +82,13 @@ export interface ReviewVerificationInput {
 }
 
 export interface AuthRepository {
-  findUserByFirebaseUid(firebaseUid: string): Promise<AuthUserDto | null>;
+  findUserByClerkUserId(clerkUserId: string): Promise<AuthUserDto | null>;
+  findUserByEmail(email: string): Promise<AuthUserDto | null>;
   findUserByPhone(phone: string): Promise<AuthUserDto | null>;
+  linkClerkUserId(userId: string, clerkUserId: string): Promise<AuthUserDto>;
   createPassengerUser(input: CreatePassengerInput): Promise<AuthUserDto>;
   createDriverUser(input: CreateDriverInput): Promise<AuthUserDto>;
   createAdminUser(input: CreateAdminInput): Promise<AuthUserDto>;
-  createSession(input: {
-    userId: string;
-    tokenHash: string;
-    expiresAt: Date;
-    ipAddress?: string;
-    userAgent?: string;
-  }): Promise<StoredSessionRecord>;
-  findSessionWithUserByTokenHash(tokenHash: string): Promise<{
-    session: StoredSessionRecord;
-    user: AuthUserDto;
-  } | null>;
-  revokeSession(sessionId: string): Promise<void>;
   getPassengerDashboard(userId: string): Promise<Omit<PassengerDashboardDto, "success" | "activeAirport"> | null>;
   updatePassengerVerification(userId: string, input: UpdatePassengerVerificationInput): Promise<void>;
   getDriverDashboard(userId: string): Promise<Omit<DriverDashboardDto, "success" | "activeAirport"> | null>;
@@ -126,21 +106,20 @@ export interface AuthRepository {
   ): Promise<VerificationStatus>;
 }
 
-export function hashSessionToken(token: string): string {
-  return crypto.createHash("sha256").update(token).digest("hex");
-}
-
-function isMockUid(firebaseUid: string): boolean {
-  return firebaseUid.startsWith("mock:");
+function isMockIdentity(clerkUserId: string | null, firebaseUid: string | null): boolean {
+  return Boolean(
+    clerkUserId?.startsWith("mock:") || firebaseUid?.startsWith("mock:"),
+  );
 }
 
 function assertVerificationReviewAllowed(
-  targetFirebaseUid: string,
+  clerkUserId: string | null,
+  firebaseUid: string | null,
   requestedStatus: "VERIFIED" | "REJECTED",
 ): void {
-  if (requestedStatus === "VERIFIED" && isMockUid(targetFirebaseUid)) {
+  if (requestedStatus === "VERIFIED" && isMockIdentity(clerkUserId, firebaseUid)) {
     throw new AppError(
-      "Mock identities cannot be marked as verified. Live Firebase authentication and human document review are required.",
+      "Mock identities cannot be marked as verified. Live Clerk authentication and human document review are required.",
       400,
       "MOCK_IDENTITY_CANNOT_BE_VERIFIED",
     );
@@ -154,8 +133,9 @@ function emptyCounts(): Record<VerificationStatus, number> {
 function toAuthUserDto(
   user: {
     id: string;
-    firebaseUid: string;
-    phone: string;
+    clerkUserId: string | null;
+    firebaseUid: string | null;
+    phone: string | null;
     email: string | null;
     fullName: string | null;
     role: AccountRole | PrismaAccountRole;
@@ -165,13 +145,14 @@ function toAuthUserDto(
 ): AuthUserDto {
   return {
     id: user.id,
+    clerkUserId: user.clerkUserId,
     firebaseUid: user.firebaseUid,
     phone: user.phone,
     email: user.email,
     fullName: user.fullName,
     role: user.role as AccountRole,
     isActive: user.isActive,
-    isMockIdentity: isMockUid(user.firebaseUid),
+    isMockIdentity: isMockIdentity(user.clerkUserId, user.firebaseUid),
     verificationStatus,
   };
 }
@@ -199,9 +180,17 @@ export class PrismaAuthRepository implements AuthRepository {
     return toAuthUserDto(user, verificationStatus);
   }
 
-  public async findUserByFirebaseUid(firebaseUid: string): Promise<AuthUserDto | null> {
+  public async findUserByClerkUserId(clerkUserId: string): Promise<AuthUserDto | null> {
     const user = await this.prisma.user.findUnique({
-      where: { firebaseUid },
+      where: { clerkUserId },
+      select: { id: true },
+    });
+    return user ? this.mapUserWithStatus(user.id) : null;
+  }
+
+  public async findUserByEmail(email: string): Promise<AuthUserDto | null> {
+    const user = await this.prisma.user.findUnique({
+      where: { email: email.toLowerCase() },
       select: { id: true },
     });
     return user ? this.mapUserWithStatus(user.id) : null;
@@ -215,12 +204,22 @@ export class PrismaAuthRepository implements AuthRepository {
     return user ? this.mapUserWithStatus(user.id) : null;
   }
 
+  public async linkClerkUserId(userId: string, clerkUserId: string): Promise<AuthUserDto> {
+    await this.prisma.user.update({
+      where: { id: userId },
+      data: { clerkUserId },
+    });
+    const dto = await this.mapUserWithStatus(userId);
+    if (!dto) throw new AppError("Failed to load linked user.", 500, "INTERNAL_ERROR");
+    return dto;
+  }
+
   public async createPassengerUser(input: CreatePassengerInput): Promise<AuthUserDto> {
     const created = await this.prisma.user.create({
       data: {
-        firebaseUid: input.firebaseUid,
-        phone: input.phone,
-        email: input.email || null,
+        clerkUserId: input.clerkUserId,
+        phone: input.phone || null,
+        email: input.email ? input.email.toLowerCase() : null,
         fullName: input.fullName,
         role: PrismaAccountRole.PASSENGER,
         passengerProfile: {
@@ -248,9 +247,9 @@ export class PrismaAuthRepository implements AuthRepository {
   public async createDriverUser(input: CreateDriverInput): Promise<AuthUserDto> {
     const created = await this.prisma.user.create({
       data: {
-        firebaseUid: input.firebaseUid,
-        phone: input.phone,
-        email: input.email || null,
+        clerkUserId: input.clerkUserId,
+        phone: input.phone || null,
+        email: input.email ? input.email.toLowerCase() : null,
         fullName: input.fullName,
         role: PrismaAccountRole.DRIVER,
         driverProfile: {
@@ -281,55 +280,15 @@ export class PrismaAuthRepository implements AuthRepository {
   public async createAdminUser(input: CreateAdminInput): Promise<AuthUserDto> {
     const created = await this.prisma.user.create({
       data: {
-        firebaseUid: input.firebaseUid,
-        phone: input.phone,
-        email: input.email || null,
+        clerkUserId: input.clerkUserId,
+        phone: input.phone || null,
+        email: input.email ? input.email.toLowerCase() : null,
         fullName: input.fullName,
         role: PrismaAccountRole.ADMIN,
       },
     });
 
     return toAuthUserDto(created, null);
-  }
-
-  public async createSession(input: {
-    userId: string;
-    tokenHash: string;
-    expiresAt: Date;
-    ipAddress?: string;
-    userAgent?: string;
-  }): Promise<StoredSessionRecord> {
-    return this.prisma.session.create({
-      data: {
-        userId: input.userId,
-        tokenHash: input.tokenHash,
-        expiresAt: input.expiresAt,
-        ipAddress: input.ipAddress ?? null,
-        userAgent: input.userAgent ?? null,
-      },
-    });
-  }
-
-  public async findSessionWithUserByTokenHash(tokenHash: string): Promise<{
-    session: StoredSessionRecord;
-    user: AuthUserDto;
-  } | null> {
-    const session = await this.prisma.session.findUnique({
-      where: { tokenHash },
-    });
-    if (!session) return null;
-
-    const user = await this.mapUserWithStatus(session.userId);
-    if (!user) return null;
-
-    return { session, user };
-  }
-
-  public async revokeSession(sessionId: string): Promise<void> {
-    await this.prisma.session.update({
-      where: { id: sessionId },
-      data: { revokedAt: new Date() },
-    });
   }
 
   public async getPassengerDashboard(
@@ -341,19 +300,19 @@ export class PrismaAuthRepository implements AuthRepository {
         passengerProfile: { include: { verification: true } },
       },
     });
-    if (!user?.passengerProfile?.verification) return null;
+    if (!user) return null;
+    const p = user.passengerProfile;
+    const v = p?.verification;
+    if (!p || !v) return null;
 
-    const v = user.passengerProfile.verification;
     const status = v.status as VerificationStatus;
-    const dto = toAuthUserDto(user, status);
-
     return {
-      user: dto,
+      user: toAuthUserDto(user, status),
       profile: {
-        id: user.passengerProfile.id,
-        preferredTerminal: user.passengerProfile.preferredTerminal,
-        emergencyContactName: user.passengerProfile.emergencyContactName,
-        emergencyContactPhone: user.passengerProfile.emergencyContactPhone,
+        id: p.id,
+        preferredTerminal: p.preferredTerminal,
+        emergencyContactName: p.emergencyContactName,
+        emergencyContactPhone: p.emergencyContactPhone,
       },
       verification: {
         status,
@@ -406,8 +365,8 @@ export class PrismaAuthRepository implements AuthRepository {
     const p = user.driverProfile;
     const v = p?.verification;
     if (!p || !v) return null;
-    const status = v.status as VerificationStatus;
 
+    const status = v.status as VerificationStatus;
     return {
       user: toAuthUserDto(user, status),
       profile: {
@@ -485,7 +444,8 @@ export class PrismaAuthRepository implements AuthRepository {
         userId: row.userId,
         fullName: row.user.fullName,
         phone: row.user.phone,
-        isMockIdentity: isMockUid(row.user.firebaseUid),
+        email: row.user.email,
+        isMockIdentity: isMockIdentity(row.user.clerkUserId, row.user.firebaseUid),
         status,
         submittedAt: v.submittedAt.toISOString(),
         reviewedAt: v.reviewedAt ? v.reviewedAt.toISOString() : null,
@@ -506,7 +466,8 @@ export class PrismaAuthRepository implements AuthRepository {
         userId: row.userId,
         fullName: row.user.fullName,
         phone: row.user.phone,
-        isMockIdentity: isMockUid(row.user.firebaseUid),
+        email: row.user.email,
+        isMockIdentity: isMockIdentity(row.user.clerkUserId, row.user.firebaseUid),
         status,
         submittedAt: v.submittedAt.toISOString(),
         reviewedAt: v.reviewedAt ? v.reviewedAt.toISOString() : null,
@@ -538,7 +499,11 @@ export class PrismaAuthRepository implements AuthRepository {
       throw new AppError("Passenger verification record not found.", 404, "NOT_FOUND");
     }
 
-    assertVerificationReviewAllowed(profile.user.firebaseUid, input.status);
+    assertVerificationReviewAllowed(
+      profile.user.clerkUserId,
+      profile.user.firebaseUid,
+      input.status,
+    );
 
     const updated = await this.prisma.passengerVerification.update({
       where: { passengerProfileId },
@@ -566,7 +531,11 @@ export class PrismaAuthRepository implements AuthRepository {
       throw new AppError("Driver verification record not found.", 404, "NOT_FOUND");
     }
 
-    assertVerificationReviewAllowed(profile.user.firebaseUid, input.status);
+    assertVerificationReviewAllowed(
+      profile.user.clerkUserId,
+      profile.user.firebaseUid,
+      input.status,
+    );
 
     const updated = await this.prisma.driverDocumentVerification.update({
       where: { driverProfileId },
@@ -624,7 +593,6 @@ interface InMemoryDriverData {
  */
 export class InMemoryAuthRepository implements AuthRepository {
   public readonly users = new Map<string, StoredUserRecord>();
-  public readonly sessions = new Map<string, StoredSessionRecord>();
   public readonly passengers = new Map<string, InMemoryPassengerData>();
   public readonly drivers = new Map<string, InMemoryDriverData>();
 
@@ -640,8 +608,14 @@ export class InMemoryAuthRepository implements AuthRepository {
     return toAuthUserDto(user, verificationStatus);
   }
 
-  public async findUserByFirebaseUid(firebaseUid: string): Promise<AuthUserDto | null> {
-    const found = [...this.users.values()].find((u) => u.firebaseUid === firebaseUid);
+  public async findUserByClerkUserId(clerkUserId: string): Promise<AuthUserDto | null> {
+    const found = [...this.users.values()].find((u) => u.clerkUserId === clerkUserId);
+    return found ? this.mapUser(found) : null;
+  }
+
+  public async findUserByEmail(email: string): Promise<AuthUserDto | null> {
+    const normalized = email.toLowerCase();
+    const found = [...this.users.values()].find((u) => u.email?.toLowerCase() === normalized);
     return found ? this.mapUser(found) : null;
   }
 
@@ -650,13 +624,22 @@ export class InMemoryAuthRepository implements AuthRepository {
     return found ? this.mapUser(found) : null;
   }
 
+  public async linkClerkUserId(userId: string, clerkUserId: string): Promise<AuthUserDto> {
+    const user = this.users.get(userId);
+    if (!user) throw new AppError("User not found.", 404, "NOT_FOUND");
+    user.clerkUserId = clerkUserId;
+    user.updatedAt = new Date();
+    return this.mapUser(user);
+  }
+
   public async createPassengerUser(input: CreatePassengerInput): Promise<AuthUserDto> {
     const now = new Date();
     const user: StoredUserRecord = {
       id: crypto.randomUUID(),
-      firebaseUid: input.firebaseUid,
-      phone: input.phone,
-      email: input.email || null,
+      clerkUserId: input.clerkUserId,
+      firebaseUid: null,
+      phone: input.phone || null,
+      email: input.email ? input.email.toLowerCase() : null,
       fullName: input.fullName,
       role: "PASSENGER",
       isActive: true,
@@ -697,9 +680,10 @@ export class InMemoryAuthRepository implements AuthRepository {
     const now = new Date();
     const user: StoredUserRecord = {
       id: crypto.randomUUID(),
-      firebaseUid: input.firebaseUid,
-      phone: input.phone,
-      email: input.email || null,
+      clerkUserId: input.clerkUserId,
+      firebaseUid: null,
+      phone: input.phone || null,
+      email: input.email ? input.email.toLowerCase() : null,
       fullName: input.fullName,
       role: "DRIVER",
       isActive: true,
@@ -736,9 +720,10 @@ export class InMemoryAuthRepository implements AuthRepository {
     const now = new Date();
     const user: StoredUserRecord = {
       id: crypto.randomUUID(),
-      firebaseUid: input.firebaseUid,
-      phone: input.phone,
-      email: input.email || null,
+      clerkUserId: input.clerkUserId,
+      firebaseUid: null,
+      phone: input.phone || null,
+      email: input.email ? input.email.toLowerCase() : null,
       fullName: input.fullName,
       role: "ADMIN",
       isActive: true,
@@ -747,45 +732,6 @@ export class InMemoryAuthRepository implements AuthRepository {
     };
     this.users.set(user.id, user);
     return this.mapUser(user);
-  }
-
-  public async createSession(input: {
-    userId: string;
-    tokenHash: string;
-    expiresAt: Date;
-    ipAddress?: string;
-    userAgent?: string;
-  }): Promise<StoredSessionRecord> {
-    const record: StoredSessionRecord = {
-      id: crypto.randomUUID(),
-      userId: input.userId,
-      tokenHash: input.tokenHash,
-      expiresAt: input.expiresAt,
-      revokedAt: null,
-      ipAddress: input.ipAddress ?? null,
-      userAgent: input.userAgent ?? null,
-      createdAt: new Date(),
-    };
-    this.sessions.set(record.id, record);
-    return record;
-  }
-
-  public async findSessionWithUserByTokenHash(tokenHash: string): Promise<{
-    session: StoredSessionRecord;
-    user: AuthUserDto;
-  } | null> {
-    const session = [...this.sessions.values()].find((s) => s.tokenHash === tokenHash);
-    if (!session) return null;
-    const user = this.users.get(session.userId);
-    if (!user) return null;
-    return { session, user: this.mapUser(user) };
-  }
-
-  public async revokeSession(sessionId: string): Promise<void> {
-    const session = this.sessions.get(sessionId);
-    if (session) {
-      session.revokedAt = new Date();
-    }
   }
 
   public async getPassengerDashboard(
@@ -895,7 +841,8 @@ export class InMemoryAuthRepository implements AuthRepository {
         userId: p.userId,
         fullName: u.fullName,
         phone: u.phone,
-        isMockIdentity: isMockUid(u.firebaseUid),
+        email: u.email,
+        isMockIdentity: isMockIdentity(u.clerkUserId, u.firebaseUid),
         status: p.verification.status,
         submittedAt: p.verification.submittedAt.toISOString(),
         reviewedAt: p.verification.reviewedAt ? p.verification.reviewedAt.toISOString() : null,
@@ -915,7 +862,8 @@ export class InMemoryAuthRepository implements AuthRepository {
         userId: d.userId,
         fullName: u.fullName,
         phone: u.phone,
-        isMockIdentity: isMockUid(u.firebaseUid),
+        email: u.email,
+        isMockIdentity: isMockIdentity(u.clerkUserId, u.firebaseUid),
         status: d.verification.status,
         submittedAt: d.verification.submittedAt.toISOString(),
         reviewedAt: d.verification.reviewedAt ? d.verification.reviewedAt.toISOString() : null,
@@ -945,7 +893,7 @@ export class InMemoryAuthRepository implements AuthRepository {
       throw new AppError("Passenger verification record not found.", 404, "NOT_FOUND");
     }
 
-    assertVerificationReviewAllowed(user.firebaseUid, input.status);
+    assertVerificationReviewAllowed(user.clerkUserId, user.firebaseUid, input.status);
 
     profile.verification.status = input.status;
     profile.verification.rejectionReason =
@@ -966,7 +914,7 @@ export class InMemoryAuthRepository implements AuthRepository {
       throw new AppError("Driver verification record not found.", 404, "NOT_FOUND");
     }
 
-    assertVerificationReviewAllowed(user.firebaseUid, input.status);
+    assertVerificationReviewAllowed(user.clerkUserId, user.firebaseUid, input.status);
 
     profile.verification.status = input.status;
     profile.verification.rejectionReason =

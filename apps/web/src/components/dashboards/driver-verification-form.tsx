@@ -1,6 +1,7 @@
 "use client";
 
 import type { VerificationStatus } from "@aeropool/shared";
+import { useAuth } from "@clerk/nextjs";
 import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
@@ -21,6 +22,7 @@ export function DriverVerificationForm({
   initialCommercialPermitRef: string | null;
 }) {
   const router = useRouter();
+  const { getToken } = useAuth();
   const [licenseNumber, setLicenseNumber] = useState(initialLicenseNumber);
   const [licenseExpiryDate, setLicenseExpiryDate] = useState(
     initialLicenseExpiryDate.slice(0, 10),
@@ -39,8 +41,10 @@ export function DriverVerificationForm({
     setMessage(null);
     setSaving(true);
     try {
+      const token = await getToken();
       await apiFetch("/driver/verification", {
         method: "PATCH",
+        token,
         body: JSON.stringify({
           licenseNumber,
           licenseExpiryDate,

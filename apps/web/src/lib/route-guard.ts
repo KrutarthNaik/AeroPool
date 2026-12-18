@@ -8,25 +8,27 @@ export type RouteAccessDecision =
  * Pure route-protection decision helper for server-side dashboard pages.
  */
 export function resolveRoleAccess(params: {
-  hasSessionCookie: boolean;
+  isSignedIn: boolean;
   meStatusCode?: number;
   meErrorCode?: string;
+  needsRegistration?: boolean;
   userRole?: AccountRole;
   requiredRole: AccountRole;
 }): RouteAccessDecision {
-  if (!params.hasSessionCookie) {
-    return { allow: false, redirectTo: "/login?reason=auth_required" };
+  if (!params.isSignedIn) {
+    return { allow: false, redirectTo: "/sign-in" };
   }
 
   if (params.meStatusCode === 401) {
-    if (params.meErrorCode === "SESSION_EXPIRED") {
-      return { allow: false, redirectTo: "/login?reason=expired" };
-    }
-    return { allow: false, redirectTo: "/login?reason=invalid" };
+    return { allow: false, redirectTo: "/sign-in" };
+  }
+
+  if (params.needsRegistration) {
+    return { allow: false, redirectTo: "/register" };
   }
 
   if (!params.userRole || params.meStatusCode !== 200) {
-    return { allow: false, redirectTo: "/login?reason=invalid" };
+    return { allow: false, redirectTo: "/sign-in" };
   }
 
   if (params.userRole !== params.requiredRole) {

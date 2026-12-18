@@ -12,16 +12,22 @@ export class ApiClientError extends Error {
   }
 }
 
-export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
+export interface ApiFetchOptions extends RequestInit {
+  token?: string | null;
+}
+
+export async function apiFetch<T>(path: string, init: ApiFetchOptions = {}): Promise<T> {
   const base = webEnv.apiUrl.endsWith("/") ? webEnv.apiUrl.slice(0, -1) : webEnv.apiUrl;
   const normalizedPath = path.startsWith("/") ? path : `/${path}`;
+  const { token, headers, ...rest } = init;
 
   const response = await fetch(`${base}${normalizedPath}`, {
-    ...init,
+    ...rest,
     credentials: "include",
     headers: {
       "Content-Type": "application/json",
-      ...(init.headers ?? {}),
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...(headers ?? {}),
     },
   });
 

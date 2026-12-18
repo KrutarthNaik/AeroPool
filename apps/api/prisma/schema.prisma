@@ -32,8 +32,9 @@ enum IdentityDocumentType {
 
 model User {
   id          String      @id @default(cuid())
-  firebaseUid String      @unique
-  phone       String      @unique
+  clerkUserId String?     @unique
+  firebaseUid String?     @unique
+  phone       String?     @unique
   email       String?     @unique
   fullName    String?
   role        AccountRole @default(PASSENGER)

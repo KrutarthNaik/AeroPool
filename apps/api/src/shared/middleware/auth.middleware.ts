@@ -17,7 +17,7 @@ declare global {
   namespace Express {
     interface Request {
       clerkIdentity?: ClerkIdentity;
-      auth?: AuthenticatedContext;
+      aeroAuth?: AuthenticatedContext;
     }
   }
 }
@@ -87,7 +87,7 @@ export function createAuthMiddleware(
         throw new AppError("Account has been disabled.", 403, "ACCOUNT_DISABLED");
       }
 
-      req.auth = { user, clerkIdentity: identity };
+      req.aeroAuth = { user, clerkIdentity: identity };
       next();
     } catch (error) {
       next(error);
@@ -96,15 +96,15 @@ export function createAuthMiddleware(
 
   function requireRole(...allowedRoles: AccountRole[]) {
     return function roleGuard(req: Request, _res: Response, next: NextFunction): void {
-      if (!req.auth) {
+      if (!req.aeroAuth) {
         next(new AppError("Authentication required.", 401, "AUTH_REQUIRED"));
         return;
       }
 
-      if (!allowedRoles.includes(req.auth.user.role)) {
+      if (!allowedRoles.includes(req.aeroAuth.user.role)) {
         next(
           new AppError(
-            `Access denied for role ${req.auth.user.role}.`,
+            `Access denied for role ${req.aeroAuth.user.role}.`,
             403,
             "FORBIDDEN_ROLE",
           ),

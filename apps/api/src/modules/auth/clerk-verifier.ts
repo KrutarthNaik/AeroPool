@@ -1,7 +1,9 @@
-import { clerkClient, getAuth } from "@clerk/express";
+import { createClerkClient, getAuth } from "@clerk/express";
 import type { Request } from "express";
 import type { AppEnv } from "../../config/env.js";
 import { AppError } from "../../shared/errors/app-error.js";
+
+export type AppClerkClient = ReturnType<typeof createClerkClient>;
 
 export interface ClerkIdentity {
   clerkUserId: string;
@@ -17,10 +19,13 @@ export interface AuthIdentityResolver {
 }
 
 /**
- * Live Clerk identity resolver backed by @clerk/express clerkMiddleware() + getAuth(req).
+ * Live Clerk identity resolver backed by an explicitly configured ClerkClient
+ * and @clerk/express clerkMiddleware() + getAuth(req).
  */
 export class LiveClerkIdentityResolver implements AuthIdentityResolver {
   public readonly mode = "live" as const;
+
+  constructor(private readonly clerkClient: AppClerkClient) {}
 
   public async resolveRequestIdentity(req: Request): Promise<ClerkIdentity | null> {
     const auth = getAuth(req);
@@ -38,7 +43,7 @@ export class LiveClerkIdentityResolver implements AuthIdentityResolver {
     }
 
     try {
-      const clerkUser = await clerkClient.users.getUser(auth.userId);
+      const clerkUser = await this.clerkClient.users.getUser(auth.userId);
       const primaryEmail =
         clerkUser.emailAddresses.find((e) => e.id === clerkUser.primaryEmailAddressId)
           ?.emailAddress ??
@@ -116,9 +121,25 @@ export class MockClerkIdentityResolver implements AuthIdentityResolver {
   }
 }
 
+export function createLiveClerkSetup(env: AppEnv): {
+  clerkClient: AppClerkClient;
+  resolver: LiveClerkIdentityResolver;
+} {
+  const clerkClient = createClerkClient({
+    publishableKey: env.CLERK_PUBLISHABLE_KEY,
+    secretKey: env.CLERK_SECRET_KEY,
+    jwtKey: env.CLERK_JWT_KEY || undefined,
+  });
+
+  return {
+    clerkClient,
+    resolver: new LiveClerkIdentityResolver(clerkClient),
+  };
+}
+
 export function createAuthIdentityResolver(env: AppEnv): AuthIdentityResolver {
   if (env.AUTH_PROVIDER_MODE === "live") {
-    return new LiveClerkIdentityResolver();
+    return createLiveClerkSetup(env).resolver;
   }
   return new MockClerkIdentityResolver();
 }

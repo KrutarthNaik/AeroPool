@@ -20,7 +20,7 @@ export function createPassengerRouter(
 
   router.get("/dashboard", async (req, res, next) => {
     try {
-      const dashboard = await repository.getPassengerDashboard(req.auth!.user.id);
+      const dashboard = await repository.getPassengerDashboard(req.aeroAuth!.user.id);
       if (!dashboard) {
         throw new AppError("Passenger profile not found.", 404, "PROFILE_NOT_FOUND");
       }
@@ -39,8 +39,8 @@ export function createPassengerRouter(
   router.patch("/verification", async (req, res, next) => {
     try {
       const data = parseBody(UpdatePassengerVerificationSchema, req.body);
-      await repository.updatePassengerVerification(req.auth!.user.id, data);
-      const dashboard = await repository.getPassengerDashboard(req.auth!.user.id);
+      await repository.updatePassengerVerification(req.aeroAuth!.user.id, data);
+      const dashboard = await repository.getPassengerDashboard(req.aeroAuth!.user.id);
       if (!dashboard) {
         throw new AppError("Passenger profile not found.", 404, "PROFILE_NOT_FOUND");
       }

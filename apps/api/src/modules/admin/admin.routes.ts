@@ -17,7 +17,7 @@ export function createAdminRouter(
 
   router.get("/dashboard", async (req, res, next) => {
     try {
-      const dashboard = await repository.getAdminDashboard(req.auth!.user);
+      const dashboard = await repository.getAdminDashboard(req.aeroAuth!.user);
       res.status(200).json(dashboard);
     } catch (error) {
       next(error);
@@ -33,7 +33,7 @@ export function createAdminRouter(
       const data = parseBody(ReviewVerificationSchema, req.body);
       const status = await repository.reviewPassengerVerification(
         profileId,
-        req.auth!.user.id,
+        req.aeroAuth!.user.id,
         data,
       );
       res.status(200).json({ success: true, profileId, status });
@@ -51,7 +51,7 @@ export function createAdminRouter(
       const data = parseBody(ReviewVerificationSchema, req.body);
       const status = await repository.reviewDriverVerification(
         profileId,
-        req.auth!.user.id,
+        req.aeroAuth!.user.id,
         data,
       );
       res.status(200).json({ success: true, profileId, status });

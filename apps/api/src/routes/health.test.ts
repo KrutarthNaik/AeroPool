@@ -38,6 +38,17 @@ describe("@aeropool/api configuration and health endpoint", () => {
         }),
       /FLIGHT_PROVIDER_MODE/,
     );
+
+    assert.throws(
+      () =>
+        loadEnv({
+          NODE_ENV: "test",
+          AUTH_PROVIDER_MODE: "live",
+          CLERK_PUBLISHABLE_KEY: "pk_test_valid",
+          CLERK_SECRET_KEY: "sk_test_PASTE_YOUR_CLERK_SECRET_KEY_HERE",
+        }),
+      /CLERK_SECRET_KEY/,
+    );
   });
 
   it("serves GET /api/v1/health with BOM airport and integration modes", async () => {

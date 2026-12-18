@@ -20,7 +20,7 @@ export function createDriverRouter(
 
   router.get("/dashboard", async (req, res, next) => {
     try {
-      const dashboard = await repository.getDriverDashboard(req.auth!.user.id);
+      const dashboard = await repository.getDriverDashboard(req.aeroAuth!.user.id);
       if (!dashboard) {
         throw new AppError("Driver profile not found.", 404, "PROFILE_NOT_FOUND");
       }
@@ -39,13 +39,13 @@ export function createDriverRouter(
   router.patch("/verification", async (req, res, next) => {
     try {
       const data = parseBody(UpdateDriverVerificationSchema, req.body);
-      await repository.updateDriverVerification(req.auth!.user.id, {
+      await repository.updateDriverVerification(req.aeroAuth!.user.id, {
         licenseNumber: data.licenseNumber,
         licenseExpiryDate: new Date(data.licenseExpiryDate),
         rcNumber: data.rcNumber,
         commercialPermitRef: data.commercialPermitRef || undefined,
       });
-      const dashboard = await repository.getDriverDashboard(req.auth!.user.id);
+      const dashboard = await repository.getDriverDashboard(req.aeroAuth!.user.id);
       if (!dashboard) {
         throw new AppError("Driver profile not found.", 404, "PROFILE_NOT_FOUND");
       }

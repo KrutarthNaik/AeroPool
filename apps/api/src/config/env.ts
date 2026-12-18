@@ -53,6 +53,12 @@ export type AppEnv = z.infer<typeof EnvSchema> & {
   integrations: IntegrationStatusMap;
 };
 
+function isPlaceholderSecret(value: string | undefined): boolean {
+  const trimmed = value?.trim();
+  if (!trimmed) return true;
+  return trimmed.includes("REPLACE_WITH") || trimmed.includes("PASTE_YOUR");
+}
+
 function assertRequiredKeys(
   raw: Record<string, string | undefined>,
   modeLabel: string,
@@ -63,10 +69,10 @@ function assertRequiredKeys(
     return;
   }
 
-  const missing = requiredKeys.filter((key) => !raw[key]?.trim());
+  const missing = requiredKeys.filter((key) => isPlaceholderSecret(raw[key]));
   if (missing.length > 0) {
     throw new Error(
-      `Invalid configuration: ${modeLabel} is set to "${modeValue}" but missing required environment variables: ${missing.join(", ")}`,
+      `Invalid configuration: ${modeLabel} is set to "${modeValue}" but missing or placeholder environment variables: ${missing.join(", ")}`,
     );
   }
 }

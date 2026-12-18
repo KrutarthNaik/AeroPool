@@ -8,6 +8,7 @@ import { PrismaAuthRepository, type AuthRepository } from "./modules/auth/auth.r
 import { createAuthRouter } from "./modules/auth/auth.routes.js";
 import {
   createAuthIdentityResolver,
+  createLiveClerkSetup,
   type AuthIdentityResolver,
 } from "./modules/auth/clerk-verifier.js";
 import { createDriverRouter } from "./modules/driver/driver.routes.js";
@@ -24,7 +25,19 @@ export interface AppDependencies {
 export function createApp(env: AppEnv, deps: AppDependencies = {}): Express {
   const app = express();
   const authRepository = deps.authRepository ?? new PrismaAuthRepository(prisma);
-  const identityResolver = deps.identityResolver ?? createAuthIdentityResolver(env);
+
+  let identityResolver: AuthIdentityResolver;
+  let liveClerkClient: ReturnType<typeof createLiveClerkSetup>["clerkClient"] | null = null;
+
+  if (deps.identityResolver) {
+    identityResolver = deps.identityResolver;
+  } else if (env.AUTH_PROVIDER_MODE === "live") {
+    const liveSetup = createLiveClerkSetup(env);
+    liveClerkClient = liveSetup.clerkClient;
+    identityResolver = liveSetup.resolver;
+  } else {
+    identityResolver = createAuthIdentityResolver(env);
+  }
 
   app.use(helmet());
   app.use(
@@ -35,11 +48,11 @@ export function createApp(env: AppEnv, deps: AppDependencies = {}): Express {
   );
   app.use(express.json({ limit: "1mb" }));
 
-  if (env.AUTH_PROVIDER_MODE === "live" && !deps.identityResolver) {
+  if (liveClerkClient) {
     app.use(
       clerkMiddleware({
-        publishableKey: env.CLERK_PUBLISHABLE_KEY,
-        secretKey: env.CLERK_SECRET_KEY,
+        clerkClient: liveClerkClient,
+        authorizedParties: [env.CORS_ORIGIN],
       }),
     );
   }

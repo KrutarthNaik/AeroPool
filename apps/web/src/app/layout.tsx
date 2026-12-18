@@ -1,7 +1,7 @@
 import { ClerkProvider } from "@clerk/nextjs";
-import { shadcn } from "@clerk/ui/themes";
 import type { Metadata, Viewport } from "next";
 import { Navbar } from "@/components/layout/navbar";
+import { clerkAppearance } from "@/lib/clerk-appearance";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -30,7 +30,7 @@ export default function RootLayout({
   return (
     <html lang="en">
       <body className="min-h-screen font-sans">
-        <ClerkProvider appearance={{ theme: shadcn }}>
+        <ClerkProvider appearance={clerkAppearance}>
           <Navbar />
           {children}
         </ClerkProvider>

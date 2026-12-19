@@ -9,11 +9,11 @@ import type {
   PassengerDashboardDto,
   VerificationStatus,
 } from "@aeropool/shared";
-import {
+import type {
   AccountRole as PrismaAccountRole,
   IdentityDocumentType as PrismaIdentityDocumentType,
+  PrismaClient,
   VerificationStatus as PrismaVerificationStatus,
-  type PrismaClient,
 } from "@prisma/client";
 import { AppError } from "../../shared/errors/app-error.js";
 
@@ -171,9 +171,9 @@ export class PrismaAuthRepository implements AuthRepository {
     if (!user) return null;
 
     const verificationStatus =
-      user.role === PrismaAccountRole.PASSENGER
+      user.role === "PASSENGER"
         ? (user.passengerProfile?.verification?.status as VerificationStatus | undefined) ?? "PENDING"
-        : user.role === PrismaAccountRole.DRIVER
+        : user.role === "DRIVER"
           ? (user.driverProfile?.verification?.status as VerificationStatus | undefined) ?? "PENDING"
           : null;
 
@@ -221,7 +221,7 @@ export class PrismaAuthRepository implements AuthRepository {
         phone: input.phone || null,
         email: input.email ? input.email.toLowerCase() : null,
         fullName: input.fullName,
-        role: PrismaAccountRole.PASSENGER,
+        role: "PASSENGER",
         passengerProfile: {
           create: {
             preferredTerminal: input.preferredTerminal ?? null,
@@ -229,7 +229,7 @@ export class PrismaAuthRepository implements AuthRepository {
             emergencyContactPhone: input.emergencyContactPhone || null,
             verification: {
               create: {
-                status: PrismaVerificationStatus.PENDING,
+                status: "PENDING",
                 documentType: input.documentType as PrismaIdentityDocumentType,
                 documentReference: input.documentReference,
               },
@@ -251,7 +251,7 @@ export class PrismaAuthRepository implements AuthRepository {
         phone: input.phone || null,
         email: input.email ? input.email.toLowerCase() : null,
         fullName: input.fullName,
-        role: PrismaAccountRole.DRIVER,
+        role: "DRIVER",
         driverProfile: {
           create: {
             vehicleMakeModel: input.vehicleMakeModel,
@@ -260,7 +260,7 @@ export class PrismaAuthRepository implements AuthRepository {
             luggageCapacity: input.luggageCapacity,
             verification: {
               create: {
-                status: PrismaVerificationStatus.PENDING,
+                status: "PENDING",
                 licenseNumber: input.licenseNumber,
                 licenseExpiryDate: input.licenseExpiryDate,
                 rcNumber: input.rcNumber,
@@ -284,7 +284,7 @@ export class PrismaAuthRepository implements AuthRepository {
         phone: input.phone || null,
         email: input.email ? input.email.toLowerCase() : null,
         fullName: input.fullName,
-        role: PrismaAccountRole.ADMIN,
+        role: "ADMIN",
       },
     });
 
@@ -341,7 +341,7 @@ export class PrismaAuthRepository implements AuthRepository {
     await this.prisma.passengerVerification.update({
       where: { passengerProfileId: profile.id },
       data: {
-        status: PrismaVerificationStatus.PENDING,
+        status: "PENDING",
         documentType: input.documentType as PrismaIdentityDocumentType,
         documentReference: input.documentReference,
         rejectionReason: null,
@@ -405,7 +405,7 @@ export class PrismaAuthRepository implements AuthRepository {
     await this.prisma.driverDocumentVerification.update({
       where: { driverProfileId: profile.id },
       data: {
-        status: PrismaVerificationStatus.PENDING,
+        status: "PENDING",
         licenseNumber: input.licenseNumber,
         licenseExpiryDate: input.licenseExpiryDate,
         rcNumber: input.rcNumber,

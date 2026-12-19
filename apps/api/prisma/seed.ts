@@ -1,6 +1,8 @@
 import "dotenv/config";
 import { MUMBAI_AIRPORT } from "@aeropool/shared";
-import { AccountRole, IdentityDocumentType, PrismaClient, VerificationStatus } from "@prisma/client";
+import prismaPkg from "@prisma/client";
+
+const { PrismaClient } = prismaPkg;
 
 if (process.env.NODE_ENV === "production") {
   throw new Error("Refusing to run development seed script in NODE_ENV=production.");
@@ -49,7 +51,7 @@ async function main(): Promise<void> {
       phone: "+919000000001",
       email: "passenger.dev@aeropool.local",
       fullName: "Dev Passenger (Pending)",
-      role: AccountRole.PASSENGER,
+      role: "PASSENGER",
       passengerProfile: {
         create: {
           preferredTerminal: "T2",
@@ -57,8 +59,8 @@ async function main(): Promise<void> {
           emergencyContactPhone: "+919000000011",
           verification: {
             create: {
-              status: VerificationStatus.PENDING,
-              documentType: IdentityDocumentType.PASSPORT,
+              status: "PENDING",
+              documentType: "PASSPORT",
               documentReference: "MOCK-PASS-0001",
             },
           },
@@ -75,7 +77,7 @@ async function main(): Promise<void> {
       phone: "+919000000002",
       email: "driver.dev@aeropool.local",
       fullName: "Dev Driver (Pending)",
-      role: AccountRole.DRIVER,
+      role: "DRIVER",
       driverProfile: {
         create: {
           vehicleMakeModel: "Toyota Innova Hycross",
@@ -84,7 +86,7 @@ async function main(): Promise<void> {
           luggageCapacity: 4,
           verification: {
             create: {
-              status: VerificationStatus.PENDING,
+              status: "PENDING",
               licenseNumber: "MH02-DEV-2026-0002",
               licenseExpiryDate: new Date("2030-12-31T00:00:00.000Z"),
               rcNumber: "RC-MH02-DEV-0002",
@@ -104,7 +106,7 @@ async function main(): Promise<void> {
       phone: "+919000000003",
       email: "driver.rejected@aeropool.local",
       fullName: "Dev Driver (Rejected)",
-      role: AccountRole.DRIVER,
+      role: "DRIVER",
       driverProfile: {
         create: {
           vehicleMakeModel: "Maruti Suzuki Ertiga",
@@ -113,7 +115,7 @@ async function main(): Promise<void> {
           luggageCapacity: 3,
           verification: {
             create: {
-              status: VerificationStatus.REJECTED,
+              status: "REJECTED",
               licenseNumber: "MH02-DEV-2026-0003",
               licenseExpiryDate: new Date("2028-06-30T00:00:00.000Z"),
               rcNumber: "RC-MH02-DEV-0003",
@@ -133,7 +135,7 @@ async function main(): Promise<void> {
       phone: "+919000000099",
       email: "admin.dev@aeropool.local",
       fullName: "Dev Provisioned Admin",
-      role: AccountRole.ADMIN,
+      role: "ADMIN",
     },
   });
 

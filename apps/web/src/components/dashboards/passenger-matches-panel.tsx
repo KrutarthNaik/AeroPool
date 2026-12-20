@@ -2,9 +2,11 @@
 
 import {
   MUMBAI_AIRPORT,
+  type DepartureMode,
   type MatchCandidateDto,
   type MatchCandidatesResponseDto,
   type MatchGroupDto,
+  type RideBookingDto,
   type VerificationStatus,
 } from "@aeropool/shared";
 import { useAuth } from "@clerk/nextjs";
@@ -38,6 +40,7 @@ export interface PassengerMatchesPanelProps {
   selectedTripId: string | null;
   initialMatchGroups: MatchGroupDto[];
   onMatchesChanged: () => void;
+  onBookingCreated?: (booking: RideBookingDto) => void;
 }
 
 /**
@@ -50,6 +53,7 @@ export function PassengerMatchesPanel({
   selectedTripId,
   initialMatchGroups,
   onMatchesChanged,
+  onBookingCreated,
 }: PassengerMatchesPanelProps) {
   const { getToken } = useAuth();
   const [matchGroups, setMatchGroups] = useState<MatchGroupDto[]>(initialMatchGroups);
@@ -126,6 +130,41 @@ export function PassengerMatchesPanel({
       onMatchesChanged();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to confirm shared match.");
+    } finally {
+      setBusyKey(null);
+    }
+  }
+
+  async function handleBookShared(
+    candidate: MatchCandidateDto,
+    departureMode: DepartureMode,
+  ) {
+    if (!selectedTripId) return;
+    setBusyKey(`${candidate.candidateKey}:${departureMode}`);
+    setError(null);
+    setNotice(null);
+    try {
+      const token = await getToken();
+      const res = await apiFetch<{ success: true; booking: RideBookingDto }>(
+        "/passenger/bookings",
+        {
+          method: "POST",
+          token,
+          body: JSON.stringify({
+            tripId: selectedTripId,
+            candidateTripIds: candidate.candidateTripIds,
+            departureMode,
+          }),
+        },
+      );
+      setCandidatesResult(null);
+      setNotice(
+        `Seat reserved (${res.booking.vehicleLabel}, Quote v${res.booking.quoteVersion}). Accept your quote in Shared Ride Bookings below before expiry.`,
+      );
+      onBookingCreated?.(res.booking);
+      onMatchesChanged();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to reserve shared ride.");
     } finally {
       setBusyKey(null);
     }
@@ -287,15 +326,37 @@ export function PassengerMatchesPanel({
                   </p>
                   <p className="text-[11px] text-muted-foreground">{match.estimationNote}</p>
 
-                  <Button
-                    size="sm"
-                    disabled={busyKey === match.candidateKey}
-                    onClick={() => void handleConfirm(match)}
-                  >
-                    {busyKey === match.candidateKey
-                      ? "Allocating..."
-                      : "Confirm Shared Match"}
-                  </Button>
+                  <div className="flex flex-wrap gap-2">
+                    <Button
+                      size="sm"
+                      disabled={busyKey !== null}
+                      onClick={() => void handleBookShared(match, "DEPART_IMMEDIATELY")}
+                    >
+                      {busyKey === `${match.candidateKey}:DEPART_IMMEDIATELY`
+                        ? "Reserving..."
+                        : "Book & Depart Now"}
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={busyKey !== null}
+                      onClick={() => void handleBookShared(match, "WAIT_FOR_MORE")}
+                    >
+                      {busyKey === `${match.candidateKey}:WAIT_FOR_MORE`
+                        ? "Reserving..."
+                        : "Book & Wait for More"}
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      disabled={busyKey !== null}
+                      onClick={() => void handleConfirm(match)}
+                    >
+                      {busyKey === match.candidateKey
+                        ? "Allocating..."
+                        : "Lock Match Only"}
+                    </Button>
+                  </div>
                 </div>
               ))
             )}

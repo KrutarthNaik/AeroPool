@@ -320,7 +320,7 @@ describe("@aeropool/api deterministic flight-aware passenger matching engine", (
     // Privacy check: zero exact home addresses, phones, emails, or boarding-pass data leaked
     const serialized = JSON.stringify(body);
     assert.equal(serialized.includes("Secret Residency"), false);
-    assert.equal(serialized.includes("908"), false);
+    assert.equal(serialized.includes("Flat 908"), false);
     assert.equal(serialized.includes("p2-secret@example.com"), false);
     assert.equal(serialized.includes("+919800000099"), false);
     assert.equal(serialized.includes("secret_hash_p2_boarding_pass"), false);

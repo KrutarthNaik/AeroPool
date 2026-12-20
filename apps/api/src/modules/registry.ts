@@ -35,13 +35,15 @@ export const DOMAIN_MODULES: readonly DomainModuleDescriptor[] = [
   },
   {
     name: "fares",
-    responsibility: "Intelligent individual fare splitting and platform commission computation",
-    status: "scaffolded",
+    responsibility:
+      "Integer-paise route-segment fare splitting, exact rounding, platform commission, and driver payout",
+    status: "active",
   },
   {
     name: "rides",
-    responsibility: "Driver allocation, ride lifecycle management, live tracking, and safety",
-    status: "scaffolded",
+    responsibility:
+      "Shared ride bookings, time-limited seat reservations, smart waiting, 11-state lifecycle, and quote re-acceptance",
+    status: "active",
   },
   {
     name: "payments",

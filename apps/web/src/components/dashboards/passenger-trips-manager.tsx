@@ -11,12 +11,14 @@ import {
   type PassengerTripDto,
   type PlaceAutocompleteResponseDto,
   type PlaceSuggestionDto,
+  type RideBookingDto,
   type RouteEstimateDto,
   type VerificationStatus,
 } from "@aeropool/shared";
 import { useAuth } from "@clerk/nextjs";
 import { Clock, MapPin, PlaneLanding, RefreshCw, Route, Trash2, Users } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import { PassengerBookingsPanel } from "@/components/dashboards/passenger-bookings-panel";
 import { PassengerMatchesPanel } from "@/components/dashboards/passenger-matches-panel";
 import { TripRouteMap } from "@/components/maps/trip-route-map";
 import { Badge } from "@/components/ui/badge";
@@ -56,15 +58,18 @@ export function PassengerTripsManager({
   defaultTerminal,
   verificationStatus,
   initialMatchGroups,
+  initialBookings,
 }: {
   initialTrips: PassengerTripDto[];
   defaultTerminal: "T1" | "T2";
   verificationStatus: VerificationStatus;
   initialMatchGroups: MatchGroupDto[];
+  initialBookings: RideBookingDto[];
 }) {
   const { getToken } = useAuth();
   const [trips, setTrips] = useState<PassengerTripDto[]>(initialTrips);
   const [matchGroups, setMatchGroups] = useState<MatchGroupDto[]>(initialMatchGroups);
+  const [bookings, setBookings] = useState<RideBookingDto[]>(initialBookings);
   const [matchingTripId, setMatchingTripId] = useState<string | null>(null);
   const [editingTripId, setEditingTripId] = useState<string | null>(null);
 
@@ -1053,21 +1058,51 @@ export function PassengerTripsManager({
         verificationStatus={verificationStatus}
         selectedTripId={matchingTripId}
         initialMatchGroups={matchGroups}
+        onBookingCreated={(booking) => {
+          setBookings((prev) => [booking, ...prev]);
+        }}
         onMatchesChanged={() => {
           void (async () => {
             try {
               const token = await getToken();
-              const [tripsData, matchesData] = await Promise.all([
+              const [tripsData, matchesData, bookingsData] = await Promise.all([
                 apiFetch<{ success: true; trips: PassengerTripDto[] }>("/passenger/trips", {
                   token,
                 }),
                 apiFetch<{ success: true; matchGroups: MatchGroupDto[] }>("/passenger/matches", {
                   token,
                 }),
+                apiFetch<{ success: true; bookings: RideBookingDto[] }>("/passenger/bookings", {
+                  token,
+                }),
               ]);
               setTrips(tripsData.trips);
               setMatchGroups(matchesData.matchGroups);
+              setBookings(bookingsData.bookings);
               setMatchingTripId(null);
+            } catch {
+              // ignore background refresh errors
+            }
+          })();
+        }}
+      />
+
+      <PassengerBookingsPanel
+        initialBookings={bookings}
+        onBookingsChanged={() => {
+          void (async () => {
+            try {
+              const token = await getToken();
+              const [tripsData, bookingsData] = await Promise.all([
+                apiFetch<{ success: true; trips: PassengerTripDto[] }>("/passenger/trips", {
+                  token,
+                }),
+                apiFetch<{ success: true; bookings: RideBookingDto[] }>("/passenger/bookings", {
+                  token,
+                }),
+              ]);
+              setTrips(tripsData.trips);
+              setBookings(bookingsData.bookings);
             } catch {
               // ignore background refresh errors
             }

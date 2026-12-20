@@ -16,9 +16,14 @@ Last Updated: 2026-12-20
   - Prisma migration `20261220150000_add_passenger_matching` applied to Neon adding opt-in pooling flags (`optInPooling`, `allowCrossTerminal`, `maxCoPassengers`), `MatchGroup`, `MatchGroupMember`, and a partial unique index preventing duplicate active allocations.
   - `MatchingEngine` + `PrismaMatchingRepository` (`apps/api/src/modules/matching/`): PostGIS `ST_DWithin` pre-filtering, single bounded Geoapify Route Matrix call, exhaustive drop-off sequence optimization, mandatory verification/capacity/waiting/detour/corridor/savings gates, transactional `FOR UPDATE` allocation, cancellation & expiry auto-release, and `MATCHED` flight-delay re-match advisories.
   - Privacy-safe passenger matching API (`/api/v1/passenger/matches`) and `PassengerMatchesPanel` UI on `/passenger`.
+- Implemented **Shared Ride Booking Engine, Smart Waiting & Integer-Paise Fair Fare Splitting**:
+  - Shared contracts (`packages/shared/src/schemas/bookings.ts`), all 11 ride lifecycle states (`SEARCHING` → `COMPLETED`, plus `CANCELLED`/`EXPIRED`) with strict transition guardrails, operator rate cards in integer paise (`SEDAN`, `SUV`, `XL_VAN`), and `formatPaiseToInr()`.
+  - Prisma migration `20261220180000_add_shared_ride_bookings` applied to Neon (6/6 migrations) adding `RideBooking`, `RideBookingMember`, and a partial unique index preventing duplicate active reservations per trip.
+  - Integer-paise segment fare calculator (`apps/api/src/modules/fares/fare-calculator.ts`): largest-remainder allocation guaranteeing exact-sum invariants (`sum === quotedGroupFarePaise`, `commission + payout === quotedGroupFarePaise`), shared vs exclusive detour leg splitting, minimum savings threshold enforcement.
+  - Booking service & repository (`apps/api/src/modules/rides/`): time-limited seat reservations, `DEPART_IMMEDIATELY` vs `WAIT_FOR_MORE`, accept/decline, quote locking (`acceptedQuoteVersion`, `quoteLockedAt`), mandatory `REACCEPTANCE_REQUIRED` on any group change (never silently increasing remaining passengers' fares), incomplete `< 2` cancellation release, expiry sweep, verified fleet capacity checks, and `/api/v1/passenger/bookings` endpoints + `PassengerBookingsPanel` UI.
 
 ## Future Development & Infrastructure Plan
-1. Multi-stop cab dispatch & driver allocation + ride lifecycle management.
+1. Driver allocation, dispatch console & ride execution controls.
 2. Live Socket.IO tracking & passenger safety workflows.
 3. **Razorpay** payments, captures, driver payouts & refunds.
 4. **OneSignal** web push notifications & Admin BOM operations controls.

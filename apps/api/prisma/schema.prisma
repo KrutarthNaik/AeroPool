@@ -117,8 +117,9 @@ model PassengerProfile {
 
   user             User                   @relation(fields: [userId], references: [id], onDelete: Cascade)
   verification     PassengerVerification?
-  trips            PassengerTripRequest[]
-  matchMemberships MatchGroupMember[]
+  trips              PassengerTripRequest[]
+  matchMemberships   MatchGroupMember[]
+  bookingMemberships RideBookingMember[]
 }
 
 model PassengerVerification {
@@ -233,8 +234,9 @@ model PassengerTripRequest {
   createdAt                  DateTime                               @default(now())
   updatedAt                  DateTime                               @updatedAt
 
-  passengerProfile PassengerProfile   @relation(fields: [passengerProfileId], references: [id], onDelete: Cascade)
-  matchMemberships MatchGroupMember[]
+  passengerProfile   PassengerProfile    @relation(fields: [passengerProfileId], references: [id], onDelete: Cascade)
+  matchMemberships   MatchGroupMember[]
+  bookingMemberships RideBookingMember[]
 
   @@index([passengerProfileId, status])
   @@index([airportCode, terminalCode, arrivalDate, status])
@@ -311,6 +313,105 @@ model MatchGroupMember {
   passengerProfile PassengerProfile     @relation(fields: [passengerProfileId], references: [id], onDelete: Cascade)
 
   @@index([matchGroupId])
+  @@index([passengerProfileId, status])
+  @@index([tripRequestId, status])
+}
+
+enum RideBookingStatus {
+  SEARCHING
+  MATCHED
+  AWAITING_ACCEPTANCE
+  AWAITING_PAYMENT
+  CONFIRMED
+  DRIVER_ASSIGNED
+  PICKUP
+  IN_PROGRESS
+  COMPLETED
+  CANCELLED
+  EXPIRED
+}
+
+enum DepartureMode {
+  DEPART_IMMEDIATELY
+  WAIT_FOR_MORE
+}
+
+enum RideMemberStatus {
+  RESERVED
+  ACCEPTED
+  REACCEPTANCE_REQUIRED
+  DECLINED
+  CANCELLED
+  EXPIRED
+}
+
+model RideBooking {
+  id                      String            @id @default(cuid())
+  status                  RideBookingStatus @default(AWAITING_ACCEPTANCE)
+  departureMode           DepartureMode     @default(DEPART_IMMEDIATELY)
+  airportCode             String            @default("BOM")
+  pickupTerminal          String
+  crossTerminal           Boolean           @default(false)
+  vehicleCategory         VehicleCategory
+  quoteVersion            Int               @default(1)
+  plannedPickupAt         DateTime
+  waitDeadlineAt          DateTime
+  reservationExpiresAt    DateTime
+  totalSeatsUsed          Int
+  maxSeats                Int
+  totalLuggageUnits       Float
+  maxLuggageUnits         Float
+  totalDistanceMeters     Int
+  totalDurationSeconds    Int
+  quotedGroupFarePaise    Int
+  baseFarePaise           Int
+  pickupChargePaise       Int
+  tollPaise               Int
+  distanceChargePaise     Int
+  timeChargePaise         Int
+  platformCommissionBps   Int
+  platformCommissionPaise Int
+  driverPayoutPaise       Int
+  cancellationReason      String?
+  createdAt               DateTime          @default(now())
+  updatedAt               DateTime          @updatedAt
+
+  members RideBookingMember[]
+
+  @@index([status, reservationExpiresAt])
+  @@index([airportCode, status, departureMode])
+}
+
+model RideBookingMember {
+  id                      String           @id @default(cuid())
+  rideBookingId           String
+  tripRequestId           String
+  passengerProfileId      String
+  status                  RideMemberStatus @default(RESERVED)
+  dropOffOrder            Int
+  generalArea             String
+  estimatedWaitingMinutes Int
+  additionalTravelMinutes Int
+  baseAndPickupSharePaise Int
+  sharedSegmentsPaise     Int
+  exclusiveDetourPaise    Int
+  tollSharePaise          Int
+  totalFarePaise          Int
+  soloFarePaise           Int
+  savingsPaise            Int
+  savingsPercent          Float
+  fareBreakdownJson       Json
+  acceptedQuoteVersion    Int?
+  quoteLockedAt           DateTime?
+  createdAt               DateTime         @default(now())
+  updatedAt               DateTime         @updatedAt
+
+  rideBooking      RideBooking          @relation(fields: [rideBookingId], references: [id], onDelete: Cascade)
+  tripRequest      PassengerTripRequest @relation(fields: [tripRequestId], references: [id], onDelete: Cascade)
+  passengerProfile PassengerProfile     @relation(fields: [passengerProfileId], references: [id], onDelete: Cascade)
+
+  @@unique([rideBookingId, passengerProfileId])
+  @@index([rideBookingId])
   @@index([passengerProfileId, status])
   @@index([tripRequestId, status])
 }

@@ -28,6 +28,12 @@ import {
 } from "./modules/matching/matching.repository.js";
 import { createPassengerMatchesRouter } from "./modules/matching/matching.routes.js";
 import { createPassengerRouter } from "./modules/passenger/passenger.routes.js";
+import {
+  PrismaRideBookingsRepository,
+  type RideBookingsRepository,
+} from "./modules/rides/bookings.repository.js";
+import { createPassengerBookingsRouter } from "./modules/rides/bookings.routes.js";
+import { RideBookingsService } from "./modules/rides/bookings.service.js";
 import { createMapsProvider, type MapsProvider } from "./modules/routing/maps.adapter.js";
 import { createMapsRouter } from "./modules/routing/maps.routes.js";
 import {
@@ -45,6 +51,7 @@ export interface AppDependencies {
   identityResolver?: AuthIdentityResolver;
   tripsRepository?: TripsRepository;
   matchingRepository?: MatchingRepository;
+  bookingsRepository?: RideBookingsRepository;
   flightProvider?: FlightDataProvider;
   mapsProvider?: MapsProvider;
   apiUsageBudgetStore?: ApiUsageBudgetStore;
@@ -56,10 +63,17 @@ export function createApp(env: AppEnv, deps: AppDependencies = {}): Express {
   const authRepository = deps.authRepository ?? new PrismaAuthRepository(prisma);
   const tripsRepository = deps.tripsRepository ?? new PrismaTripsRepository(prisma);
   const matchingRepository = deps.matchingRepository ?? new PrismaMatchingRepository(prisma);
+  const bookingsRepository = deps.bookingsRepository ?? new PrismaRideBookingsRepository(prisma);
   const budgetStore = deps.apiUsageBudgetStore ?? new PrismaApiUsageBudgetStore(prisma);
   const flightProvider = deps.flightProvider ?? createFlightDataProvider(env, budgetStore);
   const mapsProvider = deps.mapsProvider ?? createMapsProvider(env);
   const matchingEngine = new MatchingEngine(matchingRepository, mapsProvider, env.matchingConfig);
+  const bookingsService = new RideBookingsService(
+    bookingsRepository,
+    matchingRepository,
+    mapsProvider,
+    env.bookingPricingConfig,
+  );
 
   let identityResolver: AuthIdentityResolver;
   let liveClerkClient: ReturnType<typeof createLiveClerkSetup>["clerkClient"] | null = null;
@@ -112,6 +126,15 @@ export function createApp(env: AppEnv, deps: AppDependencies = {}): Express {
     createFlightsRouter(authRepository, identityResolver, flightProvider, env),
   );
   app.use("/api/v1/maps", createMapsRouter(authRepository, identityResolver, mapsProvider));
+  app.use(
+    "/api/v1/passenger/bookings",
+    createPassengerBookingsRouter(
+      authRepository,
+      identityResolver,
+      tripsRepository,
+      bookingsService,
+    ),
+  );
   app.use(
     "/api/v1/passenger/matches",
     createPassengerMatchesRouter(

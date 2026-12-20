@@ -2,8 +2,11 @@ import { z } from "zod";
 import {
   DEFAULT_MATCHING_WEIGHTS,
   MatchingWeightsSchema,
+  OPERATOR_RATE_CARDS_PAISE,
   type IntegrationStatusMap,
   type MatchingWeights,
+  type OperatorRateCardPaise,
+  type VehicleCategory,
 } from "@aeropool/shared";
 
 const EnvSchema = z.object({
@@ -89,6 +92,14 @@ const EnvSchema = z.object({
   MATCH_GEOSPATIAL_RADIUS_METERS: z.coerce.number().int().min(1000).max(50000).default(18000),
   MATCH_MAX_CANDIDATES: z.coerce.number().int().min(2).max(20).default(8),
   MATCH_OFFER_TTL_MINUTES: z.coerce.number().int().min(5).max(180).default(30),
+
+  // Shared ride booking & integer-paise operator rate overrides
+  BOOKING_RESERVATION_TTL_MINUTES: z.coerce.number().int().min(2).max(60).default(15),
+  BOOKING_MIN_SAVINGS_BPS: z.coerce.number().int().min(0).max(5000).default(500),
+  RATE_SEDAN_BASE_PAISE: z.coerce.number().int().min(0).optional(),
+  RATE_SUV_BASE_PAISE: z.coerce.number().int().min(0).optional(),
+  RATE_XL_BASE_PAISE: z.coerce.number().int().min(0).optional(),
+  DEFAULT_TOLL_PAISE: z.coerce.number().int().min(0).max(200000).optional(),
 });
 
 export interface MatchingConfig {
@@ -98,6 +109,13 @@ export interface MatchingConfig {
   offerTtlMinutes: number;
 }
 
+export interface BookingPricingConfig {
+  reservationTtlMinutes: number;
+  minSavingsBps: number;
+  platformCommissionBps: number;
+  rateCards: Record<VehicleCategory, OperatorRateCardPaise>;
+}
+
 export type AppEnv = Omit<z.infer<typeof EnvSchema>, "AUTH_PROVIDER_MODE"> & {
   AUTH_PROVIDER_MODE: "mock" | "live";
   corsOrigins: string[];
@@ -105,6 +123,7 @@ export type AppEnv = Omit<z.infer<typeof EnvSchema>, "AUTH_PROVIDER_MODE"> & {
   provisionedAdminPhones: string[];
   integrations: IntegrationStatusMap;
   matchingConfig: MatchingConfig;
+  bookingPricingConfig: BookingPricingConfig;
 };
 
 function isPlaceholderSecret(value: string | undefined): boolean {
@@ -254,6 +273,29 @@ export function loadEnv(source: Record<string, string | undefined> = process.env
     sameFlightPreference: parsed.MATCH_WEIGHT_SAME_FLIGHT,
   });
 
+  const rateCards: Record<VehicleCategory, OperatorRateCardPaise> = {
+    SEDAN: {
+      ...OPERATOR_RATE_CARDS_PAISE.SEDAN,
+      baseFarePaise:
+        parsed.RATE_SEDAN_BASE_PAISE ?? OPERATOR_RATE_CARDS_PAISE.SEDAN.baseFarePaise,
+      tollEstimatePaise:
+        parsed.DEFAULT_TOLL_PAISE ?? OPERATOR_RATE_CARDS_PAISE.SEDAN.tollEstimatePaise,
+    },
+    SUV: {
+      ...OPERATOR_RATE_CARDS_PAISE.SUV,
+      baseFarePaise: parsed.RATE_SUV_BASE_PAISE ?? OPERATOR_RATE_CARDS_PAISE.SUV.baseFarePaise,
+      tollEstimatePaise:
+        parsed.DEFAULT_TOLL_PAISE ?? OPERATOR_RATE_CARDS_PAISE.SUV.tollEstimatePaise,
+    },
+    XL_VAN: {
+      ...OPERATOR_RATE_CARDS_PAISE.XL_VAN,
+      baseFarePaise:
+        parsed.RATE_XL_BASE_PAISE ?? OPERATOR_RATE_CARDS_PAISE.XL_VAN.baseFarePaise,
+      tollEstimatePaise:
+        parsed.DEFAULT_TOLL_PAISE ?? OPERATOR_RATE_CARDS_PAISE.XL_VAN.tollEstimatePaise,
+    },
+  };
+
   return {
     ...parsed,
     AUTH_PROVIDER_MODE: authProviderMode,
@@ -272,6 +314,12 @@ export function loadEnv(source: Record<string, string | undefined> = process.env
       geospatialRadiusMeters: parsed.MATCH_GEOSPATIAL_RADIUS_METERS,
       maxCandidates: parsed.MATCH_MAX_CANDIDATES,
       offerTtlMinutes: parsed.MATCH_OFFER_TTL_MINUTES,
+    },
+    bookingPricingConfig: {
+      reservationTtlMinutes: parsed.BOOKING_RESERVATION_TTL_MINUTES,
+      minSavingsBps: parsed.BOOKING_MIN_SAVINGS_BPS,
+      platformCommissionBps: parsed.PLATFORM_COMMISSION_BPS,
+      rateCards,
     },
   };
 }

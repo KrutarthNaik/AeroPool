@@ -3,7 +3,9 @@ import { describe, it } from "node:test";
 import {
   ACCOUNT_ROLES,
   AccountRoleSchema,
+  CreateTripRequestSchema,
   E164PhoneSchema,
+  FlightLookupQuerySchema,
   MUMBAI_AIRPORT,
   RegisterDriverSchema,
   RegisterPassengerSchema,
@@ -117,5 +119,73 @@ describe("@aeropool/shared constants and schemas", () => {
       rejectionReason: "Document image blurry",
     });
     assert.equal(validReject.status, "REJECTED");
+  });
+
+  it("validates trip registration, Mumbai bounds, manual arrival time, and boarding pass consent", () => {
+    const query = FlightLookupQuerySchema.parse({
+      flightNumber: "6e 501",
+      arrivalDate: "2026-12-22",
+    });
+    assert.equal(query.flightNumber, "6E501");
+
+    // Out-of-bounds destination (Delhi instead of Mumbai) rejected
+    assert.throws(() =>
+      CreateTripRequestSchema.parse({
+        terminalCode: "T2",
+        flightNumber: "AI101",
+        arrivalDate: "2026-12-22",
+        arrivalTimeSource: "MANUAL",
+        manualArrivalTime: "2026-12-22T14:30:00.000Z",
+        destinationAddress: "Connaught Place, New Delhi",
+        destinationLatitude: 28.6315,
+        destinationLongitude: 77.2167,
+      }),
+    );
+
+    // MANUAL source without manualArrivalTime rejected
+    assert.throws(() =>
+      CreateTripRequestSchema.parse({
+        terminalCode: "T2",
+        flightNumber: "AI101",
+        arrivalDate: "2026-12-22",
+        arrivalTimeSource: "MANUAL",
+        destinationAddress: "Bandra West, Mumbai",
+        destinationLatitude: 19.0596,
+        destinationLongitude: 72.8295,
+      }),
+    );
+
+    // Boarding pass reference without explicit consent rejected
+    assert.throws(() =>
+      CreateTripRequestSchema.parse({
+        terminalCode: "T2",
+        flightNumber: "AI101",
+        arrivalDate: "2026-12-22",
+        arrivalTimeSource: "FLIGHTAWARE",
+        destinationAddress: "Bandra West, Mumbai",
+        destinationLatitude: 19.0596,
+        destinationLongitude: 72.8295,
+        boardingPassConsent: false,
+        boardingPassRef: "PNR1234",
+      }),
+    );
+
+    const validTrip = CreateTripRequestSchema.parse({
+      terminalCode: "T2",
+      flightNumber: "6e501",
+      arrivalDate: "2026-12-22",
+      arrivalTimeSource: "FLIGHTAWARE",
+      destinationAddress: "Bandra West, Mumbai",
+      destinationLatitude: 19.0596,
+      destinationLongitude: 72.8295,
+      seatCount: 2,
+      luggageCount: 2,
+      luggageSize: "LARGE",
+      matchingPreference: "SAME_FLIGHT_ONLY",
+      boardingPassConsent: true,
+      boardingPassRef: "BP-2026-9988",
+    });
+    assert.equal(validTrip.flightNumber, "6E501");
+    assert.equal(validTrip.matchingPreference, "SAME_FLIGHT_ONLY");
   });
 });

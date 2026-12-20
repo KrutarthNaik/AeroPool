@@ -12,7 +12,19 @@ import {
   type AuthIdentityResolver,
 } from "./modules/auth/clerk-verifier.js";
 import { createDriverRouter } from "./modules/driver/driver.routes.js";
+import {
+  createFlightDataProvider,
+  type FlightDataProvider,
+} from "./modules/flights/flightaware.adapter.js";
+import { createFlightsRouter } from "./modules/flights/flights.routes.js";
 import { createPassengerRouter } from "./modules/passenger/passenger.routes.js";
+import { createMapsProvider, type MapsProvider } from "./modules/routing/maps.adapter.js";
+import { createMapsRouter } from "./modules/routing/maps.routes.js";
+import {
+  PrismaTripsRepository,
+  type TripsRepository,
+} from "./modules/trips/trips.repository.js";
+import { createPassengerTripsRouter } from "./modules/trips/trips.routes.js";
 import { createHealthRouter } from "./routes/health.routes.js";
 import { prisma } from "./shared/db/prisma.js";
 import { AppError } from "./shared/errors/app-error.js";
@@ -21,11 +33,17 @@ import { errorHandler, notFoundHandler } from "./shared/middleware/error-handler
 export interface AppDependencies {
   authRepository?: AuthRepository;
   identityResolver?: AuthIdentityResolver;
+  tripsRepository?: TripsRepository;
+  flightProvider?: FlightDataProvider;
+  mapsProvider?: MapsProvider;
 }
 
 export function createApp(env: AppEnv, deps: AppDependencies = {}): Express {
   const app = express();
   const authRepository = deps.authRepository ?? new PrismaAuthRepository(prisma);
+  const tripsRepository = deps.tripsRepository ?? new PrismaTripsRepository(prisma);
+  const flightProvider = deps.flightProvider ?? createFlightDataProvider(env);
+  const mapsProvider = deps.mapsProvider ?? createMapsProvider(env);
 
   let identityResolver: AuthIdentityResolver;
   let liveClerkClient: ReturnType<typeof createLiveClerkSetup>["clerkClient"] | null = null;
@@ -73,6 +91,18 @@ export function createApp(env: AppEnv, deps: AppDependencies = {}): Express {
 
   app.use("/api/v1", createHealthRouter(env));
   app.use("/api/v1/auth", createAuthRouter(authRepository, identityResolver, env));
+  app.use("/api/v1/flights", createFlightsRouter(authRepository, identityResolver, flightProvider));
+  app.use("/api/v1/maps", createMapsRouter(authRepository, identityResolver, mapsProvider));
+  app.use(
+    "/api/v1/passenger/trips",
+    createPassengerTripsRouter(
+      authRepository,
+      identityResolver,
+      tripsRepository,
+      flightProvider,
+      mapsProvider,
+    ),
+  );
   app.use("/api/v1/passenger", createPassengerRouter(authRepository, identityResolver));
   app.use("/api/v1/driver", createDriverRouter(authRepository, identityResolver));
   app.use("/api/v1/admin", createAdminRouter(authRepository, identityResolver));

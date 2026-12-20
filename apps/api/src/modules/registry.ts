@@ -18,7 +18,7 @@ export const DOMAIN_MODULES: readonly DomainModuleDescriptor[] = [
   {
     name: "flights",
     responsibility: "FlightAware AeroAPI integration, delay detection, and smart waiting windows",
-    status: "scaffolded",
+    status: "active",
   },
   {
     name: "matching",
@@ -28,7 +28,7 @@ export const DOMAIN_MODULES: readonly DomainModuleDescriptor[] = [
   {
     name: "routing",
     responsibility: "Google Maps multi-destination optimization and PostGIS spatial queries",
-    status: "scaffolded",
+    status: "active",
   },
   {
     name: "fares",

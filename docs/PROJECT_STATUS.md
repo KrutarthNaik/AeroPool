@@ -1,24 +1,25 @@
 # AeroPool — Project Status
 
-Last Updated: 2026-12-18
+Last Updated: 2026-12-20
 
 ## Completed
 - Initialized npm workspaces modular monolith (`apps/web`, `apps/api`, `packages/shared`) with Git config, `AGENTS.md`, `README.md`, and `.env.example` templates.
-- Configured PostgreSQL + PostGIS Prisma schema (`User`, `Session`, `PassengerProfile`, `PassengerVerification`, `DriverProfile`, `DriverDocumentVerification`, `AirportZone`), initial migration (`20261217000000_init_foundation_auth`), additive Clerk migration (`20261218000000_add_clerk_auth_support`), and development-only seed (`prisma/seed.ts`).
-- Migrated authentication from Firebase Phone OTP to **Clerk** (`@clerk/nextjs` + `@clerk/ui` + `@clerk/express`) linked to AeroPool Clerk application `app_3NcuuV3J2ELoqUh0j95GEpWy14F` with Email and Google Sign-In enabled.
-- Removed obsolete `firebase` and `firebase-admin` authentication dependencies while retaining FCM notification placeholders (`FCM_PROVIDER_MODE=mock`).
-- Preserved server-side RBAC (`PASSENGER`, `DRIVER`, `ADMIN`), Passenger/Driver registration with `PENDING` verification, restricted Administrator provisioning (`X-Admin-Provision-Secret` / `PROVISIONED_ADMIN_EMAILS`), configurable auth rate limiting, and verification review invariants (`mock:` identities cannot be marked `VERIFIED`).
-- Protected `/passenger`, `/driver`, and `/admin` routes with Clerk server auth (`await auth()`) and role checks, plus `/sign-in`, `/sign-up`, `/register`, and `/unauthorized`.
+- Configured PostgreSQL 17 + PostGIS 3.7 Prisma schema and applied migrations (`20261217000000_init_foundation_auth`, `20261218000000_add_clerk_auth_support`, `20261220000000_add_passenger_trips`).
+- Integrated **Clerk** (`@clerk/nextjs` + `@clerk/express`) in live mode with Email and Google Sign-In, server-side RBAC (`PASSENGER`, `DRIVER`, `ADMIN`), restricted admin provisioning, and `PENDING`/`VERIFIED`/`REJECTED` identity verification invariants.
+- Implemented **Passenger Trip Registration & Airport Arrival Management** for Mumbai Airport (`BOM` T1/T2):
+  - Shared Zod contracts (`packages/shared/src/schemas/trips.ts`) with MMR geographic bounds validation, manual arrival fallback, seat/luggage capacity, pickup readiness/waiting/extra travel times, and `SAME_FLIGHT_ONLY` vs `SAME_OR_DIFFERENT_FLIGHT` matching preference.
+  - FlightAware AeroAPI backend adapter (`apps/api/src/modules/flights/`) with 5-minute TTL caching, delay detection, graceful fallback, and dev-only mock adapter.
+  - Google Maps / Places / Directions backend adapter (`apps/api/src/modules/routing/`) with Mumbai autocomplete, geocoding, PostGIS `geography(Point, 4326)` storage + GIST index, route distance/duration estimation, TTL caching, and dev-only mock adapter.
+  - Passenger trip CRUD & delay refresh endpoints (`GET/POST /api/v1/passenger/trips`, `PATCH /:tripId`, `POST /:tripId/cancel`, `POST /:tripId/refresh-flight`) with pickup window recalculation and optional consent-based boarding-pass travel proof stored solely as a SHA-256 hash (distinct from `PassengerVerification` identity KYC).
+  - Responsive `PassengerTripsManager` UI mounted on `/passenger`.
 
 ## Pending Work
-1. FlightAware AeroAPI integration + flight delay & smart waiting handling.
-2. Flight-aware & cross-flight passenger matching + seat/luggage capacity constraints.
-3. Google Maps multi-destination route optimization & PostGIS corridor matching.
-4. Intelligent individual fare splitting & platform commission calculation.
-5. Driver allocation, ride lifecycle management & Socket.IO live tracking + safety.
-6. Razorpay payments, captures, driver payouts & refunds.
-7. Firebase Cloud Messaging push alerts & Admin BOM operations controls.
+1. Flight-aware & cross-flight passenger matching engine + seat/luggage capacity enforcement.
+2. Multi-destination route optimization & PostGIS corridor matching.
+3. Intelligent individual fare splitting & platform commission calculation.
+4. Driver allocation, ride lifecycle management & Socket.IO live tracking + safety.
+5. Razorpay payments, captures, driver payouts & refunds.
+6. Firebase Cloud Messaging push alerts & Admin BOM operations controls.
 
 ## Blockers
-- Paste your `CLERK_SECRET_KEY` into `apps/api/.env` and `apps/web/.env.local` (and `.env` if used) before starting the live dev servers.
-- Local PostgreSQL/PostGIS instance and live Google Maps/FlightAware/Razorpay/FCM credentials are not yet provisioned; run `npm run db:migrate` once PostgreSQL+PostGIS is running.
+- Live `GOOGLE_MAPS_SERVER_API_KEY`, `NEXT_PUBLIC_GOOGLE_MAPS_API_KEY`, and `FLIGHTAWARE_API_KEY` are not yet configured in local `.env` files; both providers safely operate in explicit `mock` mode with `MOCK` UI badges until keys are supplied.

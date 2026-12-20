@@ -1,5 +1,6 @@
-import type { PassengerDashboardDto } from "@aeropool/shared";
+import type { PassengerDashboardDto, PassengerTripDto } from "@aeropool/shared";
 import { VerificationBadge } from "@/components/auth/verification-badge";
+import { PassengerTripsManager } from "@/components/dashboards/passenger-trips-manager";
 import { PassengerVerificationForm } from "@/components/dashboards/passenger-verification-form";
 import { Badge } from "@/components/ui/badge";
 import {
@@ -13,10 +14,13 @@ import { fetchProtectedJson, requireServerRole } from "@/lib/server-auth";
 
 export default async function PassengerDashboardPage() {
   const { user, token } = await requireServerRole("PASSENGER");
-  const data = await fetchProtectedJson<PassengerDashboardDto>(
-    "/passenger/dashboard",
-    token,
-  );
+  const [data, tripsRes] = await Promise.all([
+    fetchProtectedJson<PassengerDashboardDto>("/passenger/dashboard", token),
+    fetchProtectedJson<{ success: true; trips: PassengerTripDto[] }>(
+      "/passenger/trips",
+      token,
+    ),
+  ]);
 
   return (
     <main className="mx-auto max-w-4xl space-y-6 px-4 py-8 sm:px-6 lg:px-8">
@@ -105,11 +109,18 @@ export default async function PassengerDashboardPage() {
                 </strong>
               </p>
               <div className="mt-4 rounded-md bg-secondary p-3">
-                Flight-aware matching, route optimization, and Razorpay fare splitting will
-                appear here in upcoming milestones.
+                Account Identity Verification is separate from optional boarding-pass
+                proof of flight travel on each trip request below.
               </div>
             </CardContent>
           </Card>
+
+          <div className="md:col-span-2">
+            <PassengerTripsManager
+              initialTrips={tripsRes?.trips ?? []}
+              defaultTerminal={data.profile.preferredTerminal === "T1" ? "T1" : "T2"}
+            />
+          </div>
         </div>
       )}
     </main>

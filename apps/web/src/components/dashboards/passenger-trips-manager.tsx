@@ -1,0 +1,816 @@
+"use client";
+
+import {
+  LUGGAGE_SIZES,
+  MUMBAI_AIRPORT,
+  type FlightLookupResultDto,
+  type GeocodeResultDto,
+  type LuggageSize,
+  type MatchingPreference,
+  type PassengerTripDto,
+  type PlaceAutocompleteResponseDto,
+  type PlaceSuggestionDto,
+  type RouteEstimateDto,
+} from "@aeropool/shared";
+import { useAuth } from "@clerk/nextjs";
+import { Clock, MapPin, PlaneLanding, RefreshCw, Route, Trash2 } from "lucide-react";
+import { useEffect, useState, type FormEvent } from "react";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { apiFetch } from "@/lib/api-client";
+
+function formatLocal(iso: string | null): string {
+  if (!iso) return "N/A";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  return d.toLocaleString("en-IN", {
+    timeZone: MUMBAI_AIRPORT.timezone,
+    day: "2-digit",
+    month: "short",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
+function toDatetimeLocalValue(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+export function PassengerTripsManager({
+  initialTrips,
+  defaultTerminal,
+}: {
+  initialTrips: PassengerTripDto[];
+  defaultTerminal: "T1" | "T2";
+}) {
+  const { getToken } = useAuth();
+  const [trips, setTrips] = useState<PassengerTripDto[]>(initialTrips);
+  const [editingTripId, setEditingTripId] = useState<string | null>(null);
+
+  // Airport & Flight
+  const [terminalCode, setTerminalCode] = useState<"T1" | "T2">(defaultTerminal);
+  const [flightNumber, setFlightNumber] = useState("");
+  const [arrivalDate, setArrivalDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [flightResult, setFlightResult] = useState<FlightLookupResultDto | null>(null);
+  const [useManualTime, setUseManualTime] = useState(false);
+  const [manualArrivalLocal, setManualArrivalLocal] = useState("");
+  const [lookingUpFlight, setLookingUpFlight] = useState(false);
+
+  // Destination & Route
+  const [destQuery, setDestQuery] = useState("");
+  const [suggestions, setSuggestions] = useState<PlaceSuggestionDto[]>([]);
+  const [placesMode, setPlacesMode] = useState<"mock" | "live" | null>(null);
+  const [selectedDest, setSelectedDest] = useState<{
+    placeId: string;
+    address: string;
+    latitude: number;
+    longitude: number;
+  } | null>(null);
+  const [routeEstimate, setRouteEstimate] = useState<RouteEstimateDto | null>(null);
+
+  // Preferences
+  const [seatCount, setSeatCount] = useState("1");
+  const [luggageCount, setLuggageCount] = useState("1");
+  const [luggageSize, setLuggageSize] = useState<LuggageSize>("MEDIUM");
+  const [pickupReadinessMinutes, setPickupReadinessMinutes] = useState("30");
+  const [maxWaitingMinutes, setMaxWaitingMinutes] = useState("45");
+  const [maxAdditionalTravelMinutes, setMaxAdditionalTravelMinutes] = useState("30");
+  const [matchingPreference, setMatchingPreference] = useState<MatchingPreference>(
+    "SAME_OR_DIFFERENT_FLIGHT",
+  );
+
+  // Optional consent-based boarding-pass travel proof
+  const [boardingPassConsent, setBoardingPassConsent] = useState(false);
+  const [boardingPassRef, setBoardingPassRef] = useState("");
+
+  const [busy, setBusy] = useState(false);
+  const [rowBusyId, setRowBusyId] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    const trimmed = destQuery.trim();
+    if (trimmed.length < 2 || (selectedDest && trimmed === selectedDest.address)) {
+      setSuggestions([]);
+      return;
+    }
+
+    const timer = setTimeout(() => {
+      void (async () => {
+        try {
+          const token = await getToken();
+          const res = await apiFetch<PlaceAutocompleteResponseDto>(
+            `/maps/autocomplete?query=${encodeURIComponent(trimmed)}`,
+            { token },
+          );
+          setPlacesMode(res.providerMode);
+          setSuggestions(res.suggestions);
+        } catch {
+          setSuggestions([]);
+        }
+      })();
+    }, 300);
+
+    return () => clearTimeout(timer);
+  }, [destQuery, selectedDest, getToken]);
+
+  async function refreshRoute(
+    term: "T1" | "T2",
+    lat: number,
+    lng: number,
+  ): Promise<void> {
+    const token = await getToken();
+    const route = await apiFetch<RouteEstimateDto>("/maps/route", {
+      method: "POST",
+      token,
+      body: JSON.stringify({
+        airportCode: "BOM",
+        terminalCode: term,
+        destinationLatitude: lat,
+        destinationLongitude: lng,
+      }),
+    });
+    setRouteEstimate(route);
+  }
+
+  async function handleSelectSuggestion(s: PlaceSuggestionDto) {
+    setError(null);
+    setSuggestions([]);
+    try {
+      const token = await getToken();
+      const geo = await apiFetch<GeocodeResultDto>(
+        `/maps/geocode?placeId=${encodeURIComponent(s.placeId)}`,
+        { token },
+      );
+      if (!geo.withinServiceArea) {
+        setError("Selected destination is outside the Mumbai Metropolitan Region service area.");
+        return;
+      }
+      setSelectedDest({
+        placeId: geo.placeId,
+        address: geo.formattedAddress,
+        latitude: geo.latitude,
+        longitude: geo.longitude,
+      });
+      setDestQuery(geo.formattedAddress);
+      await refreshRoute(terminalCode, geo.latitude, geo.longitude);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to geocode destination.");
+    }
+  }
+
+  async function handleLookupFlight() {
+    setError(null);
+    setNotice(null);
+    setLookingUpFlight(true);
+    try {
+      const token = await getToken();
+      const res = await apiFetch<{ success: true; flight: FlightLookupResultDto }>(
+        `/flights/lookup?flightNumber=${encodeURIComponent(flightNumber)}&arrivalDate=${encodeURIComponent(arrivalDate)}`,
+        { token },
+      );
+      setFlightResult(res.flight);
+      if (res.flight.available) {
+        setUseManualTime(false);
+        if (res.flight.terminalCode) {
+          setTerminalCode(res.flight.terminalCode);
+          if (selectedDest) {
+            await refreshRoute(
+              res.flight.terminalCode,
+              selectedDest.latitude,
+              selectedDest.longitude,
+            );
+          }
+        }
+      } else {
+        setUseManualTime(true);
+        setNotice(res.flight.message);
+      }
+    } catch (err) {
+      setUseManualTime(true);
+      setError(
+        err instanceof Error
+          ? `${err.message} You can enter your arrival time manually.`
+          : "Flight lookup failed. Enter arrival time manually.",
+      );
+    } finally {
+      setLookingUpFlight(false);
+    }
+  }
+
+  function resetForm() {
+    setEditingTripId(null);
+    setFlightNumber("");
+    setFlightResult(null);
+    setUseManualTime(false);
+    setManualArrivalLocal("");
+    setDestQuery("");
+    setSelectedDest(null);
+    setRouteEstimate(null);
+    setSeatCount("1");
+    setLuggageCount("1");
+    setLuggageSize("MEDIUM");
+    setPickupReadinessMinutes("30");
+    setMaxWaitingMinutes("45");
+    setMaxAdditionalTravelMinutes("30");
+    setMatchingPreference("SAME_OR_DIFFERENT_FLIGHT");
+    setBoardingPassConsent(false);
+    setBoardingPassRef("");
+  }
+
+  function startEdit(trip: PassengerTripDto) {
+    setEditingTripId(trip.id);
+    setTerminalCode(trip.terminalCode);
+    setFlightNumber(trip.flightNumber);
+    setArrivalDate(trip.arrivalDate);
+    setUseManualTime(trip.arrivalTimeSource === "MANUAL");
+    setManualArrivalLocal(toDatetimeLocalValue(trip.estimatedArrivalAt));
+    setDestQuery(trip.destinationAddress);
+    setSelectedDest({
+      placeId: trip.destinationPlaceId ?? "",
+      address: trip.destinationAddress,
+      latitude: trip.destinationLatitude,
+      longitude: trip.destinationLongitude,
+    });
+    setRouteEstimate({
+      success: true,
+      providerMode: trip.flightProviderMode === "live" ? "live" : "mock",
+      cached: false,
+      originTerminal: trip.terminalCode,
+      distanceMeters: trip.routeDistanceMeters,
+      durationSeconds: trip.routeDurationSeconds,
+      summary: trip.routeSummary,
+      polyline: trip.routePolyline,
+    });
+    setSeatCount(String(trip.seatCount));
+    setLuggageCount(String(trip.luggageCount));
+    setLuggageSize(trip.luggageSize);
+    setPickupReadinessMinutes(String(trip.pickupReadinessMinutes));
+    setMaxWaitingMinutes(String(trip.maxWaitingMinutes));
+    setMaxAdditionalTravelMinutes(String(trip.maxAdditionalTravelMinutes));
+    setMatchingPreference(trip.matchingPreference);
+    setBoardingPassConsent(false);
+    setBoardingPassRef("");
+    setNotice("Editing unmatched trip request.");
+    setError(null);
+  }
+
+  async function handleSubmit(e: FormEvent) {
+    e.preventDefault();
+    setError(null);
+    setNotice(null);
+
+    if (!selectedDest) {
+      setError("Search and select a Mumbai destination from the autocomplete list.");
+      return;
+    }
+
+    const manualIso = manualArrivalLocal ? new Date(manualArrivalLocal).toISOString() : undefined;
+    if (useManualTime && !manualIso) {
+      setError("Please provide your manual arrival date and time.");
+      return;
+    }
+
+    setBusy(true);
+    try {
+      const token = await getToken();
+      if (editingTripId) {
+        const res = await apiFetch<{ success: true; trip: PassengerTripDto }>(
+          `/passenger/trips/${editingTripId}`,
+          {
+            method: "PATCH",
+            token,
+            body: JSON.stringify({
+              terminalCode,
+              arrivalTimeSource: useManualTime ? "MANUAL" : undefined,
+              manualArrivalTime: useManualTime ? manualIso : undefined,
+              destinationPlaceId: selectedDest.placeId || undefined,
+              destinationAddress: selectedDest.address,
+              destinationLatitude: selectedDest.latitude,
+              destinationLongitude: selectedDest.longitude,
+              seatCount: Number(seatCount),
+              luggageCount: Number(luggageCount),
+              luggageSize,
+              pickupReadinessMinutes: Number(pickupReadinessMinutes),
+              maxWaitingMinutes: Number(maxWaitingMinutes),
+              maxAdditionalTravelMinutes: Number(maxAdditionalTravelMinutes),
+              matchingPreference,
+              boardingPassConsent: boardingPassConsent && boardingPassRef ? true : undefined,
+              boardingPassRef: boardingPassConsent && boardingPassRef ? boardingPassRef : undefined,
+            }),
+          },
+        );
+        setTrips((prev) => prev.map((t) => (t.id === res.trip.id ? res.trip : t)));
+        setNotice("Trip request updated.");
+        resetForm();
+      } else {
+        const res = await apiFetch<{ success: true; trip: PassengerTripDto }>(
+          "/passenger/trips",
+          {
+            method: "POST",
+            token,
+            body: JSON.stringify({
+              airportCode: "BOM",
+              terminalCode,
+              flightNumber,
+              arrivalDate,
+              arrivalTimeSource: useManualTime ? "MANUAL" : "FLIGHTAWARE",
+              manualArrivalTime: useManualTime ? manualIso : undefined,
+              destinationPlaceId: selectedDest.placeId || undefined,
+              destinationAddress: selectedDest.address,
+              destinationLatitude: selectedDest.latitude,
+              destinationLongitude: selectedDest.longitude,
+              seatCount: Number(seatCount),
+              luggageCount: Number(luggageCount),
+              luggageSize,
+              pickupReadinessMinutes: Number(pickupReadinessMinutes),
+              maxWaitingMinutes: Number(maxWaitingMinutes),
+              maxAdditionalTravelMinutes: Number(maxAdditionalTravelMinutes),
+              matchingPreference,
+              boardingPassConsent,
+              boardingPassRef: boardingPassConsent ? boardingPassRef : "",
+            }),
+          },
+        );
+        setTrips((prev) => [res.trip, ...prev]);
+        setNotice("Trip registered as UNMATCHED. Pickup window calculated.");
+        resetForm();
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to save trip request.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleRefreshFlight(tripId: string) {
+    setError(null);
+    setRowBusyId(tripId);
+    try {
+      const token = await getToken();
+      const res = await apiFetch<{
+        success: true;
+        updated: boolean;
+        delayChanged?: boolean;
+        message: string;
+        trip: PassengerTripDto;
+      }>(`/passenger/trips/${tripId}/refresh-flight`, { method: "POST", token });
+      setTrips((prev) => prev.map((t) => (t.id === res.trip.id ? res.trip : t)));
+      setNotice(res.message);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to refresh flight status.");
+    } finally {
+      setRowBusyId(null);
+    }
+  }
+
+  async function handleCancel(tripId: string) {
+    setError(null);
+    setRowBusyId(tripId);
+    try {
+      const token = await getToken();
+      const res = await apiFetch<{ success: true; trip: PassengerTripDto }>(
+        `/passenger/trips/${tripId}/cancel`,
+        { method: "POST", token },
+      );
+      setTrips((prev) => prev.map((t) => (t.id === res.trip.id ? res.trip : t)));
+      setNotice("Trip request cancelled.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to cancel trip.");
+    } finally {
+      setRowBusyId(null);
+    }
+  }
+
+  return (
+    <div className="space-y-6">
+      <Card>
+        <CardHeader>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <CardTitle className="flex items-center gap-2">
+              <PlaneLanding className="h-5 w-5 text-primary" />
+              {editingTripId ? "Edit Unmatched Trip Request" : "Register Airport Arrival Trip"}
+            </CardTitle>
+            <Badge variant="secondary">Hub: BOM ({MUMBAI_AIRPORT.city})</Badge>
+          </div>
+          <CardDescription>
+            Look up your flight arrival at Mumbai Airport, pick a destination, and set seat,
+            luggage, and waiting preferences.
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          <form onSubmit={handleSubmit} className="space-y-5">
+            {error && (
+              <div className="rounded-md border border-red-300 bg-red-50 p-3 text-xs text-red-800">
+                {error}
+              </div>
+            )}
+            {notice && (
+              <div className="rounded-md border border-sky-200 bg-sky-50 p-3 text-xs text-sky-900">
+                {notice}
+              </div>
+            )}
+
+            <div className="grid gap-3 sm:grid-cols-4">
+              <div className="space-y-1">
+                <label className="text-xs font-medium">Airport</label>
+                <Input value="BOM — Mumbai" disabled />
+              </div>
+              <div className="space-y-1">
+                <label className="text-xs font-medium">Terminal</label>
+                <select
+                  className="h-10 w-full rounded-md border border-border bg-background px-3 text-sm"
+                  value={terminalCode}
+                  onChange={(e) => {
+                    const next = e.target.value as "T1" | "T2";
+                    setTerminalCode(next);
+                    if (selectedDest) {
+                      void refreshRoute(next, selectedDest.latitude, selectedDest.longitude);
+                    }
+                  }}
+                >
+                  <option value="T1">T1 (Domestic)</option>
+                  <option value="T2">T2 (International)</option>
+                </select>
+              </div>
+              <div className="space-y-1">
+                <label className="text-xs font-medium">Flight Number</label>
+                <Input
+                  value={flightNumber}
+                  onChange={(e) => setFlightNumber(e.target.value.toUpperCase())}
+                  placeholder="e.g. 6E501 or AI101"
+                  disabled={Boolean(editingTripId)}
+                  required
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="text-xs font-medium">Arrival Date</label>
+                <Input
+                  type="date"
+                  value={arrivalDate}
+                  onChange={(e) => setArrivalDate(e.target.value)}
+                  disabled={Boolean(editingTripId)}
+                  required
+                />
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-3">
+              {!editingTripId && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={handleLookupFlight}
+                  disabled={!flightNumber || lookingUpFlight}
+                >
+                  <RefreshCw className="mr-1.5 h-3.5 w-3.5" />
+                  {lookingUpFlight ? "Checking Flight..." : "Lookup Flight Status"}
+                </Button>
+              )}
+              <label className="flex items-center gap-2 text-xs text-muted-foreground">
+                <input
+                  type="checkbox"
+                  checked={useManualTime}
+                  onChange={(e) => setUseManualTime(e.target.checked)}
+                />
+                Enter arrival time manually
+              </label>
+            </div>
+
+            {flightResult && (
+              <div className="rounded-md border border-border bg-secondary/50 p-3 text-xs space-y-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <strong className="text-foreground">
+                    {flightResult.flightNumber} ({flightResult.flightStatus})
+                  </strong>
+                  <Badge variant="outline">{flightResult.providerMode.toUpperCase()}</Badge>
+                  {flightResult.cached && <Badge variant="secondary">CACHED</Badge>}
+                  {flightResult.delayMinutes > 0 && (
+                    <Badge variant="outline" className="border-amber-300 bg-amber-50 text-amber-800">
+                      +{flightResult.delayMinutes}m delay
+                    </Badge>
+                  )}
+                </div>
+                <p className="text-muted-foreground">
+                  {flightResult.available
+                    ? `Estimated Arrival: ${formatLocal(flightResult.estimatedArrivalAt)} • Terminal: ${flightResult.terminalCode ?? terminalCode}`
+                    : flightResult.message}
+                </p>
+              </div>
+            )}
+
+            {useManualTime && (
+              <div className="space-y-1 max-w-xs">
+                <label className="text-xs font-medium">Manual Arrival Date & Time</label>
+                <Input
+                  type="datetime-local"
+                  value={manualArrivalLocal}
+                  onChange={(e) => setManualArrivalLocal(e.target.value)}
+                  required
+                />
+              </div>
+            )}
+
+            <div className="space-y-2 border-t border-border pt-4">
+              <div className="flex items-center justify-between">
+                <label className="text-xs font-medium flex items-center gap-1.5">
+                  <MapPin className="h-3.5 w-3.5 text-primary" />
+                  Mumbai Destination (Autocomplete)
+                </label>
+                {placesMode && <Badge variant="outline">MAPS: {placesMode.toUpperCase()}</Badge>}
+              </div>
+              <div className="relative">
+                <Input
+                  value={destQuery}
+                  onChange={(e) => {
+                    setDestQuery(e.target.value);
+                    if (selectedDest && e.target.value !== selectedDest.address) {
+                      setSelectedDest(null);
+                      setRouteEstimate(null);
+                    }
+                  }}
+                  placeholder="Type a Mumbai area (e.g. Bandra West, BKC, Powai, Andheri)..."
+                  required
+                />
+                {suggestions.length > 0 && (
+                  <ul className="mt-1 max-h-48 overflow-auto rounded-md border border-border bg-card shadow-md">
+                    {suggestions.map((s) => (
+                      <li key={s.placeId}>
+                        <button
+                          type="button"
+                          onClick={() => void handleSelectSuggestion(s)}
+                          className="w-full px-3 py-2 text-left text-xs hover:bg-secondary"
+                        >
+                          <p className="font-medium text-foreground">{s.primaryText}</p>
+                          <p className="text-muted-foreground">{s.secondaryText}</p>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+
+              {selectedDest && routeEstimate && (
+                <div className="flex flex-wrap items-center gap-4 rounded-md border border-border bg-secondary/40 p-3 text-xs">
+                  <span className="flex items-center gap-1.5 font-medium text-foreground">
+                    <Route className="h-3.5 w-3.5 text-primary" />
+                    BOM {routeEstimate.originTerminal} → {selectedDest.address}
+                  </span>
+                  <span className="text-muted-foreground">
+                    Distance:{" "}
+                    <strong className="text-foreground">
+                      {(routeEstimate.distanceMeters / 1000).toFixed(1)} km
+                    </strong>
+                  </span>
+                  <span className="text-muted-foreground">
+                    Est. Drive:{" "}
+                    <strong className="text-foreground">
+                      {Math.round(routeEstimate.durationSeconds / 60)} min
+                    </strong>
+                  </span>
+                  <span className="text-muted-foreground">
+                    Coords: {selectedDest.latitude.toFixed(4)}, {selectedDest.longitude.toFixed(4)}
+                  </span>
+                </div>
+              )}
+            </div>
+
+            <div className="grid gap-3 border-t border-border pt-4 sm:grid-cols-3">
+              <div className="space-y-1">
+                <label className="text-xs font-medium">Seats Needed (1–4)</label>
+                <Input
+                  type="number"
+                  min={1}
+                  max={4}
+                  value={seatCount}
+                  onChange={(e) => setSeatCount(e.target.value)}
+                  required
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="text-xs font-medium">Luggage Pieces (0–6)</label>
+                <Input
+                  type="number"
+                  min={0}
+                  max={6}
+                  value={luggageCount}
+                  onChange={(e) => setLuggageCount(e.target.value)}
+                  required
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="text-xs font-medium">Luggage Size</label>
+                <select
+                  className="h-10 w-full rounded-md border border-border bg-background px-3 text-sm"
+                  value={luggageSize}
+                  onChange={(e) => setLuggageSize(e.target.value as LuggageSize)}
+                >
+                  {LUGGAGE_SIZES.map((s) => (
+                    <option key={s} value={s}>
+                      {s}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="space-y-1">
+                <label className="text-xs font-medium">Pickup Readiness (min after landing)</label>
+                <Input
+                  type="number"
+                  min={10}
+                  max={180}
+                  value={pickupReadinessMinutes}
+                  onChange={(e) => setPickupReadinessMinutes(e.target.value)}
+                  required
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="text-xs font-medium">Max Waiting Time (min)</label>
+                <Input
+                  type="number"
+                  min={10}
+                  max={180}
+                  value={maxWaitingMinutes}
+                  onChange={(e) => setMaxWaitingMinutes(e.target.value)}
+                  required
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="text-xs font-medium">Max Extra Travel Time (min)</label>
+                <Input
+                  type="number"
+                  min={5}
+                  max={120}
+                  value={maxAdditionalTravelMinutes}
+                  onChange={(e) => setMaxAdditionalTravelMinutes(e.target.value)}
+                  required
+                />
+              </div>
+            </div>
+
+            <div className="space-y-1 max-w-sm">
+              <label className="text-xs font-medium">Passenger Matching Preference</label>
+              <select
+                className="h-10 w-full rounded-md border border-border bg-background px-3 text-sm"
+                value={matchingPreference}
+                onChange={(e) => setMatchingPreference(e.target.value as MatchingPreference)}
+              >
+                <option value="SAME_OR_DIFFERENT_FLIGHT">
+                  Same or Different Flights (Recommended)
+                </option>
+                <option value="SAME_FLIGHT_ONLY">Same Flight Only</option>
+              </select>
+            </div>
+
+            <div className="space-y-2 rounded-md border border-border bg-secondary/30 p-3">
+              <p className="text-xs font-semibold text-foreground">
+                Optional Proof of Flight Travel (Boarding-Pass Consent)
+              </p>
+              <p className="text-[11px] text-muted-foreground">
+                Separate from Account Identity Verification. Your boarding-pass reference is
+                one-way SHA-256 hashed; raw barcode or PNR data is never stored.
+              </p>
+              <label className="flex items-center gap-2 text-xs">
+                <input
+                  type="checkbox"
+                  checked={boardingPassConsent}
+                  onChange={(e) => setBoardingPassConsent(e.target.checked)}
+                />
+                I consent to submitting a hashed confirmation reference as proof of travel.
+              </label>
+              {boardingPassConsent && (
+                <Input
+                  value={boardingPassRef}
+                  onChange={(e) => setBoardingPassRef(e.target.value)}
+                  placeholder="Optional boarding-pass/PNR confirmation ref"
+                  className="max-w-xs"
+                />
+              )}
+            </div>
+
+            <div className="flex gap-2">
+              <Button type="submit" disabled={busy}>
+                {busy
+                  ? "Saving..."
+                  : editingTripId
+                    ? "Save Trip Updates"
+                    : "Register Arrival Trip"}
+              </Button>
+              {editingTripId && (
+                <Button type="button" variant="outline" onClick={resetForm}>
+                  Cancel Edit
+                </Button>
+              )}
+            </div>
+          </form>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Your Airport Trip Requests</CardTitle>
+          <CardDescription>
+            Edit, refresh flight delay windows, or cancel unmatched requests.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-3">
+          {trips.length === 0 ? (
+            <p className="text-xs text-muted-foreground">No trip requests registered yet.</p>
+          ) : (
+            trips.map((trip) => (
+              <div
+                key={trip.id}
+                className="space-y-2 rounded-lg border border-border p-4 text-xs"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-sm font-semibold text-foreground">
+                      {trip.flightNumber} → {trip.destinationAddress}
+                    </span>
+                    <Badge variant={trip.status === "CANCELLED" ? "secondary" : "outline"}>
+                      {trip.status}
+                    </Badge>
+                    <Badge variant="outline">
+                      {trip.flightStatus}
+                      {trip.delayMinutes > 0 ? ` (+${trip.delayMinutes}m)` : ""}
+                    </Badge>
+                    <Badge variant="secondary">
+                      Travel Proof: {trip.travelProofStatus}
+                    </Badge>
+                  </div>
+                  <span className="text-muted-foreground">
+                    BOM {trip.terminalCode} • {trip.arrivalTimeSource} (
+                    {trip.flightProviderMode})
+                  </span>
+                </div>
+
+                <div className="flex flex-wrap gap-x-4 gap-y-1 text-muted-foreground">
+                  <span className="flex items-center gap-1">
+                    <Clock className="h-3.5 w-3.5" />
+                    Pickup: {formatLocal(trip.pickupWindowStart)} –{" "}
+                    {formatLocal(trip.pickupWindowEnd)}
+                  </span>
+                  <span>
+                    Route: {(trip.routeDistanceMeters / 1000).toFixed(1)} km (~
+                    {Math.round(trip.routeDurationSeconds / 60)} min)
+                  </span>
+                  <span>
+                    {trip.seatCount} seat(s) • {trip.luggageCount} {trip.luggageSize} bag(s)
+                  </span>
+                  <span>
+                    Max extra travel: {trip.maxAdditionalTravelMinutes}m •{" "}
+                    {trip.matchingPreference === "SAME_FLIGHT_ONLY"
+                      ? "Same flight only"
+                      : "Same/different flights"}
+                  </span>
+                </div>
+
+                {trip.status === "UNMATCHED" && (
+                  <div className="flex flex-wrap gap-2 pt-1">
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={rowBusyId === trip.id}
+                      onClick={() => startEdit(trip)}
+                    >
+                      Edit
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={rowBusyId === trip.id}
+                      onClick={() => void handleRefreshFlight(trip.id)}
+                    >
+                      <RefreshCw className="mr-1 h-3 w-3" />
+                      Refresh Flight
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="destructive"
+                      disabled={rowBusyId === trip.id}
+                      onClick={() => void handleCancel(trip.id)}
+                    >
+                      <Trash2 className="mr-1 h-3 w-3" />
+                      Cancel
+                    </Button>
+                  </div>
+                )}
+              </div>
+            ))
+          )}
+        </CardContent>
+      </Card>
+    </div>
+  );
+}

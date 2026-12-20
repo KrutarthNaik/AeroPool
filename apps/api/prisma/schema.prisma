@@ -30,6 +30,46 @@ enum IdentityDocumentType {
   NATIONAL_ID
 }
 
+enum TripRequestStatus {
+  UNMATCHED
+  MATCHED
+  CANCELLED
+  COMPLETED
+}
+
+enum FlightStatus {
+  SCHEDULED
+  EN_ROUTE
+  DELAYED
+  LANDED
+  CANCELLED
+  UNKNOWN
+}
+
+enum ArrivalTimeSource {
+  FLIGHTAWARE
+  MANUAL
+}
+
+enum LuggageSize {
+  SMALL
+  MEDIUM
+  LARGE
+  MIXED
+}
+
+enum MatchingPreference {
+  SAME_FLIGHT_ONLY
+  SAME_OR_DIFFERENT_FLIGHT
+}
+
+enum TravelProofStatus {
+  NOT_SUBMITTED
+  CONSENT_RECORDED
+  VERIFIED
+  REJECTED
+}
+
 model User {
   id          String      @id @default(cuid())
   clerkUserId String?     @unique
@@ -76,6 +116,7 @@ model PassengerProfile {
 
   user         User                   @relation(fields: [userId], references: [id], onDelete: Cascade)
   verification PassengerVerification?
+  trips        PassengerTripRequest[]
 }
 
 model PassengerVerification {
@@ -143,4 +184,53 @@ model AirportZone {
   createdAt    DateTime                               @default(now())
 
   @@unique([airportCode, terminalCode])
+}
+
+// Passenger arrival & ride-pooling request. Keeps proof of flight travel
+// (travelProof*) strictly separate from account identity KYC (PassengerVerification).
+model PassengerTripRequest {
+  id                         String                                 @id @default(cuid())
+  passengerProfileId         String
+  status                     TripRequestStatus                      @default(UNMATCHED)
+  airportCode                String                                 @default("BOM")
+  terminalCode               String
+  flightNumber               String
+  arrivalDate                String
+  flightStatus               FlightStatus                           @default(UNKNOWN)
+  flightProviderMode         String                                 @default("mock")
+  arrivalTimeSource          ArrivalTimeSource                      @default(FLIGHTAWARE)
+  scheduledArrivalAt         DateTime?
+  estimatedArrivalAt         DateTime
+  delayMinutes               Int                                    @default(0)
+  destinationPlaceId         String?
+  destinationAddress         String
+  destinationLatitude        Float
+  destinationLongitude       Float
+  destinationLocation        Unsupported("geography(Point, 4326)")?
+  routeDistanceMeters        Int                                    @default(0)
+  routeDurationSeconds       Int                                    @default(0)
+  routeSummary               String                                 @default("")
+  routePolyline              String?
+  seatCount                  Int                                    @default(1)
+  luggageCount               Int                                    @default(1)
+  luggageSize                LuggageSize                            @default(MEDIUM)
+  pickupReadinessMinutes     Int                                    @default(30)
+  maxWaitingMinutes          Int                                    @default(45)
+  maxAdditionalTravelMinutes Int                                    @default(30)
+  pickupWindowStart          DateTime
+  pickupWindowEnd            DateTime
+  matchingPreference         MatchingPreference                     @default(SAME_OR_DIFFERENT_FLIGHT)
+  travelProofStatus          TravelProofStatus                      @default(NOT_SUBMITTED)
+  travelProofConsentAt       DateTime?
+  travelProofMethod          String?
+  travelProofFlightHash      String?
+  cancelledAt                DateTime?
+  createdAt                  DateTime                               @default(now())
+  updatedAt                  DateTime                               @updatedAt
+
+  passengerProfile PassengerProfile @relation(fields: [passengerProfileId], references: [id], onDelete: Cascade)
+
+  @@index([passengerProfileId, status])
+  @@index([airportCode, terminalCode, arrivalDate, status])
+  @@index([flightNumber, arrivalDate])
 }

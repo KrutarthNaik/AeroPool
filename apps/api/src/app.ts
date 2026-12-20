@@ -29,7 +29,7 @@ import {
   type TripsRepository,
 } from "./modules/trips/trips.repository.js";
 import { createPassengerTripsRouter } from "./modules/trips/trips.routes.js";
-import { createHealthRouter } from "./routes/health.routes.js";
+import { createHealthRouter, type DbHealthChecker } from "./routes/health.routes.js";
 import { prisma } from "./shared/db/prisma.js";
 import { AppError } from "./shared/errors/app-error.js";
 import { errorHandler, notFoundHandler } from "./shared/middleware/error-handler.js";
@@ -41,6 +41,7 @@ export interface AppDependencies {
   flightProvider?: FlightDataProvider;
   mapsProvider?: MapsProvider;
   apiUsageBudgetStore?: ApiUsageBudgetStore;
+  dbHealthCheck?: DbHealthChecker;
 }
 
 export function createApp(env: AppEnv, deps: AppDependencies = {}): Express {
@@ -95,7 +96,7 @@ export function createApp(env: AppEnv, deps: AppDependencies = {}): Express {
     });
   }
 
-  app.use("/api/v1", createHealthRouter(env));
+  app.use("/api/v1", createHealthRouter(env, deps.dbHealthCheck));
   app.use("/api/v1/auth", createAuthRouter(authRepository, identityResolver, env));
   app.use(
     "/api/v1/flights",

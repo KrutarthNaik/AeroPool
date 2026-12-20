@@ -1,6 +1,11 @@
-import "dotenv/config";
+import path from "node:path";
+import dotenv from "dotenv";
 import { MUMBAI_AIRPORT } from "@aeropool/shared";
 import prismaPkg from "@prisma/client";
+
+// Load backend-local .env first, then fall back to workspace root .env without overriding.
+dotenv.config();
+dotenv.config({ path: path.resolve(process.cwd(), "../../.env"), override: false });
 
 const { PrismaClient } = prismaPkg;
 

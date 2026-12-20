@@ -4,7 +4,7 @@ Last Updated: 2026-12-20
 
 ## Completed
 - Initialized npm workspaces modular monolith (`apps/web`, `apps/api`, `packages/shared`) with Git config, `AGENTS.md`, `README.md`, and `.env.example` templates.
-- Configured PostgreSQL 17 + PostGIS 3.7 Prisma schema and applied migrations (`20261217000000_init_foundation_auth`, `20261218000000_add_clerk_auth_support`, `20261220000000_add_passenger_trips`, `20261220120000_migrate_cost_efficient_providers`).
+- Configured **Neon PostgreSQL** with **PostGIS 3.6** and Prisma (`DATABASE_URL` pooled runtime endpoint + `DIRECT_URL` direct migration endpoint); applied all 4 migrations (`20261217000000_init_foundation_auth`, `20261218000000_add_clerk_auth_support`, `20261220000000_add_passenger_trips`, `20261220120000_migrate_cost_efficient_providers`), seeded BOM T1/T2 PostGIS zones, added `GET /api/v1/health/db`, Neon pooler/`DIRECT_URL` validation, and graceful Prisma disconnect on shutdown.
 - Integrated **Clerk** (`@clerk/nextjs` + `@clerk/express`) in live mode with Email and Google Sign-In, server-side RBAC (`PASSENGER`, `DRIVER`, `ADMIN`), restricted admin provisioning, and `PENDING`/`VERIFIED`/`REJECTED` identity verification invariants.
 - Implemented **Passenger Trip Registration & Airport Arrival Management** for Mumbai Airport (`BOM` T1/T2) with shared Zod contracts, MMR geographic bounds, pickup window calculation, manual arrival fallback, and optional SHA-256 hashed boarding-pass travel proof (strictly separate from `PassengerVerification` KYC).
 - Migrated external services to a **cost-efficient free-tier architecture**:

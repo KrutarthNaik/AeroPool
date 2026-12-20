@@ -105,6 +105,43 @@ export function loadEnv(source: Record<string, string | undefined> = process.env
     );
   }
 
+  // Validate PostgreSQL / Neon URL configuration (pooled runtime URL + direct migration URL).
+  const dbUrlRaw = source.DATABASE_URL?.trim();
+  const directUrlRaw = source.DIRECT_URL?.trim();
+  if (parsed.NODE_ENV === "production" && isPlaceholderSecret(dbUrlRaw)) {
+    throw new Error(
+      "Invalid configuration: DATABASE_URL is required in production and cannot be a placeholder.",
+    );
+  }
+  if (dbUrlRaw && !isPlaceholderSecret(dbUrlRaw)) {
+    let dbParsed: URL;
+    try {
+      dbParsed = new URL(dbUrlRaw);
+    } catch {
+      throw new Error("Invalid configuration: DATABASE_URL must be a valid PostgreSQL URL.");
+    }
+    const isNeonPooler =
+      dbParsed.hostname.endsWith(".neon.tech") && dbParsed.hostname.includes("-pooler.");
+    if (isNeonPooler) {
+      if (!directUrlRaw || isPlaceholderSecret(directUrlRaw)) {
+        throw new Error(
+          "Invalid configuration: DIRECT_URL (non-pooled Neon endpoint) is required when DATABASE_URL uses a Neon pooler host.",
+        );
+      }
+      let directParsed: URL;
+      try {
+        directParsed = new URL(directUrlRaw);
+      } catch {
+        throw new Error("Invalid configuration: DIRECT_URL must be a valid PostgreSQL URL.");
+      }
+      if (directParsed.hostname.includes("-pooler.")) {
+        throw new Error(
+          "Invalid configuration: DIRECT_URL must point to the direct (non-pooled) Neon host, not the -pooler endpoint.",
+        );
+      }
+    }
+  }
+
   if (
     parsed.ADMIN_PROVISIONING_SECRET &&
     parsed.ADMIN_PROVISIONING_SECRET.trim().length > 0 &&

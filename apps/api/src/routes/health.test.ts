@@ -65,6 +65,28 @@ describe("@aeropool/api configuration and health endpoint", () => {
       () =>
         loadEnv({
           NODE_ENV: "test",
+          DATABASE_URL:
+            "postgresql://user:pass@ep-demo-pooler.ap-southeast-1.aws.neon.tech/neondb?sslmode=require",
+        }),
+      /DIRECT_URL/,
+    );
+
+    assert.throws(
+      () =>
+        loadEnv({
+          NODE_ENV: "test",
+          DATABASE_URL:
+            "postgresql://user:pass@ep-demo-pooler.ap-southeast-1.aws.neon.tech/neondb?sslmode=require",
+          DIRECT_URL:
+            "postgresql://user:pass@ep-demo-pooler.ap-southeast-1.aws.neon.tech/neondb?sslmode=require",
+        }),
+      /non-pooled/,
+    );
+
+    assert.throws(
+      () =>
+        loadEnv({
+          NODE_ENV: "test",
           AUTH_PROVIDER_MODE: "live",
           CLERK_PUBLISHABLE_KEY: "pk_test_valid",
           CLERK_SECRET_KEY: "sk_test_PASTE_YOUR_CLERK_SECRET_KEY_HERE",
@@ -133,7 +155,13 @@ describe("@aeropool/api configuration and health endpoint", () => {
 
   it("serves GET /api/v1/health with BOM airport and integration modes", async () => {
     const env = loadEnv({ NODE_ENV: "test" });
-    const app = createApp(env);
+    const app = createApp(env, {
+      dbHealthCheck: async () => ({
+        connected: true,
+        postgisVersion: "3.6",
+        latencyMs: 12,
+      }),
+    });
     const server = createServer(app);
 
     await new Promise<void>((resolve) => {
@@ -152,6 +180,45 @@ describe("@aeropool/api configuration and health endpoint", () => {
       assert.equal(body.integrations.razorpay, "mock");
       assert.ok(body.modules.includes("matching"));
       assert.ok(body.modules.includes("routing"));
+
+      const dbRes = await fetch(`http://127.0.0.1:${address.port}/api/v1/health/db`);
+      assert.equal(dbRes.status, 200);
+      const dbBody = (await dbRes.json()) as {
+        success: boolean;
+        database: string;
+        postgisVersion: string;
+      };
+      assert.equal(dbBody.success, true);
+      assert.equal(dbBody.database, "connected");
+      assert.equal(dbBody.postgisVersion, "3.6");
+    } finally {
+      await new Promise<void>((resolve, reject) => {
+        server.close((err) => (err ? reject(err) : resolve()));
+      });
+    }
+  });
+
+  it("returns 503 DATABASE_UNAVAILABLE on GET /api/v1/health/db when disconnected", async () => {
+    const env = loadEnv({ NODE_ENV: "test" });
+    const app = createApp(env, {
+      dbHealthCheck: async () => ({
+        connected: false,
+        postgisVersion: null,
+        latencyMs: 5,
+      }),
+    });
+    const server = createServer(app);
+
+    await new Promise<void>((resolve) => {
+      server.listen(0, "127.0.0.1", () => resolve());
+    });
+
+    try {
+      const address = server.address() as AddressInfo;
+      const dbRes = await fetch(`http://127.0.0.1:${address.port}/api/v1/health/db`);
+      assert.equal(dbRes.status, 503);
+      const dbBody = (await dbRes.json()) as { error: { code: string } };
+      assert.equal(dbBody.error.code, "DATABASE_UNAVAILABLE");
     } finally {
       await new Promise<void>((resolve, reject) => {
         server.close((err) => (err ? reject(err) : resolve()));

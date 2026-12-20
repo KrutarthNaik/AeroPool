@@ -33,6 +33,17 @@ export class LiveClerkIdentityResolver implements AuthIdentityResolver {
 
     if (!auth.userId) {
       if (hasAuthorizationHeader) {
+        const reason =
+          typeof auth === "object" && auth && "reason" in auth
+            ? String((auth as { reason?: unknown }).reason ?? "")
+            : "";
+        if (reason.toLowerCase().includes("expired")) {
+          throw new AppError(
+            "Clerk session token has expired. Please refresh or sign in again.",
+            401,
+            "SESSION_EXPIRED",
+          );
+        }
         throw new AppError(
           "Invalid or expired Clerk session token.",
           401,
@@ -97,6 +108,14 @@ export class MockClerkIdentityResolver implements AuthIdentityResolver {
 
     if (token.startsWith("expired:")) {
       throw new AppError("Session has expired. Please sign in again.", 401, "SESSION_EXPIRED");
+    }
+
+    if (token.startsWith("eyJ")) {
+      throw new AppError(
+        "Backend authentication is running in mock mode. Set AUTH_PROVIDER_MODE=live with Clerk keys to verify real session tokens.",
+        401,
+        "AUTH_MODE_MISMATCH",
+      );
     }
 
     if (!token.startsWith("mock-clerk:")) {

@@ -53,6 +53,24 @@ describe("@aeropool/api configuration and health endpoint", () => {
     );
   });
 
+  it("auto-enables live auth mode when valid Clerk keys are present and AUTH_PROVIDER_MODE is omitted", () => {
+    const autoLive = loadEnv({
+      NODE_ENV: "development",
+      CLERK_PUBLISHABLE_KEY: "pk_test_configured_key",
+      CLERK_SECRET_KEY: "sk_test_configured_secret_value",
+    });
+    assert.equal(autoLive.AUTH_PROVIDER_MODE, "live");
+    assert.equal(autoLive.integrations.auth, "live");
+
+    const explicitMock = loadEnv({
+      NODE_ENV: "test",
+      CLERK_PUBLISHABLE_KEY: "pk_test_configured_key",
+      CLERK_SECRET_KEY: "sk_test_configured_secret_value",
+      AUTH_PROVIDER_MODE: "mock",
+    });
+    assert.equal(explicitMock.AUTH_PROVIDER_MODE, "mock");
+  });
+
   it("parses multi-origin CORS_ORIGIN values and maps Prisma errors to structured HTTP responses", () => {
     const env = loadEnv({
       NODE_ENV: "test",

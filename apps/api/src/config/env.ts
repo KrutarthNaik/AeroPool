@@ -17,7 +17,7 @@ const EnvSchema = z.object({
   PROVISIONED_ADMIN_EMAILS: z.string().optional(),
   PROVISIONED_ADMIN_PHONES: z.string().optional(),
 
-  AUTH_PROVIDER_MODE: z.enum(["mock", "live"]).default("mock"),
+  AUTH_PROVIDER_MODE: z.enum(["mock", "live"]).optional(),
   MAPS_PROVIDER_MODE: z.enum(["mock", "live"]).default("mock"),
   FLIGHT_PROVIDER_MODE: z.enum(["mock", "sandbox", "live"]).default("mock"),
   PAYMENT_PROVIDER_MODE: z.enum(["mock", "sandbox", "live"]).default("mock"),
@@ -47,7 +47,8 @@ const EnvSchema = z.object({
   PLATFORM_COMMISSION_BPS: z.coerce.number().int().min(0).max(5000).default(1500),
 });
 
-export type AppEnv = z.infer<typeof EnvSchema> & {
+export type AppEnv = Omit<z.infer<typeof EnvSchema>, "AUTH_PROVIDER_MODE"> & {
+  AUTH_PROVIDER_MODE: "mock" | "live";
   corsOrigins: string[];
   provisionedAdminEmails: string[];
   provisionedAdminPhones: string[];
@@ -86,7 +87,15 @@ function assertRequiredKeys(
 export function loadEnv(source: Record<string, string | undefined> = process.env): AppEnv {
   const parsed = EnvSchema.parse(source);
 
-  if (parsed.NODE_ENV === "production" && parsed.AUTH_PROVIDER_MODE === "mock") {
+  const hasLiveClerkKeys =
+    !isPlaceholderSecret(source.CLERK_PUBLISHABLE_KEY) &&
+    !isPlaceholderSecret(source.CLERK_SECRET_KEY);
+
+  const authProviderMode: "mock" | "live" =
+    parsed.AUTH_PROVIDER_MODE ??
+    (parsed.NODE_ENV === "production" || hasLiveClerkKeys ? "live" : "mock");
+
+  if (parsed.NODE_ENV === "production" && authProviderMode === "mock") {
     throw new Error(
       'Invalid configuration: AUTH_PROVIDER_MODE cannot be "mock" when NODE_ENV=production.',
     );
@@ -102,7 +111,7 @@ export function loadEnv(source: Record<string, string | undefined> = process.env
     );
   }
 
-  assertRequiredKeys(source, "AUTH_PROVIDER_MODE", parsed.AUTH_PROVIDER_MODE, [
+  assertRequiredKeys(source, "AUTH_PROVIDER_MODE", authProviderMode, [
     "CLERK_PUBLISHABLE_KEY",
     "CLERK_SECRET_KEY",
   ]);
@@ -142,11 +151,12 @@ export function loadEnv(source: Record<string, string | undefined> = process.env
 
   return {
     ...parsed,
+    AUTH_PROVIDER_MODE: authProviderMode,
     corsOrigins,
     provisionedAdminEmails,
     provisionedAdminPhones,
     integrations: {
-      auth: parsed.AUTH_PROVIDER_MODE,
+      auth: authProviderMode,
       maps: parsed.MAPS_PROVIDER_MODE,
       flightAware: parsed.FLIGHT_PROVIDER_MODE,
       razorpay: parsed.PAYMENT_PROVIDER_MODE,

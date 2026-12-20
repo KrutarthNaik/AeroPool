@@ -18,16 +18,22 @@ Last Updated: 2026-12-20
   - Privacy-safe passenger matching API (`/api/v1/passenger/matches`) and `PassengerMatchesPanel` UI on `/passenger`.
 - Implemented **Shared Ride Booking Engine, Smart Waiting & Integer-Paise Fair Fare Splitting**:
   - Shared contracts (`packages/shared/src/schemas/bookings.ts`), all 11 ride lifecycle states (`SEARCHING` → `COMPLETED`, plus `CANCELLED`/`EXPIRED`) with strict transition guardrails, operator rate cards in integer paise (`SEDAN`, `SUV`, `XL_VAN`), and `formatPaiseToInr()`.
-  - Prisma migration `20261220180000_add_shared_ride_bookings` applied to Neon (6/6 migrations) adding `RideBooking`, `RideBookingMember`, and a partial unique index preventing duplicate active reservations per trip.
+  - Prisma migration `20261220180000_add_shared_ride_bookings` applied to Neon adding `RideBooking`, `RideBookingMember`, and a partial unique index preventing duplicate active reservations per trip.
   - Integer-paise segment fare calculator (`apps/api/src/modules/fares/fare-calculator.ts`): largest-remainder allocation guaranteeing exact-sum invariants (`sum === quotedGroupFarePaise`, `commission + payout === quotedGroupFarePaise`), shared vs exclusive detour leg splitting, minimum savings threshold enforcement.
   - Booking service & repository (`apps/api/src/modules/rides/`): time-limited seat reservations, `DEPART_IMMEDIATELY` vs `WAIT_FOR_MORE`, accept/decline, quote locking (`acceptedQuoteVersion`, `quoteLockedAt`), mandatory `REACCEPTANCE_REQUIRED` on any group change (never silently increasing remaining passengers' fares), incomplete `< 2` cancellation release, expiry sweep, verified fleet capacity checks, and `/api/v1/passenger/bookings` endpoints + `PassengerBookingsPanel` UI.
+- Implemented **Driver & Vehicle Management, Compliance & Automated Cab Allocation** (registered partner taxi operators only; no Uber/Ola APIs):
+  - Shared contracts (`packages/shared/src/schemas/driver.ts`), extended driver verification (`insuranceExpiryDate`, `permitExpiryDate`) and vehicle/availability profiles (`partnerOperatorName`, `vehicleCategory`, `availabilityStatus`, `preferredTerminal`).
+  - Prisma migration `20261220210000_add_driver_dispatch_and_otp` applied to Neon (7/7 migrations) adding `DriverAssignment`, PostGIS GIST index on `DriverProfile.currentLocation`, and partial unique indexes preventing multiple accepted drivers per booking or multiple active assignments per driver.
+  - Compliance enforcement (`apps/api/src/modules/auth/auth.repository.ts`, `apps/api/src/modules/driver/dispatch.repository.ts`): expired license/insurance/permit blocks admin `VERIFIED` approval (`400 EXPIRED_DRIVER_DOCUMENT`) and blocks going `ONLINE` (`403 DRIVER_NOT_COMPLIANT`).
+  - Dispatch engine (`apps/api/src/modules/driver/dispatch.service.ts`): PostGIS/Haversine pickup-zone filtering, vehicle tier compatibility, deterministic candidate ranking (55% ETA, 30% suitability, 15% terminal readiness), transactional `FOR UPDATE` acceptance preventing multi-driver races, and automatic reassignment on decline, pre-trip cancellation, and offer timeout.
+  - Pickup & trip execution: individual 4-digit boarding OTP generation and timing-safe verification (OTP visible only to the owning passenger during `DRIVER_ASSIGNED`/`PICKUP`), mandatory all-boarded check before `IN_PROGRESS`, individual passenger drop-off tracking, automatic completion (`payoutStatus = SCHEDULED`, driver returns `ONLINE`), trip history, and earnings summary.
+  - APIs (`/api/v1/driver/*`, `/api/v1/admin/dispatch/*`, `/api/v1/passenger/bookings/:bookingId/dispatch`) and UI (`DriverConsolePanel` on `/driver` + boarding OTP display in `PassengerBookingsPanel`).
 
 ## Future Development & Infrastructure Plan
-1. Driver allocation, dispatch console & ride execution controls.
-2. Live Socket.IO tracking & passenger safety workflows.
-3. **Razorpay** payments, captures, driver payouts & refunds.
-4. **OneSignal** web push notifications & Admin BOM operations controls.
-5. Cloud & design targets: **Neon** (cloud PostgreSQL + PostGIS — active), **Render** (backend), **Vercel** (frontend), and **Figma MCP** (UI/UX).
+1. Live Socket.IO tracking & passenger safety workflows.
+2. **Razorpay** payments, captures, driver payouts & refunds.
+3. **OneSignal** web push notifications & Admin BOM operations controls.
+4. Cloud & design targets: **Neon** (cloud PostgreSQL + PostGIS — active), **Render** (backend), **Vercel** (frontend), and **Figma MCP** (UI/UX).
 
 ## Limitations & Manual Configuration Notes
 - Aviationstack free tier is capped at **100 requests/month** and covers current-day flights only; future flights and exhausted quotas fall back to manual arrival-time entry.

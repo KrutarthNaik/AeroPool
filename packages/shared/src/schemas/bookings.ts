@@ -192,6 +192,9 @@ export interface RideBookingMemberDto {
   additionalTravelMinutes: number;
   acceptedQuoteVersion: number | null;
   quoteLockedAt: string | null;
+  boardingOtp?: string | null;
+  boardedAt?: string | null;
+  droppedOffAt?: string | null;
   fareBreakdown: PassengerFareBreakdownDto;
 }
 

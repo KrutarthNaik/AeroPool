@@ -100,6 +100,10 @@ const EnvSchema = z.object({
   RATE_SUV_BASE_PAISE: z.coerce.number().int().min(0).optional(),
   RATE_XL_BASE_PAISE: z.coerce.number().int().min(0).optional(),
   DEFAULT_TOLL_PAISE: z.coerce.number().int().min(0).max(200000).optional(),
+
+  // Automated airport driver dispatch settings
+  DRIVER_DISPATCH_RADIUS_METERS: z.coerce.number().int().min(1000).max(50000).default(12000),
+  DRIVER_OFFER_TTL_SECONDS: z.coerce.number().int().min(15).max(600).default(90),
 });
 
 export interface MatchingConfig {

@@ -163,6 +163,7 @@ interface RawBookingWithMembers {
   platformCommissionBps: number;
   platformCommissionPaise: number;
   driverPayoutPaise: number;
+  assignedDriverProfileId?: string | null;
   cancellationReason: string | null;
   createdAt: Date;
   updatedAt: Date;
@@ -178,6 +179,9 @@ interface RawBookingWithMembers {
     fareBreakdownJson: unknown;
     acceptedQuoteVersion: number | null;
     quoteLockedAt: Date | null;
+    boardingOtpCode?: string | null;
+    boardedAt?: Date | null;
+    droppedOffAt?: Date | null;
     tripRequest: {
       terminalCode: string;
       seatCount: number;
@@ -195,21 +199,31 @@ function mapBookingToDto(
     ? sorted.find((m) => m.passengerProfileId === viewerProfileId) ?? sorted[0]!
     : sorted[0]!;
 
-  const members: RideBookingMemberDto[] = sorted.map((m) => ({
-    isCurrentUser: Boolean(viewerProfileId && m.passengerProfileId === viewerProfileId),
-    status: m.status as RideMemberStatus,
-    verificationStatus: "VERIFIED",
-    generalArea: m.generalArea,
-    terminalCode: m.tripRequest.terminalCode as "T1" | "T2",
-    seatCount: m.tripRequest.seatCount,
-    luggageCount: m.tripRequest.luggageCount,
-    dropOffOrder: m.dropOffOrder,
-    estimatedWaitingMinutes: m.estimatedWaitingMinutes,
-    additionalTravelMinutes: m.additionalTravelMinutes,
-    acceptedQuoteVersion: m.acceptedQuoteVersion,
-    quoteLockedAt: m.quoteLockedAt ? m.quoteLockedAt.toISOString() : null,
-    fareBreakdown: m.fareBreakdownJson as PassengerFareBreakdownDto,
-  }));
+  const members: RideBookingMemberDto[] = sorted.map((m) => {
+    const isCurrentUser = Boolean(viewerProfileId && m.passengerProfileId === viewerProfileId);
+    const showOtp =
+      isCurrentUser &&
+      (row.status === "DRIVER_ASSIGNED" || row.status === "PICKUP") &&
+      Boolean(m.boardingOtpCode);
+    return {
+      isCurrentUser,
+      status: m.status as RideMemberStatus,
+      verificationStatus: "VERIFIED",
+      generalArea: m.generalArea,
+      terminalCode: m.tripRequest.terminalCode as "T1" | "T2",
+      seatCount: m.tripRequest.seatCount,
+      luggageCount: m.tripRequest.luggageCount,
+      dropOffOrder: m.dropOffOrder,
+      estimatedWaitingMinutes: m.estimatedWaitingMinutes,
+      additionalTravelMinutes: m.additionalTravelMinutes,
+      acceptedQuoteVersion: m.acceptedQuoteVersion,
+      quoteLockedAt: m.quoteLockedAt ? m.quoteLockedAt.toISOString() : null,
+      boardingOtp: showOtp ? m.boardingOtpCode ?? null : null,
+      boardedAt: m.boardedAt ? m.boardedAt.toISOString() : null,
+      droppedOffAt: m.droppedOffAt ? m.droppedOffAt.toISOString() : null,
+      fareBreakdown: m.fareBreakdownJson as PassengerFareBreakdownDto,
+    };
+  });
 
   const activeMembers = sorted.filter((m) =>
     ACTIVE_RIDE_MEMBER_STATUSES.includes(m.status as RideMemberStatus),
@@ -1116,6 +1130,7 @@ interface StoredInMemoryBooking {
   platformCommissionBps: number;
   platformCommissionPaise: number;
   driverPayoutPaise: number;
+  assignedDriverProfileId?: string | null;
   cancellationReason: string | null;
   createdAt: Date;
   updatedAt: Date;
@@ -1139,6 +1154,9 @@ interface StoredInMemoryBooking {
     fareBreakdownJson: PassengerFareBreakdownDto;
     acceptedQuoteVersion: number | null;
     quoteLockedAt: Date | null;
+    boardingOtpCode?: string | null;
+    boardedAt?: Date | null;
+    droppedOffAt?: Date | null;
   }>;
 }
 
@@ -1239,6 +1257,7 @@ export class InMemoryRideBookingsRepository implements RideBookingsRepository {
       platformCommissionBps: input.platformCommissionBps,
       platformCommissionPaise: input.platformCommissionPaise,
       driverPayoutPaise: input.driverPayoutPaise,
+      assignedDriverProfileId: null,
       cancellationReason: null,
       createdAt: now,
       updatedAt: now,
@@ -1262,6 +1281,9 @@ export class InMemoryRideBookingsRepository implements RideBookingsRepository {
         fareBreakdownJson: m.fareBreakdown,
         acceptedQuoteVersion: null,
         quoteLockedAt: null,
+        boardingOtpCode: null,
+        boardedAt: null,
+        droppedOffAt: null,
       })),
     };
 

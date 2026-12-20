@@ -260,6 +260,11 @@ export function PassengerBookingsPanel({
                         Quote v{booking.currentUserSummary.acceptedQuoteVersion} locked
                       </p>
                     )}
+                    {booking.currentUserSummary.boardingOtp && (
+                      <p className="rounded bg-primary/10 px-2 py-1 font-semibold text-primary inline-block">
+                        Your Boarding OTP: {booking.currentUserSummary.boardingOtp}
+                      </p>
+                    )}
                     {booking.cancellationReason && (
                       <p className="text-red-700">Reason: {booking.cancellationReason}</p>
                     )}

@@ -1,5 +1,6 @@
-import type { DriverDashboardDto } from "@aeropool/shared";
+import type { DriverDashboardDto, DriverDispatchConsoleDto } from "@aeropool/shared";
 import { VerificationBadge } from "@/components/auth/verification-badge";
+import { DriverConsolePanel } from "@/components/dashboards/driver-console-panel";
 import { DriverVerificationForm } from "@/components/dashboards/driver-verification-form";
 import { Badge } from "@/components/ui/badge";
 import {
@@ -13,10 +14,10 @@ import { fetchProtectedJson, requireServerRole } from "@/lib/server-auth";
 
 export default async function DriverDashboardPage() {
   const { user, token } = await requireServerRole("DRIVER");
-  const data = await fetchProtectedJson<DriverDashboardDto>(
-    "/driver/dashboard",
-    token,
-  );
+  const [data, consoleData] = await Promise.all([
+    fetchProtectedJson<DriverDashboardDto>("/driver/dashboard", token),
+    fetchProtectedJson<DriverDispatchConsoleDto>("/driver/console", token),
+  ]);
 
   return (
     <main className="mx-auto max-w-4xl space-y-6 px-4 py-8 sm:px-6 lg:px-8">
@@ -102,12 +103,17 @@ export default async function DriverDashboardPage() {
                 Luggage:{" "}
                 <strong className="text-foreground">{data.profile.luggageCapacity}</strong>
               </p>
-              <div className="mt-4 rounded-md bg-secondary p-3">
-                Ride dispatch allocation, live tracking, and earnings settlement will appear
-                here in upcoming milestones.
-              </div>
             </CardContent>
           </Card>
+
+          {consoleData && (
+            <div className="md:col-span-2">
+              <DriverConsolePanel
+                initialConsole={consoleData}
+                initialVehicleMakeModel={data.profile.vehicleMakeModel}
+              />
+            </div>
+          )}
         </div>
       )}
     </main>

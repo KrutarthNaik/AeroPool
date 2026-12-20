@@ -1,5 +1,7 @@
 import { z } from "zod";
 import type { AccountRole } from "../types/roles.js";
+import type { DriverAvailabilityStatus } from "./driver.js";
+import type { VehicleCategory } from "./matching.js";
 
 export const VERIFICATION_STATUSES = ["PENDING", "VERIFIED", "REJECTED"] as const;
 export type VerificationStatus = (typeof VERIFICATION_STATUSES)[number];
@@ -114,6 +116,18 @@ export const UpdateDriverVerificationSchema = z
     ),
     rcNumber: z.string().trim().min(5).max(40),
     commercialPermitRef: OptionalTrimmedString(1, 60),
+    insuranceExpiryDate: z
+      .string()
+      .trim()
+      .refine((val) => !Number.isNaN(Date.parse(val)), "Valid insurance expiry date is required")
+      .optional()
+      .or(OptionalBlank),
+    permitExpiryDate: z
+      .string()
+      .trim()
+      .refine((val) => !Number.isNaN(Date.parse(val)), "Valid permit expiry date is required")
+      .optional()
+      .or(OptionalBlank),
   })
   .strict();
 
@@ -191,16 +205,22 @@ export interface DriverDashboardDto {
   user: AuthUserDto;
   profile: {
     id: string;
+    partnerOperatorName?: string | null;
+    vehicleCategory?: VehicleCategory;
     vehicleMakeModel: string;
     vehiclePlateNumber: string;
     seatCapacity: number;
     luggageCapacity: number;
+    availabilityStatus?: DriverAvailabilityStatus;
+    preferredTerminal?: "T1" | "T2";
   };
   verification: VerificationSummaryDto & {
     licenseNumber: string;
     licenseExpiryDate: string;
     rcNumber: string;
     commercialPermitRef: string | null;
+    insuranceExpiryDate?: string | null;
+    permitExpiryDate?: string | null;
   };
   activeAirport: "BOM";
   dispatchEnabled: boolean;

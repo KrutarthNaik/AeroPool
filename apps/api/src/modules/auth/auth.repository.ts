@@ -4,9 +4,11 @@ import type {
   AdminDashboardDto,
   AdminVerificationQueueItem,
   AuthUserDto,
+  DriverAvailabilityStatus,
   DriverDashboardDto,
   IdentityDocumentType,
   PassengerDashboardDto,
+  VehicleCategory,
   VerificationStatus,
 } from "@aeropool/shared";
 import type {
@@ -74,6 +76,41 @@ export interface UpdateDriverVerificationInput {
   licenseExpiryDate: Date;
   rcNumber: string;
   commercialPermitRef?: string;
+  insuranceExpiryDate?: Date;
+  permitExpiryDate?: Date;
+}
+
+function assertDriverDocsNotExpired(
+  verification: {
+    licenseExpiryDate: Date;
+    insuranceExpiryDate?: Date | null;
+    permitExpiryDate?: Date | null;
+  },
+  status: "VERIFIED" | "REJECTED",
+): void {
+  if (status !== "VERIFIED") return;
+  const now = new Date();
+  if (verification.licenseExpiryDate <= now) {
+    throw new AppError(
+      "Cannot approve driver with an expired driving license.",
+      400,
+      "EXPIRED_DRIVER_DOCUMENT",
+    );
+  }
+  if (verification.insuranceExpiryDate && verification.insuranceExpiryDate <= now) {
+    throw new AppError(
+      "Cannot approve driver with expired vehicle insurance.",
+      400,
+      "EXPIRED_DRIVER_DOCUMENT",
+    );
+  }
+  if (verification.permitExpiryDate && verification.permitExpiryDate <= now) {
+    throw new AppError(
+      "Cannot approve driver with an expired commercial permit.",
+      400,
+      "EXPIRED_DRIVER_DOCUMENT",
+    );
+  }
 }
 
 export interface ReviewVerificationInput {
@@ -367,14 +404,23 @@ export class PrismaAuthRepository implements AuthRepository {
     if (!p || !v) return null;
 
     const status = v.status as VerificationStatus;
+    const now = new Date();
+    const docsValid =
+      v.licenseExpiryDate > now &&
+      (!v.insuranceExpiryDate || v.insuranceExpiryDate > now) &&
+      (!v.permitExpiryDate || v.permitExpiryDate > now);
     return {
       user: toAuthUserDto(user, status),
       profile: {
         id: p.id,
+        partnerOperatorName: p.partnerOperatorName,
+        vehicleCategory: p.vehicleCategory as VehicleCategory,
         vehicleMakeModel: p.vehicleMakeModel,
         vehiclePlateNumber: p.vehiclePlateNumber,
         seatCapacity: p.seatCapacity,
         luggageCapacity: p.luggageCapacity,
+        availabilityStatus: p.availabilityStatus as DriverAvailabilityStatus,
+        preferredTerminal: p.preferredTerminal as "T1" | "T2",
       },
       verification: {
         status,
@@ -382,11 +428,13 @@ export class PrismaAuthRepository implements AuthRepository {
         licenseExpiryDate: v.licenseExpiryDate.toISOString(),
         rcNumber: v.rcNumber,
         commercialPermitRef: v.commercialPermitRef,
+        insuranceExpiryDate: v.insuranceExpiryDate ? v.insuranceExpiryDate.toISOString() : null,
+        permitExpiryDate: v.permitExpiryDate ? v.permitExpiryDate.toISOString() : null,
         submittedAt: v.submittedAt.toISOString(),
         reviewedAt: v.reviewedAt ? v.reviewedAt.toISOString() : null,
         rejectionReason: v.rejectionReason,
       },
-      dispatchEnabled: status === "VERIFIED",
+      dispatchEnabled: status === "VERIFIED" && docsValid,
     };
   }
 
@@ -410,6 +458,12 @@ export class PrismaAuthRepository implements AuthRepository {
         licenseExpiryDate: input.licenseExpiryDate,
         rcNumber: input.rcNumber,
         commercialPermitRef: input.commercialPermitRef || null,
+        ...(input.insuranceExpiryDate !== undefined
+          ? { insuranceExpiryDate: input.insuranceExpiryDate }
+          : {}),
+        ...(input.permitExpiryDate !== undefined
+          ? { permitExpiryDate: input.permitExpiryDate }
+          : {}),
         rejectionReason: null,
         reviewedAt: null,
         reviewedById: null,
@@ -536,6 +590,7 @@ export class PrismaAuthRepository implements AuthRepository {
       profile.user.firebaseUid,
       input.status,
     );
+    assertDriverDocsNotExpired(profile.verification, input.status);
 
     const updated = await this.prisma.driverDocumentVerification.update({
       where: { driverProfileId },
@@ -571,16 +626,25 @@ interface InMemoryPassengerData {
 interface InMemoryDriverData {
   id: string;
   userId: string;
+  partnerOperatorName: string | null;
+  vehicleCategory: VehicleCategory;
   vehicleMakeModel: string;
   vehiclePlateNumber: string;
   seatCapacity: number;
   luggageCapacity: number;
+  availabilityStatus: DriverAvailabilityStatus;
+  preferredTerminal: "T1" | "T2";
+  currentLatitude: number | null;
+  currentLongitude: number | null;
+  lastLocationAt: Date | null;
   verification: {
     status: VerificationStatus;
     licenseNumber: string;
     licenseExpiryDate: Date;
     rcNumber: string;
     commercialPermitRef: string | null;
+    insuranceExpiryDate: Date | null;
+    permitExpiryDate: Date | null;
     rejectionReason: string | null;
     submittedAt: Date;
     reviewedAt: Date | null;
@@ -696,16 +760,25 @@ export class InMemoryAuthRepository implements AuthRepository {
     this.drivers.set(profileId, {
       id: profileId,
       userId: user.id,
+      partnerOperatorName: null,
+      vehicleCategory: "SEDAN",
       vehicleMakeModel: input.vehicleMakeModel,
       vehiclePlateNumber: input.vehiclePlateNumber,
       seatCapacity: input.seatCapacity,
       luggageCapacity: input.luggageCapacity,
+      availabilityStatus: "OFFLINE",
+      preferredTerminal: "T2",
+      currentLatitude: null,
+      currentLongitude: null,
+      lastLocationAt: null,
       verification: {
         status: "PENDING",
         licenseNumber: input.licenseNumber,
         licenseExpiryDate: input.licenseExpiryDate,
         rcNumber: input.rcNumber,
         commercialPermitRef: input.commercialPermitRef || null,
+        insuranceExpiryDate: null,
+        permitExpiryDate: null,
         rejectionReason: null,
         submittedAt: now,
         reviewedAt: null,
@@ -786,15 +859,24 @@ export class InMemoryAuthRepository implements AuthRepository {
     const profile = [...this.drivers.values()].find((d) => d.userId === userId);
     if (!user || !profile) return null;
     const v = profile.verification;
+    const now = new Date();
+    const docsValid =
+      v.licenseExpiryDate > now &&
+      (!v.insuranceExpiryDate || v.insuranceExpiryDate > now) &&
+      (!v.permitExpiryDate || v.permitExpiryDate > now);
 
     return {
       user: this.mapUser(user),
       profile: {
         id: profile.id,
+        partnerOperatorName: profile.partnerOperatorName,
+        vehicleCategory: profile.vehicleCategory,
         vehicleMakeModel: profile.vehicleMakeModel,
         vehiclePlateNumber: profile.vehiclePlateNumber,
         seatCapacity: profile.seatCapacity,
         luggageCapacity: profile.luggageCapacity,
+        availabilityStatus: profile.availabilityStatus,
+        preferredTerminal: profile.preferredTerminal,
       },
       verification: {
         status: v.status,
@@ -802,11 +884,13 @@ export class InMemoryAuthRepository implements AuthRepository {
         licenseExpiryDate: v.licenseExpiryDate.toISOString(),
         rcNumber: v.rcNumber,
         commercialPermitRef: v.commercialPermitRef,
+        insuranceExpiryDate: v.insuranceExpiryDate ? v.insuranceExpiryDate.toISOString() : null,
+        permitExpiryDate: v.permitExpiryDate ? v.permitExpiryDate.toISOString() : null,
         submittedAt: v.submittedAt.toISOString(),
         reviewedAt: v.reviewedAt ? v.reviewedAt.toISOString() : null,
         rejectionReason: v.rejectionReason,
       },
-      dispatchEnabled: v.status === "VERIFIED",
+      dispatchEnabled: v.status === "VERIFIED" && docsValid,
     };
   }
 
@@ -822,6 +906,8 @@ export class InMemoryAuthRepository implements AuthRepository {
       licenseExpiryDate: input.licenseExpiryDate,
       rcNumber: input.rcNumber,
       commercialPermitRef: input.commercialPermitRef || null,
+      insuranceExpiryDate: input.insuranceExpiryDate ?? profile.verification.insuranceExpiryDate,
+      permitExpiryDate: input.permitExpiryDate ?? profile.verification.permitExpiryDate,
       rejectionReason: null,
       submittedAt: new Date(),
       reviewedAt: null,
@@ -915,6 +1001,7 @@ export class InMemoryAuthRepository implements AuthRepository {
     }
 
     assertVerificationReviewAllowed(user.clerkUserId, user.firebaseUid, input.status);
+    assertDriverDocsNotExpired(profile.verification, input.status);
 
     profile.verification.status = input.status;
     profile.verification.rejectionReason =

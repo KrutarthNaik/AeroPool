@@ -11,6 +11,11 @@ import {
   createLiveClerkSetup,
   type AuthIdentityResolver,
 } from "./modules/auth/clerk-verifier.js";
+import {
+  PrismaDriverDispatchRepository,
+  type DriverDispatchRepository,
+} from "./modules/driver/dispatch.repository.js";
+import { DriverDispatchService } from "./modules/driver/dispatch.service.js";
 import { createDriverRouter } from "./modules/driver/driver.routes.js";
 import {
   createFlightDataProvider,
@@ -52,6 +57,7 @@ export interface AppDependencies {
   tripsRepository?: TripsRepository;
   matchingRepository?: MatchingRepository;
   bookingsRepository?: RideBookingsRepository;
+  dispatchRepository?: DriverDispatchRepository;
   flightProvider?: FlightDataProvider;
   mapsProvider?: MapsProvider;
   apiUsageBudgetStore?: ApiUsageBudgetStore;
@@ -64,6 +70,7 @@ export function createApp(env: AppEnv, deps: AppDependencies = {}): Express {
   const tripsRepository = deps.tripsRepository ?? new PrismaTripsRepository(prisma);
   const matchingRepository = deps.matchingRepository ?? new PrismaMatchingRepository(prisma);
   const bookingsRepository = deps.bookingsRepository ?? new PrismaRideBookingsRepository(prisma);
+  const dispatchRepository = deps.dispatchRepository ?? new PrismaDriverDispatchRepository(prisma);
   const budgetStore = deps.apiUsageBudgetStore ?? new PrismaApiUsageBudgetStore(prisma);
   const flightProvider = deps.flightProvider ?? createFlightDataProvider(env, budgetStore);
   const mapsProvider = deps.mapsProvider ?? createMapsProvider(env);
@@ -74,6 +81,10 @@ export function createApp(env: AppEnv, deps: AppDependencies = {}): Express {
     mapsProvider,
     env.bookingPricingConfig,
   );
+  const dispatchService = new DriverDispatchService(dispatchRepository, {
+    radiusMeters: env.DRIVER_DISPATCH_RADIUS_METERS,
+    offerTtlSeconds: env.DRIVER_OFFER_TTL_SECONDS,
+  });
 
   let identityResolver: AuthIdentityResolver;
   let liveClerkClient: ReturnType<typeof createLiveClerkSetup>["clerkClient"] | null = null;
@@ -133,6 +144,7 @@ export function createApp(env: AppEnv, deps: AppDependencies = {}): Express {
       identityResolver,
       tripsRepository,
       bookingsService,
+      dispatchService,
     ),
   );
   app.use(
@@ -158,8 +170,14 @@ export function createApp(env: AppEnv, deps: AppDependencies = {}): Express {
     ),
   );
   app.use("/api/v1/passenger", createPassengerRouter(authRepository, identityResolver));
-  app.use("/api/v1/driver", createDriverRouter(authRepository, identityResolver));
-  app.use("/api/v1/admin", createAdminRouter(authRepository, identityResolver));
+  app.use(
+    "/api/v1/driver",
+    createDriverRouter(authRepository, identityResolver, dispatchRepository, dispatchService),
+  );
+  app.use(
+    "/api/v1/admin",
+    createAdminRouter(authRepository, identityResolver, dispatchService),
+  );
 
   app.use(notFoundHandler);
   app.use(errorHandler);

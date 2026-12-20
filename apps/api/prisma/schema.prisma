@@ -140,18 +140,49 @@ model PassengerVerification {
   @@index([status])
 }
 
+enum DriverAvailabilityStatus {
+  OFFLINE
+  ONLINE
+  ON_TRIP
+}
+
+enum DriverAssignmentStatus {
+  OFFERED
+  ACCEPTED
+  DECLINED
+  TIMED_OUT
+  CANCELLED
+  COMPLETED
+}
+
+enum DriverPayoutStatus {
+  PENDING
+  SCHEDULED
+  SETTLED
+  CANCELLED
+}
+
 model DriverProfile {
-  id                 String   @id @default(cuid())
-  userId             String   @unique
-  vehicleMakeModel   String
-  vehiclePlateNumber String   @unique
-  seatCapacity       Int      @default(3)
-  luggageCapacity    Int      @default(3)
-  createdAt          DateTime @default(now())
-  updatedAt          DateTime @updatedAt
+  id                  String                                 @id @default(cuid())
+  userId              String                                 @unique
+  partnerOperatorName String?
+  vehicleCategory     VehicleCategory                        @default(SEDAN)
+  vehicleMakeModel    String
+  vehiclePlateNumber  String                                 @unique
+  seatCapacity        Int                                    @default(3)
+  luggageCapacity     Int                                    @default(3)
+  availabilityStatus  DriverAvailabilityStatus               @default(OFFLINE)
+  preferredTerminal   String                                 @default("T2")
+  currentLatitude     Float?
+  currentLongitude    Float?
+  currentLocation     Unsupported("geography(Point, 4326)")?
+  lastLocationAt      DateTime?
+  createdAt           DateTime                               @default(now())
+  updatedAt           DateTime                               @updatedAt
 
   user         User                        @relation(fields: [userId], references: [id], onDelete: Cascade)
   verification DriverDocumentVerification?
+  assignments  DriverAssignment[]
 }
 
 model DriverDocumentVerification {
@@ -162,6 +193,8 @@ model DriverDocumentVerification {
   licenseExpiryDate   DateTime
   rcNumber            String
   commercialPermitRef String?
+  insuranceExpiryDate DateTime?
+  permitExpiryDate    DateTime?
   rejectionReason     String?
   submittedAt         DateTime           @default(now())
   reviewedAt          DateTime?
@@ -372,14 +405,40 @@ model RideBooking {
   platformCommissionBps   Int
   platformCommissionPaise Int
   driverPayoutPaise       Int
+  assignedDriverProfileId String?
   cancellationReason      String?
   createdAt               DateTime          @default(now())
   updatedAt               DateTime          @updatedAt
 
-  members RideBookingMember[]
+  members     RideBookingMember[]
+  assignments DriverAssignment[]
 
   @@index([status, reservationExpiresAt])
   @@index([airportCode, status, departureMode])
+}
+
+model DriverAssignment {
+  id                        String                 @id @default(cuid())
+  rideBookingId             String
+  driverProfileId           String
+  status                    DriverAssignmentStatus @default(OFFERED)
+  estimatedPickupEtaMinutes Int
+  dispatchScore             Float
+  guaranteedPayoutPaise     Int
+  payoutStatus              DriverPayoutStatus     @default(PENDING)
+  offerExpiresAt            DateTime
+  acceptedAt                DateTime?
+  completedAt               DateTime?
+  cancellationReason        String?
+  createdAt                 DateTime               @default(now())
+  updatedAt                 DateTime               @updatedAt
+
+  rideBooking   RideBooking   @relation(fields: [rideBookingId], references: [id], onDelete: Cascade)
+  driverProfile DriverProfile @relation(fields: [driverProfileId], references: [id], onDelete: Cascade)
+
+  @@index([rideBookingId, status])
+  @@index([driverProfileId, status])
+  @@index([status, offerExpiresAt])
 }
 
 model RideBookingMember {
@@ -403,6 +462,9 @@ model RideBookingMember {
   fareBreakdownJson       Json
   acceptedQuoteVersion    Int?
   quoteLockedAt           DateTime?
+  boardingOtpCode         String?
+  boardedAt               DateTime?
+  droppedOffAt            DateTime?
   createdAt               DateTime         @default(now())
   updatedAt               DateTime         @updatedAt
 

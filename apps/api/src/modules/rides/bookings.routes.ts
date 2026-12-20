@@ -11,6 +11,7 @@ import { createAuthMiddleware } from "../../shared/middleware/auth.middleware.js
 import { parseBody } from "../../shared/utils/validate.js";
 import type { AuthRepository } from "../auth/auth.repository.js";
 import type { AuthIdentityResolver } from "../auth/clerk-verifier.js";
+import type { DriverDispatchService } from "../driver/dispatch.service.js";
 import type { TripsRepository } from "../trips/trips.repository.js";
 import type { RideBookingsService } from "./bookings.service.js";
 
@@ -19,6 +20,7 @@ export function createPassengerBookingsRouter(
   resolver: AuthIdentityResolver,
   tripsRepository: TripsRepository,
   bookingsService: RideBookingsService,
+  dispatchService?: DriverDispatchService,
 ): Router {
   const router = Router();
   const { requireAuth, requireRole } = createAuthMiddleware(authRepository, resolver);
@@ -151,6 +153,25 @@ export function createPassengerBookingsRouter(
         reason: body.reason,
       });
       res.status(200).json({ success: true, booking });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.post("/:bookingId/dispatch", async (req, res, next) => {
+    try {
+      if (!dispatchService) {
+        throw new AppError("Dispatch service unavailable.", 503, "SERVICE_UNAVAILABLE");
+      }
+      const bookingId = req.params.bookingId;
+      if (!bookingId) throw new AppError("Booking ID is required.", 400, "VALIDATION_ERROR");
+      const profileId = await requireProfileId(req.aeroAuth!.user.id);
+      const mine = await bookingsService.listBookings(profileId);
+      if (!mine.some((b) => b.id === bookingId)) {
+        throw new AppError("Booking not found.", 404, "BOOKING_NOT_FOUND");
+      }
+      const result = await dispatchService.dispatchBooking(bookingId);
+      res.status(200).json({ success: true, ...result });
     } catch (error) {
       next(error);
     }

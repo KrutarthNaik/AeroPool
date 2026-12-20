@@ -21,6 +21,12 @@ import {
   PrismaApiUsageBudgetStore,
   type ApiUsageBudgetStore,
 } from "./modules/flights/usage-budget.js";
+import { MatchingEngine } from "./modules/matching/matching.engine.js";
+import {
+  PrismaMatchingRepository,
+  type MatchingRepository,
+} from "./modules/matching/matching.repository.js";
+import { createPassengerMatchesRouter } from "./modules/matching/matching.routes.js";
 import { createPassengerRouter } from "./modules/passenger/passenger.routes.js";
 import { createMapsProvider, type MapsProvider } from "./modules/routing/maps.adapter.js";
 import { createMapsRouter } from "./modules/routing/maps.routes.js";
@@ -38,6 +44,7 @@ export interface AppDependencies {
   authRepository?: AuthRepository;
   identityResolver?: AuthIdentityResolver;
   tripsRepository?: TripsRepository;
+  matchingRepository?: MatchingRepository;
   flightProvider?: FlightDataProvider;
   mapsProvider?: MapsProvider;
   apiUsageBudgetStore?: ApiUsageBudgetStore;
@@ -48,9 +55,11 @@ export function createApp(env: AppEnv, deps: AppDependencies = {}): Express {
   const app = express();
   const authRepository = deps.authRepository ?? new PrismaAuthRepository(prisma);
   const tripsRepository = deps.tripsRepository ?? new PrismaTripsRepository(prisma);
+  const matchingRepository = deps.matchingRepository ?? new PrismaMatchingRepository(prisma);
   const budgetStore = deps.apiUsageBudgetStore ?? new PrismaApiUsageBudgetStore(prisma);
   const flightProvider = deps.flightProvider ?? createFlightDataProvider(env, budgetStore);
   const mapsProvider = deps.mapsProvider ?? createMapsProvider(env);
+  const matchingEngine = new MatchingEngine(matchingRepository, mapsProvider, env.matchingConfig);
 
   let identityResolver: AuthIdentityResolver;
   let liveClerkClient: ReturnType<typeof createLiveClerkSetup>["clerkClient"] | null = null;
@@ -104,6 +113,16 @@ export function createApp(env: AppEnv, deps: AppDependencies = {}): Express {
   );
   app.use("/api/v1/maps", createMapsRouter(authRepository, identityResolver, mapsProvider));
   app.use(
+    "/api/v1/passenger/matches",
+    createPassengerMatchesRouter(
+      authRepository,
+      identityResolver,
+      tripsRepository,
+      matchingRepository,
+      matchingEngine,
+    ),
+  );
+  app.use(
     "/api/v1/passenger/trips",
     createPassengerTripsRouter(
       authRepository,
@@ -111,6 +130,8 @@ export function createApp(env: AppEnv, deps: AppDependencies = {}): Express {
       tripsRepository,
       flightProvider,
       mapsProvider,
+      matchingRepository,
+      matchingEngine,
     ),
   );
   app.use("/api/v1/passenger", createPassengerRouter(authRepository, identityResolver));

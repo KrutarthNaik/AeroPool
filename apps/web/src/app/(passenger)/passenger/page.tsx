@@ -1,4 +1,8 @@
-import type { PassengerDashboardDto, PassengerTripDto } from "@aeropool/shared";
+import type {
+  MatchGroupDto,
+  PassengerDashboardDto,
+  PassengerTripDto,
+} from "@aeropool/shared";
 import { VerificationBadge } from "@/components/auth/verification-badge";
 import { PassengerTripsManager } from "@/components/dashboards/passenger-trips-manager";
 import { PassengerVerificationForm } from "@/components/dashboards/passenger-verification-form";
@@ -14,10 +18,14 @@ import { fetchProtectedJson, requireServerRole } from "@/lib/server-auth";
 
 export default async function PassengerDashboardPage() {
   const { user, token } = await requireServerRole("PASSENGER");
-  const [data, tripsRes] = await Promise.all([
+  const [data, tripsRes, matchesRes] = await Promise.all([
     fetchProtectedJson<PassengerDashboardDto>("/passenger/dashboard", token),
     fetchProtectedJson<{ success: true; trips: PassengerTripDto[] }>(
       "/passenger/trips",
+      token,
+    ),
+    fetchProtectedJson<{ success: true; matchGroups: MatchGroupDto[] }>(
+      "/passenger/matches",
       token,
     ),
   ]);
@@ -119,6 +127,8 @@ export default async function PassengerDashboardPage() {
             <PassengerTripsManager
               initialTrips={tripsRes?.trips ?? []}
               defaultTerminal={data.profile.preferredTerminal === "T1" ? "T1" : "T2"}
+              verificationStatus={data.verification.status}
+              initialMatchGroups={matchesRes?.matchGroups ?? []}
             />
           </div>
         </div>

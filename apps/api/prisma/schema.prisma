@@ -115,9 +115,10 @@ model PassengerProfile {
   createdAt             DateTime @default(now())
   updatedAt             DateTime @updatedAt
 
-  user         User                   @relation(fields: [userId], references: [id], onDelete: Cascade)
-  verification PassengerVerification?
-  trips        PassengerTripRequest[]
+  user             User                   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  verification     PassengerVerification?
+  trips            PassengerTripRequest[]
+  matchMemberships MatchGroupMember[]
 }
 
 model PassengerVerification {
@@ -221,6 +222,9 @@ model PassengerTripRequest {
   pickupWindowStart          DateTime
   pickupWindowEnd            DateTime
   matchingPreference         MatchingPreference                     @default(SAME_OR_DIFFERENT_FLIGHT)
+  optInPooling               Boolean                                @default(true)
+  allowCrossTerminal         Boolean                                @default(false)
+  maxCoPassengers            Int                                    @default(3)
   travelProofStatus          TravelProofStatus                      @default(NOT_SUBMITTED)
   travelProofConsentAt       DateTime?
   travelProofMethod          String?
@@ -229,11 +233,86 @@ model PassengerTripRequest {
   createdAt                  DateTime                               @default(now())
   updatedAt                  DateTime                               @updatedAt
 
-  passengerProfile PassengerProfile @relation(fields: [passengerProfileId], references: [id], onDelete: Cascade)
+  passengerProfile PassengerProfile   @relation(fields: [passengerProfileId], references: [id], onDelete: Cascade)
+  matchMemberships MatchGroupMember[]
 
   @@index([passengerProfileId, status])
   @@index([airportCode, terminalCode, arrivalDate, status])
   @@index([flightNumber, arrivalDate])
+}
+
+enum MatchGroupStatus {
+  PROPOSED
+  CONFIRMED
+  EXPIRED
+  CANCELLED
+}
+
+enum MatchMemberStatus {
+  ALLOCATED
+  CANCELLED
+  EXPIRED
+}
+
+enum VehicleCategory {
+  SEDAN
+  SUV
+  XL_VAN
+}
+
+model MatchGroup {
+  id                   String           @id @default(cuid())
+  status               MatchGroupStatus @default(CONFIRMED)
+  airportCode          String           @default("BOM")
+  pickupTerminal       String
+  crossTerminal        Boolean          @default(false)
+  vehicleCategory      VehicleCategory
+  plannedPickupAt      DateTime
+  expiresAt            DateTime
+  totalDistanceMeters  Int
+  totalDurationSeconds Int
+  totalFareInr         Int
+  matchScore           Float
+  scoreBreakdownJson   Json
+  totalSeatsUsed       Int
+  totalLuggageUnits    Float
+  cancellationReason   String?
+  createdAt            DateTime         @default(now())
+  updatedAt            DateTime         @updatedAt
+
+  members MatchGroupMember[]
+
+  @@index([status, expiresAt])
+  @@index([airportCode, status])
+}
+
+model MatchGroupMember {
+  id                      String            @id @default(cuid())
+  matchGroupId            String
+  tripRequestId           String
+  passengerProfileId      String
+  status                  MatchMemberStatus @default(ALLOCATED)
+  dropOffOrder            Int
+  generalArea             String
+  estimatedWaitingMinutes Int
+  additionalTravelMinutes Int
+  soloFareInr             Int
+  sharedFareInr           Int
+  estimatedSavingsInr     Int
+  savingsPercent          Float
+  estimatedDropoffAt      DateTime
+  legDistanceMeters       Int
+  legDurationSeconds      Int
+  createdAt               DateTime          @default(now())
+  updatedAt               DateTime          @updatedAt
+
+  matchGroup       MatchGroup           @relation(fields: [matchGroupId], references: [id], onDelete: Cascade)
+  tripRequest      PassengerTripRequest @relation(fields: [tripRequestId], references: [id], onDelete: Cascade)
+  passengerProfile PassengerProfile     @relation(fields: [passengerProfileId], references: [id], onDelete: Cascade)
+
+  @@index([matchGroupId])
+  @@index([passengerProfileId, status])
+  @@index([tripRequestId, status])
 }
 
 // Persistent monthly API quota tracker for free-tier external providers

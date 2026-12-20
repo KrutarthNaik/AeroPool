@@ -3,9 +3,13 @@ import { describe, it } from "node:test";
 import {
   ACCOUNT_ROLES,
   AccountRoleSchema,
+  computeLuggageUnits,
   CreateTripRequestSchema,
+  DEFAULT_MATCHING_WEIGHTS,
   E164PhoneSchema,
+  extractGeneralDestinationArea,
   FlightLookupQuerySchema,
+  MatchingWeightsSchema,
   MUMBAI_AIRPORT,
   RegisterDriverSchema,
   RegisterPassengerSchema,
@@ -209,5 +213,29 @@ describe("@aeropool/shared constants and schemas", () => {
         targets: [{ latitude: 28.6139, longitude: 77.209 }],
       }),
     );
+  });
+
+  it("validates matching weights, luggage units, and redacts exact home addresses", () => {
+    const parsed = MatchingWeightsSchema.parse(DEFAULT_MATCHING_WEIGHTS);
+    assert.equal(parsed.routeCompatibility, 0.45);
+    assert.throws(() =>
+      MatchingWeightsSchema.parse({
+        ...DEFAULT_MATCHING_WEIGHTS,
+        routeCompatibility: 0.9,
+      }),
+    );
+
+    assert.equal(computeLuggageUnits(2, "LARGE"), 3);
+    assert.equal(computeLuggageUnits(2, "SMALL"), 1.5);
+    assert.equal(computeLuggageUnits(0, "LARGE"), 0);
+
+    const area = extractGeneralDestinationArea(
+      "Flat 402, Sea View Tower, 16th Road, Bandra West, Mumbai, Maharashtra 400050, India",
+    );
+    assert.equal(area.includes("402"), false);
+    assert.equal(area.includes("Sea View"), false);
+    assert.equal(area.includes("16th Road"), false);
+    assert.ok(area.includes("Bandra West"));
+    assert.ok(area.includes("Mumbai"));
   });
 });

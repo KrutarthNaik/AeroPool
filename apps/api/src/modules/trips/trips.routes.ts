@@ -6,6 +6,8 @@ import { parseBody } from "../../shared/utils/validate.js";
 import type { AuthRepository } from "../auth/auth.repository.js";
 import type { AuthIdentityResolver } from "../auth/clerk-verifier.js";
 import type { FlightDataProvider } from "../flights/aviationstack.adapter.js";
+import type { MatchingEngine } from "../matching/matching.engine.js";
+import type { MatchingRepository } from "../matching/matching.repository.js";
 import type { MapsProvider } from "../routing/maps.adapter.js";
 import {
   computePickupWindow,
@@ -20,6 +22,8 @@ export function createPassengerTripsRouter(
   tripsRepository: TripsRepository,
   flightProvider: FlightDataProvider,
   mapsProvider: MapsProvider,
+  matchingRepository?: MatchingRepository,
+  matchingEngine?: MatchingEngine,
 ): Router {
   const router = Router();
   const { requireAuth, requireRole } = createAuthMiddleware(authRepository, resolver);
@@ -139,6 +143,9 @@ export function createPassengerTripsRouter(
         pickupWindowStart,
         pickupWindowEnd,
         matchingPreference: data.matchingPreference,
+        optInPooling: data.optInPooling,
+        allowCrossTerminal: data.allowCrossTerminal,
+        maxCoPassengers: data.maxCoPassengers,
         travelProofStatus: hasTravelProof ? "CONSENT_RECORDED" : "NOT_SUBMITTED",
         travelProofConsentAt: hasTravelProof ? new Date() : null,
         travelProofMethod: hasTravelProof ? "BOARDING_PASS_REF_HASH" : null,
@@ -211,6 +218,11 @@ export function createPassengerTripsRouter(
           ? { maxAdditionalTravelMinutes: data.maxAdditionalTravelMinutes }
           : {}),
         ...(data.matchingPreference ? { matchingPreference: data.matchingPreference } : {}),
+        ...(data.optInPooling !== undefined ? { optInPooling: data.optInPooling } : {}),
+        ...(data.allowCrossTerminal !== undefined
+          ? { allowCrossTerminal: data.allowCrossTerminal }
+          : {}),
+        ...(data.maxCoPassengers !== undefined ? { maxCoPassengers: data.maxCoPassengers } : {}),
       };
 
       if (
@@ -273,12 +285,16 @@ export function createPassengerTripsRouter(
       if (!existing) {
         throw new AppError("Trip request not found.", 404, "TRIP_NOT_FOUND");
       }
-      if (existing.status !== "UNMATCHED") {
+      if (existing.status !== "UNMATCHED" && existing.status !== "MATCHED") {
         throw new AppError(
-          `Only UNMATCHED trips can be cancelled (current status: ${existing.status}).`,
+          `Only UNMATCHED or MATCHED trips can be cancelled (current status: ${existing.status}).`,
           409,
           "TRIP_NOT_CANCELLABLE",
         );
+      }
+
+      if (existing.status === "MATCHED" && matchingRepository) {
+        await matchingRepository.handleTripCancelled(tripId, profileId);
       }
 
       const trip = await tripsRepository.cancelTrip(tripId, profileId);
@@ -340,16 +356,38 @@ export function createPassengerTripsRouter(
 
       // Do not automatically modify confirmed (MATCHED) bookings when flight info changes.
       if (existing.status === "MATCHED") {
+        let delayExceedsGroupWaitingLimit = false;
+        let reMatchRecommended = false;
+        let extraGroupWaitMinutes = 0;
+
+        if (matchingRepository && matchingEngine) {
+          const activeMatch = await matchingRepository.findActiveMatchForTrip(tripId);
+          if (activeMatch) {
+            const impact = matchingEngine.evaluateFlightDelayImpact(
+              estimatedArrivalAt,
+              existing.pickupReadinessMinutes,
+              activeMatch,
+            );
+            delayExceedsGroupWaitingLimit = impact.delayExceedsGroupWaitingLimit;
+            reMatchRecommended = impact.reMatchRecommended;
+            extraGroupWaitMinutes = impact.extraWaitMinutes;
+          }
+        }
+
         res.status(200).json({
           success: true,
           updated: false,
           autoChangedConfirmedBooking: false,
           delayChanged: flight.delayMinutes !== existing.delayMinutes,
+          delayExceedsGroupWaitingLimit,
+          reMatchRecommended,
+          extraGroupWaitMinutes,
           recommendedPickupWindowStart: pickupWindowStart.toISOString(),
           recommendedPickupWindowEnd: pickupWindowEnd.toISOString(),
           flight,
-          message:
-            "Flight status retrieved as an advisory pickup recommendation; confirmed bookings are not automatically modified.",
+          message: delayExceedsGroupWaitingLimit
+            ? "Flight delay exceeds your shared group's waiting limit. Re-matching is recommended; your confirmed booking was not automatically modified."
+            : "Flight status retrieved as an advisory pickup recommendation; confirmed bookings are not automatically modified.",
           trip: existing,
         });
         return;

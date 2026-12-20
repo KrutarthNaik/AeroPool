@@ -19,6 +19,7 @@ import {
   MockFlightAdapter,
 } from "../flights/aviationstack.adapter.js";
 import { InMemoryApiUsageBudgetStore } from "../flights/usage-budget.js";
+import { InMemoryMatchingRepository } from "../matching/matching.repository.js";
 import { GeoapifyMapsAdapter, MockMapsAdapter } from "../routing/maps.adapter.js";
 import { InMemoryTripsRepository } from "./trips.repository.js";
 
@@ -45,6 +46,7 @@ describe("@aeropool/api passenger trips, Aviationstack & Geoapify integration", 
     });
     const authRepo = new InMemoryAuthRepository();
     const tripsRepo = new InMemoryTripsRepository();
+    const matchingRepo = new InMemoryMatchingRepository(tripsRepo, authRepo);
     const flightProvider = new MockFlightAdapter();
     const mapsProvider = new MockMapsAdapter();
 
@@ -52,6 +54,7 @@ describe("@aeropool/api passenger trips, Aviationstack & Geoapify integration", 
       authRepository: authRepo,
       identityResolver: new MockClerkIdentityResolver(),
       tripsRepository: tripsRepo,
+      matchingRepository: matchingRepo,
       flightProvider,
       mapsProvider,
       apiUsageBudgetStore: new InMemoryApiUsageBudgetStore(),

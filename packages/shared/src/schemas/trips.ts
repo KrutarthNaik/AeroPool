@@ -201,6 +201,9 @@ export const CreateTripRequestSchema = z
     matchingPreference: z
       .enum(MATCHING_PREFERENCES)
       .default("SAME_OR_DIFFERENT_FLIGHT"),
+    optInPooling: z.boolean().optional().default(true),
+    allowCrossTerminal: z.boolean().optional().default(false),
+    maxCoPassengers: z.coerce.number().int().min(1).max(5).optional().default(3),
     boardingPassConsent: z.boolean().optional().default(false),
     boardingPassRef: z.string().trim().min(4).max(64).optional().or(z.literal("")),
   })
@@ -252,6 +255,9 @@ export const UpdateTripRequestSchema = z
     maxWaitingMinutes: z.coerce.number().int().min(10).max(180).optional(),
     maxAdditionalTravelMinutes: z.coerce.number().int().min(5).max(120).optional(),
     matchingPreference: z.enum(MATCHING_PREFERENCES).optional(),
+    optInPooling: z.boolean().optional(),
+    allowCrossTerminal: z.boolean().optional(),
+    maxCoPassengers: z.coerce.number().int().min(1).max(5).optional(),
     boardingPassConsent: z.boolean().optional(),
     boardingPassRef: z.string().trim().min(4).max(64).optional().or(z.literal("")),
   })
@@ -397,6 +403,9 @@ export interface PassengerTripDto {
   pickupWindowStart: string;
   pickupWindowEnd: string;
   matchingPreference: MatchingPreference;
+  optInPooling: boolean;
+  allowCrossTerminal: boolean;
+  maxCoPassengers: number;
   travelProofStatus: TravelProofStatus;
   travelProofConsentAt: string | null;
   travelProofMethod: string | null;

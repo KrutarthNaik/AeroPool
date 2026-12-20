@@ -65,6 +65,9 @@ export interface CreateTripData {
   pickupWindowStart: Date;
   pickupWindowEnd: Date;
   matchingPreference: MatchingPreference;
+  optInPooling?: boolean;
+  allowCrossTerminal?: boolean;
+  maxCoPassengers?: number;
   travelProofStatus: TravelProofStatus;
   travelProofConsentAt: Date | null;
   travelProofMethod: string | null;
@@ -96,6 +99,9 @@ export interface UpdateTripData {
   pickupWindowStart?: Date;
   pickupWindowEnd?: Date;
   matchingPreference?: MatchingPreference;
+  optInPooling?: boolean;
+  allowCrossTerminal?: boolean;
+  maxCoPassengers?: number;
   travelProofStatus?: TravelProofStatus;
   travelProofConsentAt?: Date | null;
   travelProofMethod?: string | null;
@@ -142,6 +148,9 @@ function mapRowToDto(row: {
   pickupWindowStart: Date;
   pickupWindowEnd: Date;
   matchingPreference: string;
+  optInPooling: boolean;
+  allowCrossTerminal: boolean;
+  maxCoPassengers: number;
   travelProofStatus: string;
   travelProofConsentAt: Date | null;
   travelProofMethod: string | null;
@@ -180,6 +189,9 @@ function mapRowToDto(row: {
     pickupWindowStart: row.pickupWindowStart.toISOString(),
     pickupWindowEnd: row.pickupWindowEnd.toISOString(),
     matchingPreference: row.matchingPreference as MatchingPreference,
+    optInPooling: row.optInPooling,
+    allowCrossTerminal: row.allowCrossTerminal,
+    maxCoPassengers: row.maxCoPassengers,
     travelProofStatus: row.travelProofStatus as TravelProofStatus,
     travelProofConsentAt: row.travelProofConsentAt ? row.travelProofConsentAt.toISOString() : null,
     travelProofMethod: row.travelProofMethod,
@@ -334,6 +346,9 @@ interface StoredInMemoryTrip {
   pickupWindowStart: Date;
   pickupWindowEnd: Date;
   matchingPreference: MatchingPreference;
+  optInPooling: boolean;
+  allowCrossTerminal: boolean;
+  maxCoPassengers: number;
   travelProofStatus: TravelProofStatus;
   travelProofConsentAt: Date | null;
   travelProofMethod: string | null;
@@ -382,6 +397,9 @@ export class InMemoryTripsRepository implements TripsRepository {
       passengerProfileId,
       status: "UNMATCHED",
       ...data,
+      optInPooling: data.optInPooling ?? true,
+      allowCrossTerminal: data.allowCrossTerminal ?? false,
+      maxCoPassengers: data.maxCoPassengers ?? 3,
       cancelledAt: null,
       createdAt: now,
       updatedAt: now,

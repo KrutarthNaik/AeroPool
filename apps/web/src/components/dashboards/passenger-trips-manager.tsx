@@ -6,15 +6,18 @@ import {
   type FlightLookupResultDto,
   type GeocodeResultDto,
   type LuggageSize,
+  type MatchGroupDto,
   type MatchingPreference,
   type PassengerTripDto,
   type PlaceAutocompleteResponseDto,
   type PlaceSuggestionDto,
   type RouteEstimateDto,
+  type VerificationStatus,
 } from "@aeropool/shared";
 import { useAuth } from "@clerk/nextjs";
-import { Clock, MapPin, PlaneLanding, RefreshCw, Route, Trash2 } from "lucide-react";
+import { Clock, MapPin, PlaneLanding, RefreshCw, Route, Trash2, Users } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import { PassengerMatchesPanel } from "@/components/dashboards/passenger-matches-panel";
 import { TripRouteMap } from "@/components/maps/trip-route-map";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -51,12 +54,18 @@ function toDatetimeLocalValue(iso: string): string {
 export function PassengerTripsManager({
   initialTrips,
   defaultTerminal,
+  verificationStatus,
+  initialMatchGroups,
 }: {
   initialTrips: PassengerTripDto[];
   defaultTerminal: "T1" | "T2";
+  verificationStatus: VerificationStatus;
+  initialMatchGroups: MatchGroupDto[];
 }) {
   const { getToken } = useAuth();
   const [trips, setTrips] = useState<PassengerTripDto[]>(initialTrips);
+  const [matchGroups, setMatchGroups] = useState<MatchGroupDto[]>(initialMatchGroups);
+  const [matchingTripId, setMatchingTripId] = useState<string | null>(null);
   const [editingTripId, setEditingTripId] = useState<string | null>(null);
 
   // Airport & Flight
@@ -90,6 +99,9 @@ export function PassengerTripsManager({
   const [matchingPreference, setMatchingPreference] = useState<MatchingPreference>(
     "SAME_OR_DIFFERENT_FLIGHT",
   );
+  const [optInPooling, setOptInPooling] = useState(true);
+  const [allowCrossTerminal, setAllowCrossTerminal] = useState(false);
+  const [maxCoPassengers, setMaxCoPassengers] = useState("3");
 
   // Optional consent-based boarding-pass travel proof
   const [boardingPassConsent, setBoardingPassConsent] = useState(false);
@@ -306,6 +318,9 @@ export function PassengerTripsManager({
     setMaxWaitingMinutes("45");
     setMaxAdditionalTravelMinutes("30");
     setMatchingPreference("SAME_OR_DIFFERENT_FLIGHT");
+    setOptInPooling(true);
+    setAllowCrossTerminal(false);
+    setMaxCoPassengers("3");
     setBoardingPassConsent(false);
     setBoardingPassRef("");
   }
@@ -345,6 +360,9 @@ export function PassengerTripsManager({
     setMaxWaitingMinutes(String(trip.maxWaitingMinutes));
     setMaxAdditionalTravelMinutes(String(trip.maxAdditionalTravelMinutes));
     setMatchingPreference(trip.matchingPreference);
+    setOptInPooling(trip.optInPooling ?? true);
+    setAllowCrossTerminal(trip.allowCrossTerminal ?? false);
+    setMaxCoPassengers(String(trip.maxCoPassengers ?? 3));
     setBoardingPassConsent(false);
     setBoardingPassRef("");
     setNotice("Editing unmatched trip request.");
@@ -391,6 +409,9 @@ export function PassengerTripsManager({
               maxWaitingMinutes: Number(maxWaitingMinutes),
               maxAdditionalTravelMinutes: Number(maxAdditionalTravelMinutes),
               matchingPreference,
+              optInPooling,
+              allowCrossTerminal,
+              maxCoPassengers: Number(maxCoPassengers),
               boardingPassConsent: boardingPassConsent && boardingPassRef ? true : undefined,
               boardingPassRef: boardingPassConsent && boardingPassRef ? boardingPassRef : undefined,
             }),
@@ -423,6 +444,9 @@ export function PassengerTripsManager({
               maxWaitingMinutes: Number(maxWaitingMinutes),
               maxAdditionalTravelMinutes: Number(maxAdditionalTravelMinutes),
               matchingPreference,
+              optInPooling,
+              allowCrossTerminal,
+              maxCoPassengers: Number(maxCoPassengers),
               boardingPassConsent,
               boardingPassRef: boardingPassConsent ? boardingPassRef : "",
             }),
@@ -819,18 +843,49 @@ export function PassengerTripsManager({
               </div>
             </div>
 
-            <div className="space-y-1 max-w-sm">
-              <label className="text-xs font-medium">Passenger Matching Preference</label>
-              <select
-                className="h-10 w-full rounded-md border border-border bg-background px-3 text-sm"
-                value={matchingPreference}
-                onChange={(e) => setMatchingPreference(e.target.value as MatchingPreference)}
-              >
-                <option value="SAME_OR_DIFFERENT_FLIGHT">
-                  Same or Different Flights (Recommended)
-                </option>
-                <option value="SAME_FLIGHT_ONLY">Same Flight Only</option>
-              </select>
+            <div className="grid gap-3 sm:grid-cols-3 items-end">
+              <div className="space-y-1">
+                <label className="text-xs font-medium">Passenger Matching Preference</label>
+                <select
+                  className="h-10 w-full rounded-md border border-border bg-background px-3 text-sm"
+                  value={matchingPreference}
+                  onChange={(e) => setMatchingPreference(e.target.value as MatchingPreference)}
+                >
+                  <option value="SAME_OR_DIFFERENT_FLIGHT">
+                    Same or Different Flights (Recommended)
+                  </option>
+                  <option value="SAME_FLIGHT_ONLY">Same Flight Only</option>
+                </select>
+              </div>
+              <div className="space-y-1">
+                <label className="text-xs font-medium">Max Co-Passengers (1–5)</label>
+                <Input
+                  type="number"
+                  min={1}
+                  max={5}
+                  value={maxCoPassengers}
+                  onChange={(e) => setMaxCoPassengers(e.target.value)}
+                  required
+                />
+              </div>
+              <div className="flex flex-col gap-1.5 text-xs">
+                <label className="flex items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={optInPooling}
+                    onChange={(e) => setOptInPooling(e.target.checked)}
+                  />
+                  Opt in to shared cab pooling
+                </label>
+                <label className="flex items-center gap-2 text-muted-foreground">
+                  <input
+                    type="checkbox"
+                    checked={allowCrossTerminal}
+                    onChange={(e) => setAllowCrossTerminal(e.target.checked)}
+                  />
+                  Allow cross-terminal (T1/T2) match
+                </label>
+              </div>
             </div>
 
             <div className="space-y-2 rounded-md border border-border bg-secondary/30 p-3">
@@ -954,6 +1009,14 @@ export function PassengerTripsManager({
                   <div className="flex flex-wrap gap-2 pt-1">
                     <Button
                       size="sm"
+                      disabled={rowBusyId === trip.id}
+                      onClick={() => setMatchingTripId(trip.id)}
+                    >
+                      <Users className="mr-1 h-3 w-3" />
+                      Find Matches
+                    </Button>
+                    <Button
+                      size="sm"
                       variant="outline"
                       disabled={rowBusyId === trip.id}
                       onClick={() => startEdit(trip)}
@@ -985,6 +1048,32 @@ export function PassengerTripsManager({
           )}
         </CardContent>
       </Card>
+
+      <PassengerMatchesPanel
+        verificationStatus={verificationStatus}
+        selectedTripId={matchingTripId}
+        initialMatchGroups={matchGroups}
+        onMatchesChanged={() => {
+          void (async () => {
+            try {
+              const token = await getToken();
+              const [tripsData, matchesData] = await Promise.all([
+                apiFetch<{ success: true; trips: PassengerTripDto[] }>("/passenger/trips", {
+                  token,
+                }),
+                apiFetch<{ success: true; matchGroups: MatchGroupDto[] }>("/passenger/matches", {
+                  token,
+                }),
+              ]);
+              setTrips(tripsData.trips);
+              setMatchGroups(matchesData.matchGroups);
+              setMatchingTripId(null);
+            } catch {
+              // ignore background refresh errors
+            }
+          })();
+        }}
+      />
     </div>
   );
 }

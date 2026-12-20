@@ -23,8 +23,9 @@ export const DOMAIN_MODULES: readonly DomainModuleDescriptor[] = [
   },
   {
     name: "matching",
-    responsibility: "Flight-aware & cross-flight passenger matching with seat/luggage capacity",
-    status: "scaffolded",
+    responsibility:
+      "Deterministic flight-aware & cross-flight passenger matching with PostGIS pre-filtering, route matrix, capacity & transactional allocation",
+    status: "active",
   },
   {
     name: "routing",

@@ -1,5 +1,10 @@
 import { z } from "zod";
-import type { IntegrationStatusMap } from "@aeropool/shared";
+import {
+  DEFAULT_MATCHING_WEIGHTS,
+  MatchingWeightsSchema,
+  type IntegrationStatusMap,
+  type MatchingWeights,
+} from "@aeropool/shared";
 
 const EnvSchema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
@@ -49,7 +54,49 @@ const EnvSchema = z.object({
   RAZORPAY_WEBHOOK_SECRET: z.string().optional(),
 
   PLATFORM_COMMISSION_BPS: z.coerce.number().int().min(0).max(5000).default(1500),
+
+  // Configurable deterministic matching weights (must sum to 1.0)
+  MATCH_WEIGHT_ROUTE: z.coerce
+    .number()
+    .finite()
+    .min(0)
+    .max(1)
+    .default(DEFAULT_MATCHING_WEIGHTS.routeCompatibility),
+  MATCH_WEIGHT_PICKUP_TIMING: z.coerce
+    .number()
+    .finite()
+    .min(0)
+    .max(1)
+    .default(DEFAULT_MATCHING_WEIGHTS.pickupTiming),
+  MATCH_WEIGHT_ADDITIONAL_TRAVEL: z.coerce
+    .number()
+    .finite()
+    .min(0)
+    .max(1)
+    .default(DEFAULT_MATCHING_WEIGHTS.additionalTravelTime),
+  MATCH_WEIGHT_LUGGAGE: z.coerce
+    .number()
+    .finite()
+    .min(0)
+    .max(1)
+    .default(DEFAULT_MATCHING_WEIGHTS.luggageCompatibility),
+  MATCH_WEIGHT_SAME_FLIGHT: z.coerce
+    .number()
+    .finite()
+    .min(0)
+    .max(1)
+    .default(DEFAULT_MATCHING_WEIGHTS.sameFlightPreference),
+  MATCH_GEOSPATIAL_RADIUS_METERS: z.coerce.number().int().min(1000).max(50000).default(18000),
+  MATCH_MAX_CANDIDATES: z.coerce.number().int().min(2).max(20).default(8),
+  MATCH_OFFER_TTL_MINUTES: z.coerce.number().int().min(5).max(180).default(30),
 });
+
+export interface MatchingConfig {
+  weights: MatchingWeights;
+  geospatialRadiusMeters: number;
+  maxCandidates: number;
+  offerTtlMinutes: number;
+}
 
 export type AppEnv = Omit<z.infer<typeof EnvSchema>, "AUTH_PROVIDER_MODE"> & {
   AUTH_PROVIDER_MODE: "mock" | "live";
@@ -57,6 +104,7 @@ export type AppEnv = Omit<z.infer<typeof EnvSchema>, "AUTH_PROVIDER_MODE"> & {
   provisionedAdminEmails: string[];
   provisionedAdminPhones: string[];
   integrations: IntegrationStatusMap;
+  matchingConfig: MatchingConfig;
 };
 
 function isPlaceholderSecret(value: string | undefined): boolean {
@@ -198,6 +246,14 @@ export function loadEnv(source: Record<string, string | undefined> = process.env
     .map((entry) => entry.trim())
     .filter((entry) => entry.length > 0);
 
+  const matchingWeights = MatchingWeightsSchema.parse({
+    routeCompatibility: parsed.MATCH_WEIGHT_ROUTE,
+    pickupTiming: parsed.MATCH_WEIGHT_PICKUP_TIMING,
+    additionalTravelTime: parsed.MATCH_WEIGHT_ADDITIONAL_TRAVEL,
+    luggageCompatibility: parsed.MATCH_WEIGHT_LUGGAGE,
+    sameFlightPreference: parsed.MATCH_WEIGHT_SAME_FLIGHT,
+  });
+
   return {
     ...parsed,
     AUTH_PROVIDER_MODE: authProviderMode,
@@ -210,6 +266,12 @@ export function loadEnv(source: Record<string, string | undefined> = process.env
       flights: parsed.FLIGHT_PROVIDER_MODE,
       razorpay: parsed.PAYMENT_PROVIDER_MODE,
       notifications: parsed.NOTIFICATIONS_PROVIDER_MODE,
+    },
+    matchingConfig: {
+      weights: matchingWeights,
+      geospatialRadiusMeters: parsed.MATCH_GEOSPATIAL_RADIUS_METERS,
+      maxCandidates: parsed.MATCH_MAX_CANDIDATES,
+      offerTtlMinutes: parsed.MATCH_OFFER_TTL_MINUTES,
     },
   };
 }

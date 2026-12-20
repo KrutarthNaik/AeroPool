@@ -11,15 +11,18 @@ Last Updated: 2026-12-20
   - **Geoapify + Leaflet.js** (`apps/api/src/modules/routing/maps.adapter.ts`, `maps.routes.ts`, `apps/web/src/components/maps/trip-route-map.tsx`): Address Autocomplete (pre-populating geocode cache), Geocoding, Reverse Geocoding (`GET /api/v1/maps/reverse-geocode`), Road Routing with coordinate ordering & unit validation, Route Matrix (`POST /api/v1/maps/route-matrix`), TTL caching, in-flight deduplication, debouncing + `AbortController`, honest travel-time notes, and mandatory Geoapify + OpenStreetMap attribution.
   - **Aviationstack** (`apps/api/src/modules/flights/aviationstack.adapter.ts`, `usage-budget.ts`, `flights.routes.ts`): HTTPS flights endpoint only, 30-minute TTL cache, in-flight deduplication, future-date guard (avoids wasting free-tier credits), PostgreSQL-backed monthly usage budget (`ExternalApiMonthlyUsage`, default 100 req/month), per-IP lookup rate limiting, delay unit validation (minutes), manual arrival fallback, and confirmed-booking protection (`MATCHED` trips return advisory pickup recommendations without auto-mutation).
   - Backend now loads `apps/api/.env` first and falls back to workspace root `.env` (`override: false`).
+- Implemented **Deterministic Flight-Aware Passenger Matching Engine** (no LLMs/ML):
+  - Shared contracts (`packages/shared/src/schemas/matching.ts`), vehicle capacity specs (`SEDAN`, `SUV`, `XL_VAN`), luggage unit weights, configurable 45/25/15/10/5 score weights, and `extractGeneralDestinationArea()` PII redaction.
+  - Prisma migration `20261220150000_add_passenger_matching` applied to Neon adding opt-in pooling flags (`optInPooling`, `allowCrossTerminal`, `maxCoPassengers`), `MatchGroup`, `MatchGroupMember`, and a partial unique index preventing duplicate active allocations.
+  - `MatchingEngine` + `PrismaMatchingRepository` (`apps/api/src/modules/matching/`): PostGIS `ST_DWithin` pre-filtering, single bounded Geoapify Route Matrix call, exhaustive drop-off sequence optimization, mandatory verification/capacity/waiting/detour/corridor/savings gates, transactional `FOR UPDATE` allocation, cancellation & expiry auto-release, and `MATCHED` flight-delay re-match advisories.
+  - Privacy-safe passenger matching API (`/api/v1/passenger/matches`) and `PassengerMatchesPanel` UI on `/passenger`.
 
 ## Future Development & Infrastructure Plan
-1. Flight-aware & cross-flight passenger matching engine + seat/luggage capacity enforcement.
-2. Multi-destination route optimization using Geoapify Route Matrix & PostGIS corridors.
-3. Intelligent individual fare splitting & platform commission calculation.
-4. Driver allocation, ride lifecycle management & Socket.IO live tracking + safety.
-5. **Razorpay** payments, captures, driver payouts & refunds.
-6. **OneSignal** web push notifications & Admin BOM operations controls.
-7. Cloud & design targets: **Neon** (cloud PostgreSQL + PostGIS), **Render** (backend), **Vercel** (frontend), and **Figma MCP** (UI/UX).
+1. Multi-stop cab dispatch & driver allocation + ride lifecycle management.
+2. Live Socket.IO tracking & passenger safety workflows.
+3. **Razorpay** payments, captures, driver payouts & refunds.
+4. **OneSignal** web push notifications & Admin BOM operations controls.
+5. Cloud & design targets: **Neon** (cloud PostgreSQL + PostGIS — active), **Render** (backend), **Vercel** (frontend), and **Figma MCP** (UI/UX).
 
 ## Limitations & Manual Configuration Notes
 - Aviationstack free tier is capped at **100 requests/month** and covers current-day flights only; future flights and exhausted quotas fall back to manual arrival-time entry.

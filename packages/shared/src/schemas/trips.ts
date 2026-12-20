@@ -20,8 +20,17 @@ export const FLIGHT_STATUSES = [
 ] as const;
 export type FlightStatus = (typeof FLIGHT_STATUSES)[number];
 
-export const ARRIVAL_TIME_SOURCES = ["FLIGHTAWARE", "MANUAL"] as const;
+export const ARRIVAL_TIME_SOURCES = ["AVIATIONSTACK", "MANUAL", "FLIGHTAWARE"] as const;
 export type ArrivalTimeSource = (typeof ARRIVAL_TIME_SOURCES)[number];
+
+export const FLIGHT_FALLBACK_REASONS = [
+  "UNAVAILABLE",
+  "QUOTA_EXCEEDED",
+  "FUTURE_FLIGHT",
+  "MISSING_KEY",
+  "API_ERROR",
+] as const;
+export type FlightFallbackReason = (typeof FLIGHT_FALLBACK_REASONS)[number];
 
 export const LUGGAGE_SIZES = ["SMALL", "MEDIUM", "LARGE", "MIXED"] as const;
 export type LuggageSize = (typeof LUGGAGE_SIZES)[number];
@@ -112,6 +121,47 @@ export const GeocodeQuerySchema = z
     message: "Either placeId or address is required.",
   });
 
+export const ReverseGeocodeQuerySchema = z.object({
+  latitude: z.coerce.number().finite().min(-90).max(90),
+  longitude: z.coerce.number().finite().min(-180).max(180),
+  airportCode: AirportCodeSchema.default("BOM"),
+});
+
+export const RouteMatrixPointSchema = z
+  .object({
+    latitude: z.coerce.number().finite().min(-90).max(90),
+    longitude: z.coerce.number().finite().min(-180).max(180),
+  })
+  .strict();
+
+export const RouteMatrixRequestSchema = z
+  .object({
+    airportCode: AirportCodeSchema.default("BOM"),
+    sources: z.array(RouteMatrixPointSchema).min(1).max(10),
+    targets: z.array(RouteMatrixPointSchema).min(1).max(10),
+  })
+  .strict()
+  .superRefine((data, ctx) => {
+    data.sources.forEach((pt, idx) => {
+      if (!isWithinMumbaiBounds(pt.latitude, pt.longitude)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["sources", idx],
+          message: "Source coordinate must be within the Mumbai Metropolitan Region service area.",
+        });
+      }
+    });
+    data.targets.forEach((pt, idx) => {
+      if (!isWithinMumbaiBounds(pt.latitude, pt.longitude)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["targets", idx],
+          message: "Target coordinate must be within the Mumbai Metropolitan Region service area.",
+        });
+      }
+    });
+  });
+
 export const RouteEstimateRequestSchema = z
   .object({
     airportCode: AirportCodeSchema.default("BOM"),
@@ -133,7 +183,7 @@ export const CreateTripRequestSchema = z
     terminalCode: TerminalCodeSchema,
     flightNumber: FlightNumberSchema,
     arrivalDate: ArrivalDateSchema,
-    arrivalTimeSource: z.enum(ARRIVAL_TIME_SOURCES).default("FLIGHTAWARE"),
+    arrivalTimeSource: z.enum(ARRIVAL_TIME_SOURCES).default("AVIATIONSTACK"),
     manualArrivalTime: z
       .string()
       .trim()
@@ -239,6 +289,7 @@ export const UpdateTripRequestSchema = z
 export interface FlightLookupResultDto {
   available: boolean;
   providerMode: IntegrationMode;
+  providerName?: "aviationstack" | "mock";
   cached: boolean;
   airportCode: "BOM";
   flightNumber: string;
@@ -250,6 +301,12 @@ export interface FlightLookupResultDto {
   delayMinutes: number;
   airlineName: string | null;
   originAirport: string | null;
+  departureAirport?: string | null;
+  arrivalAirport?: string | null;
+  departureScheduledAt?: string | null;
+  quotaRemaining?: number | null;
+  quotaLimit?: number | null;
+  fallbackReason?: FlightFallbackReason | null;
   message: string;
 }
 
@@ -287,6 +344,26 @@ export interface RouteEstimateDto {
   durationSeconds: number;
   summary: string;
   polyline: string | null;
+  coordinates?: [number, number][];
+  attribution: string;
+  estimationNote: string;
+}
+
+export interface RouteMatrixCellDto {
+  sourceIndex: number;
+  targetIndex: number;
+  distanceMeters: number;
+  durationSeconds: number;
+}
+
+export interface RouteMatrixResponseDto {
+  success: true;
+  providerMode: "mock" | "live";
+  cached: boolean;
+  units: "metric";
+  cells: RouteMatrixCellDto[];
+  attribution: string;
+  estimationNote: string;
 }
 
 export interface PassengerTripDto {

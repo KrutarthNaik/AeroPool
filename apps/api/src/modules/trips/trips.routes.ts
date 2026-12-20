@@ -5,7 +5,7 @@ import { createAuthMiddleware } from "../../shared/middleware/auth.middleware.js
 import { parseBody } from "../../shared/utils/validate.js";
 import type { AuthRepository } from "../auth/auth.repository.js";
 import type { AuthIdentityResolver } from "../auth/clerk-verifier.js";
-import type { FlightDataProvider } from "../flights/flightaware.adapter.js";
+import type { FlightDataProvider } from "../flights/aviationstack.adapter.js";
 import type { MapsProvider } from "../routing/maps.adapter.js";
 import {
   computePickupWindow,
@@ -58,7 +58,10 @@ export function createPassengerTripsRouter(
       let arrivalTimeSource = data.arrivalTimeSource;
       let terminalCode = data.terminalCode;
 
-      if (data.arrivalTimeSource === "FLIGHTAWARE") {
+      if (
+        data.arrivalTimeSource === "AVIATIONSTACK" ||
+        data.arrivalTimeSource === "FLIGHTAWARE"
+      ) {
         const flight = await flightProvider.lookupFlight({
           airportCode: data.airportCode,
           flightNumber: data.flightNumber,
@@ -66,6 +69,7 @@ export function createPassengerTripsRouter(
         });
 
         if (flight.available && flight.estimatedArrivalAt) {
+          arrivalTimeSource = "AVIATIONSTACK";
           scheduledArrivalAt = flight.scheduledArrivalAt
             ? new Date(flight.scheduledArrivalAt)
             : null;
@@ -82,7 +86,8 @@ export function createPassengerTripsRouter(
           flightProviderMode = flight.providerMode;
         } else {
           throw new AppError(
-            "Flight arrival data is unavailable from FlightAware. Switch to manual arrival time entry.",
+            flight.message ||
+              "Flight arrival data is unavailable from Aviationstack. Switch to manual arrival time entry.",
             422,
             "FLIGHT_DATA_UNAVAILABLE",
           );
@@ -333,10 +338,27 @@ export function createPassengerTripsRouter(
         existing.maxWaitingMinutes,
       );
 
+      // Do not automatically modify confirmed (MATCHED) bookings when flight info changes.
+      if (existing.status === "MATCHED") {
+        res.status(200).json({
+          success: true,
+          updated: false,
+          autoChangedConfirmedBooking: false,
+          delayChanged: flight.delayMinutes !== existing.delayMinutes,
+          recommendedPickupWindowStart: pickupWindowStart.toISOString(),
+          recommendedPickupWindowEnd: pickupWindowEnd.toISOString(),
+          flight,
+          message:
+            "Flight status retrieved as an advisory pickup recommendation; confirmed bookings are not automatically modified.",
+          trip: existing,
+        });
+        return;
+      }
+
       const trip = await tripsRepository.updateTrip(tripId, profileId, {
         flightStatus: flight.flightStatus,
         flightProviderMode: flight.providerMode,
-        arrivalTimeSource: "FLIGHTAWARE",
+        arrivalTimeSource: "AVIATIONSTACK",
         scheduledArrivalAt,
         estimatedArrivalAt,
         delayMinutes: flight.delayMinutes,
@@ -348,7 +370,11 @@ export function createPassengerTripsRouter(
       res.status(200).json({
         success: true,
         updated: true,
+        autoChangedConfirmedBooking: false,
         delayChanged: flight.delayMinutes !== existing.delayMinutes,
+        recommendedPickupWindowStart: pickupWindowStart.toISOString(),
+        recommendedPickupWindowEnd: pickupWindowEnd.toISOString(),
+        flight,
         message: flight.message,
         trip,
       });

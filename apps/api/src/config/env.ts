@@ -12,6 +12,8 @@ const EnvSchema = z.object({
 
   AUTH_RATE_LIMIT_WINDOW_MS: z.coerce.number().int().min(1000).default(900_000),
   AUTH_RATE_LIMIT_MAX_ATTEMPTS: z.coerce.number().int().min(1).max(1000).default(10),
+  FLIGHT_RATE_LIMIT_WINDOW_MS: z.coerce.number().int().min(1000).default(60_000),
+  FLIGHT_RATE_LIMIT_MAX_ATTEMPTS: z.coerce.number().int().min(1).max(1000).default(15),
 
   ADMIN_PROVISIONING_SECRET: z.string().optional(),
   PROVISIONED_ADMIN_EMAILS: z.string().optional(),
@@ -21,24 +23,26 @@ const EnvSchema = z.object({
   MAPS_PROVIDER_MODE: z.enum(["mock", "live"]).default("mock"),
   FLIGHT_PROVIDER_MODE: z.enum(["mock", "sandbox", "live"]).default("mock"),
   PAYMENT_PROVIDER_MODE: z.enum(["mock", "sandbox", "live"]).default("mock"),
-  FCM_PROVIDER_MODE: z.enum(["mock", "live"]).default("mock"),
+  NOTIFICATIONS_PROVIDER_MODE: z.enum(["mock", "live"]).default("mock"),
 
   CLERK_PUBLISHABLE_KEY: z.string().optional(),
   CLERK_SECRET_KEY: z.string().optional(),
   CLERK_JWT_KEY: z.string().optional(),
 
-  // Retained exclusively for future Firebase Cloud Messaging (FCM) notifications
-  FIREBASE_PROJECT_ID: z.string().optional(),
-  FIREBASE_CLIENT_EMAIL: z.string().optional(),
-  FIREBASE_PRIVATE_KEY: z.string().optional(),
+  // OneSignal Web Push Notifications (planned integration)
+  ONESIGNAL_APP_ID: z.string().optional(),
+  ONESIGNAL_REST_API_KEY: z.string().optional(),
 
-  GOOGLE_MAPS_SERVER_API_KEY: z.string().optional(),
+  // Geoapify (server-side API key; never expose via NEXT_PUBLIC_*)
+  GEOAPIFY_API_KEY: z.string().optional(),
 
-  FLIGHTAWARE_API_KEY: z.string().optional(),
-  FLIGHTAWARE_BASE_URL: z
+  // Aviationstack (HTTPS endpoint only; free tier default: 100 requests/month)
+  AVIATIONSTACK_API_KEY: z.string().optional(),
+  AVIATIONSTACK_BASE_URL: z
     .string()
     .url()
-    .default("https://aeroapi.flightaware.com/aeroapi"),
+    .default("https://api.aviationstack.com/v1"),
+  AVIATIONSTACK_MONTHLY_LIMIT: z.coerce.number().int().min(1).max(100000).default(100),
 
   RAZORPAY_KEY_ID: z.string().optional(),
   RAZORPAY_KEY_SECRET: z.string().optional(),
@@ -116,19 +120,27 @@ export function loadEnv(source: Record<string, string | undefined> = process.env
     "CLERK_SECRET_KEY",
   ]);
 
-  assertRequiredKeys(source, "FCM_PROVIDER_MODE", parsed.FCM_PROVIDER_MODE, [
-    "FIREBASE_PROJECT_ID",
-    "FIREBASE_CLIENT_EMAIL",
-    "FIREBASE_PRIVATE_KEY",
+  assertRequiredKeys(source, "NOTIFICATIONS_PROVIDER_MODE", parsed.NOTIFICATIONS_PROVIDER_MODE, [
+    "ONESIGNAL_APP_ID",
+    "ONESIGNAL_REST_API_KEY",
   ]);
 
   assertRequiredKeys(source, "MAPS_PROVIDER_MODE", parsed.MAPS_PROVIDER_MODE, [
-    "GOOGLE_MAPS_SERVER_API_KEY",
+    "GEOAPIFY_API_KEY",
   ]);
 
   assertRequiredKeys(source, "FLIGHT_PROVIDER_MODE", parsed.FLIGHT_PROVIDER_MODE, [
-    "FLIGHTAWARE_API_KEY",
+    "AVIATIONSTACK_API_KEY",
   ]);
+
+  if (
+    parsed.FLIGHT_PROVIDER_MODE !== "mock" &&
+    !parsed.AVIATIONSTACK_BASE_URL.toLowerCase().startsWith("https://")
+  ) {
+    throw new Error(
+      "Invalid configuration: AVIATIONSTACK_BASE_URL must use HTTPS when FLIGHT_PROVIDER_MODE is enabled.",
+    );
+  }
 
   assertRequiredKeys(source, "PAYMENT_PROVIDER_MODE", parsed.PAYMENT_PROVIDER_MODE, [
     "RAZORPAY_KEY_ID",
@@ -158,9 +170,9 @@ export function loadEnv(source: Record<string, string | undefined> = process.env
     integrations: {
       auth: authProviderMode,
       maps: parsed.MAPS_PROVIDER_MODE,
-      flightAware: parsed.FLIGHT_PROVIDER_MODE,
+      flights: parsed.FLIGHT_PROVIDER_MODE,
       razorpay: parsed.PAYMENT_PROVIDER_MODE,
-      fcm: parsed.FCM_PROVIDER_MODE,
+      notifications: parsed.NOTIFICATIONS_PROVIDER_MODE,
     },
   };
 }

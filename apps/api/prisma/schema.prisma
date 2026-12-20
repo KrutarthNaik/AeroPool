@@ -47,6 +47,7 @@ enum FlightStatus {
 }
 
 enum ArrivalTimeSource {
+  AVIATIONSTACK
   FLIGHTAWARE
   MANUAL
 }
@@ -233,4 +234,17 @@ model PassengerTripRequest {
   @@index([passengerProfileId, status])
   @@index([airportCode, terminalCode, arrivalDate, status])
   @@index([flightNumber, arrivalDate])
+}
+
+// Persistent monthly API quota tracker for free-tier external providers
+// (e.g., Aviationstack 100 requests/month).
+model ExternalApiMonthlyUsage {
+  id           String   @id @default(cuid())
+  provider     String
+  monthKey     String
+  requestCount Int      @default(0)
+  monthlyLimit Int      @default(100)
+  updatedAt    DateTime @updatedAt
+
+  @@unique([provider, monthKey])
 }

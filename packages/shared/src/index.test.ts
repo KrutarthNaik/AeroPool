@@ -9,7 +9,9 @@ import {
   MUMBAI_AIRPORT,
   RegisterDriverSchema,
   RegisterPassengerSchema,
+  ReverseGeocodeQuerySchema,
   ReviewVerificationSchema,
+  RouteMatrixRequestSchema,
   SUPPORTED_AIRPORTS,
   UpdatePassengerVerificationSchema,
   VERIFICATION_STATUSES,
@@ -161,7 +163,7 @@ describe("@aeropool/shared constants and schemas", () => {
         terminalCode: "T2",
         flightNumber: "AI101",
         arrivalDate: "2026-12-22",
-        arrivalTimeSource: "FLIGHTAWARE",
+        arrivalTimeSource: "AVIATIONSTACK",
         destinationAddress: "Bandra West, Mumbai",
         destinationLatitude: 19.0596,
         destinationLongitude: 72.8295,
@@ -174,7 +176,6 @@ describe("@aeropool/shared constants and schemas", () => {
       terminalCode: "T2",
       flightNumber: "6e501",
       arrivalDate: "2026-12-22",
-      arrivalTimeSource: "FLIGHTAWARE",
       destinationAddress: "Bandra West, Mumbai",
       destinationLatitude: 19.0596,
       destinationLongitude: 72.8295,
@@ -186,6 +187,27 @@ describe("@aeropool/shared constants and schemas", () => {
       boardingPassRef: "BP-2026-9988",
     });
     assert.equal(validTrip.flightNumber, "6E501");
+    assert.equal(validTrip.arrivalTimeSource, "AVIATIONSTACK");
     assert.equal(validTrip.matchingPreference, "SAME_FLIGHT_ONLY");
+
+    const rev = ReverseGeocodeQuerySchema.parse({
+      latitude: "19.0596",
+      longitude: "72.8295",
+    });
+    assert.equal(rev.latitude, 19.0596);
+    assert.equal(rev.longitude, 72.8295);
+
+    const matrix = RouteMatrixRequestSchema.parse({
+      sources: [{ latitude: 19.0896, longitude: 72.8656 }],
+      targets: [{ latitude: 19.0596, longitude: 72.8295 }],
+    });
+    assert.equal(matrix.sources.length, 1);
+
+    assert.throws(() =>
+      RouteMatrixRequestSchema.parse({
+        sources: [{ latitude: 19.0896, longitude: 72.8656 }],
+        targets: [{ latitude: 28.6139, longitude: 77.209 }],
+      }),
+    );
   });
 });

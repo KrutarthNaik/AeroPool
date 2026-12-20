@@ -14,7 +14,8 @@ import {
 } from "@aeropool/shared";
 import { useAuth } from "@clerk/nextjs";
 import { Clock, MapPin, PlaneLanding, RefreshCw, Route, Trash2 } from "lucide-react";
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import { TripRouteMap } from "@/components/maps/trip-route-map";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -98,6 +99,16 @@ export function PassengerTripsManager({
   const [rowBusyId, setRowBusyId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [routeBusy, setRouteBusy] = useState(false);
+  const geocodeAbortRef = useRef<AbortController | null>(null);
+  const routeAbortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    return () => {
+      geocodeAbortRef.current?.abort();
+      routeAbortRef.current?.abort();
+    };
+  }, []);
 
   useEffect(() => {
     const trimmed = destQuery.trim();
@@ -106,23 +117,31 @@ export function PassengerTripsManager({
       return;
     }
 
+    const controller = new AbortController();
     const timer = setTimeout(() => {
       void (async () => {
         try {
           const token = await getToken();
           const res = await apiFetch<PlaceAutocompleteResponseDto>(
             `/maps/autocomplete?query=${encodeURIComponent(trimmed)}`,
-            { token },
+            { token, signal: controller.signal },
           );
+          if (controller.signal.aborted) return;
           setPlacesMode(res.providerMode);
           setSuggestions(res.suggestions);
-        } catch {
-          setSuggestions([]);
+        } catch (err) {
+          if (err instanceof DOMException && err.name === "AbortError") return;
+          if (!controller.signal.aborted) {
+            setSuggestions([]);
+          }
         }
       })();
-    }, 300);
+    }, 350);
 
-    return () => clearTimeout(timer);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
   }, [destQuery, selectedDest, getToken]);
 
   async function refreshRoute(
@@ -130,29 +149,49 @@ export function PassengerTripsManager({
     lat: number,
     lng: number,
   ): Promise<void> {
-    const token = await getToken();
-    const route = await apiFetch<RouteEstimateDto>("/maps/route", {
-      method: "POST",
-      token,
-      body: JSON.stringify({
-        airportCode: "BOM",
-        terminalCode: term,
-        destinationLatitude: lat,
-        destinationLongitude: lng,
-      }),
-    });
-    setRouteEstimate(route);
+    routeAbortRef.current?.abort();
+    const controller = new AbortController();
+    routeAbortRef.current = controller;
+    setRouteBusy(true);
+    try {
+      const token = await getToken();
+      const route = await apiFetch<RouteEstimateDto>("/maps/route", {
+        method: "POST",
+        token,
+        signal: controller.signal,
+        body: JSON.stringify({
+          airportCode: "BOM",
+          terminalCode: term,
+          destinationLatitude: lat,
+          destinationLongitude: lng,
+        }),
+      });
+      if (!controller.signal.aborted) {
+        setRouteEstimate(route);
+      }
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") return;
+      throw err;
+    } finally {
+      if (routeAbortRef.current === controller) {
+        setRouteBusy(false);
+      }
+    }
   }
 
   async function handleSelectSuggestion(s: PlaceSuggestionDto) {
     setError(null);
     setSuggestions([]);
+    geocodeAbortRef.current?.abort();
+    const controller = new AbortController();
+    geocodeAbortRef.current = controller;
     try {
       const token = await getToken();
       const geo = await apiFetch<GeocodeResultDto>(
         `/maps/geocode?placeId=${encodeURIComponent(s.placeId)}`,
-        { token },
+        { token, signal: controller.signal },
       );
+      if (controller.signal.aborted) return;
       if (!geo.withinServiceArea) {
         setError("Selected destination is outside the Mumbai Metropolitan Region service area.");
         return;
@@ -166,7 +205,40 @@ export function PassengerTripsManager({
       setDestQuery(geo.formattedAddress);
       await refreshRoute(terminalCode, geo.latitude, geo.longitude);
     } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") return;
       setError(err instanceof Error ? err.message : "Failed to geocode destination.");
+    }
+  }
+
+  async function handleMapClick(latitude: number, longitude: number) {
+    setError(null);
+    setSuggestions([]);
+    geocodeAbortRef.current?.abort();
+    const controller = new AbortController();
+    geocodeAbortRef.current = controller;
+    try {
+      const token = await getToken();
+      const geo = await apiFetch<GeocodeResultDto>(
+        `/maps/reverse-geocode?latitude=${encodeURIComponent(latitude)}&longitude=${encodeURIComponent(longitude)}`,
+        { token, signal: controller.signal },
+      );
+      if (controller.signal.aborted) return;
+      setPlacesMode(geo.providerMode);
+      if (!geo.withinServiceArea) {
+        setError("Clicked map location is outside the Mumbai Metropolitan Region service area.");
+        return;
+      }
+      setSelectedDest({
+        placeId: geo.placeId,
+        address: geo.formattedAddress,
+        latitude: geo.latitude,
+        longitude: geo.longitude,
+      });
+      setDestQuery(geo.formattedAddress);
+      await refreshRoute(terminalCode, geo.latitude, geo.longitude);
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") return;
+      setError(err instanceof Error ? err.message : "Failed to reverse-geocode clicked location.");
     }
   }
 
@@ -245,13 +317,17 @@ export function PassengerTripsManager({
     });
     setRouteEstimate({
       success: true,
-      providerMode: trip.flightProviderMode === "live" ? "live" : "mock",
+      providerMode: placesMode ?? "mock",
       cached: false,
       originTerminal: trip.terminalCode,
       distanceMeters: trip.routeDistanceMeters,
       durationSeconds: trip.routeDurationSeconds,
       summary: trip.routeSummary,
       polyline: trip.routePolyline,
+      coordinates: undefined,
+      attribution: "Powered by Geoapify | © OpenStreetMap contributors",
+      estimationNote:
+        "Stored route estimate; click the map or update destination to refresh driving duration.",
     });
     setSeatCount(String(trip.seatCount));
     setLuggageCount(String(trip.luggageCount));
@@ -325,7 +401,7 @@ export function PassengerTripsManager({
               terminalCode,
               flightNumber,
               arrivalDate,
-              arrivalTimeSource: useManualTime ? "MANUAL" : "FLIGHTAWARE",
+              arrivalTimeSource: useManualTime ? "MANUAL" : "AVIATIONSTACK",
               manualArrivalTime: useManualTime ? manualIso : undefined,
               destinationPlaceId: selectedDest.placeId || undefined,
               destinationAddress: selectedDest.address,
@@ -362,12 +438,25 @@ export function PassengerTripsManager({
       const res = await apiFetch<{
         success: true;
         updated: boolean;
+        autoChangedConfirmedBooking?: boolean;
+        recommendedPickupWindowStart?: string;
+        recommendedPickupWindowEnd?: string;
         delayChanged?: boolean;
         message: string;
         trip: PassengerTripDto;
       }>(`/passenger/trips/${tripId}/refresh-flight`, { method: "POST", token });
       setTrips((prev) => prev.map((t) => (t.id === res.trip.id ? res.trip : t)));
-      setNotice(res.message);
+      if (
+        !res.updated &&
+        res.recommendedPickupWindowStart &&
+        res.recommendedPickupWindowEnd
+      ) {
+        setNotice(
+          `${res.message} Recommended window: ${formatLocal(res.recommendedPickupWindowStart)} – ${formatLocal(res.recommendedPickupWindowEnd)}.`,
+        );
+      } else {
+        setNotice(res.message);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to refresh flight status.");
     } finally {
@@ -497,6 +586,17 @@ export function PassengerTripsManager({
                   </strong>
                   <Badge variant="outline">{flightResult.providerMode.toUpperCase()}</Badge>
                   {flightResult.cached && <Badge variant="secondary">CACHED</Badge>}
+                  {flightResult.fallbackReason && (
+                    <Badge variant="outline" className="border-amber-300 bg-amber-50 text-amber-800">
+                      {flightResult.fallbackReason}
+                    </Badge>
+                  )}
+                  {typeof flightResult.quotaRemaining === "number" &&
+                    typeof flightResult.quotaLimit === "number" && (
+                      <Badge variant="secondary">
+                        Quota: {flightResult.quotaRemaining}/{flightResult.quotaLimit} left
+                      </Badge>
+                    )}
                   {flightResult.delayMinutes > 0 && (
                     <Badge variant="outline" className="border-amber-300 bg-amber-50 text-amber-800">
                       +{flightResult.delayMinutes}m delay
@@ -563,28 +663,50 @@ export function PassengerTripsManager({
               </div>
 
               {selectedDest && routeEstimate && (
-                <div className="flex flex-wrap items-center gap-4 rounded-md border border-border bg-secondary/40 p-3 text-xs">
-                  <span className="flex items-center gap-1.5 font-medium text-foreground">
-                    <Route className="h-3.5 w-3.5 text-primary" />
-                    BOM {routeEstimate.originTerminal} → {selectedDest.address}
-                  </span>
-                  <span className="text-muted-foreground">
-                    Distance:{" "}
-                    <strong className="text-foreground">
-                      {(routeEstimate.distanceMeters / 1000).toFixed(1)} km
-                    </strong>
-                  </span>
-                  <span className="text-muted-foreground">
-                    Est. Drive:{" "}
-                    <strong className="text-foreground">
-                      {Math.round(routeEstimate.durationSeconds / 60)} min
-                    </strong>
-                  </span>
-                  <span className="text-muted-foreground">
-                    Coords: {selectedDest.latitude.toFixed(4)}, {selectedDest.longitude.toFixed(4)}
-                  </span>
+                <div className="space-y-1.5 rounded-md border border-border bg-secondary/40 p-3 text-xs">
+                  <div className="flex flex-wrap items-center gap-4">
+                    <span className="flex items-center gap-1.5 font-medium text-foreground">
+                      <Route className="h-3.5 w-3.5 text-primary" />
+                      BOM {routeEstimate.originTerminal} → {selectedDest.address}
+                    </span>
+                    <span className="text-muted-foreground">
+                      Distance:{" "}
+                      <strong className="text-foreground">
+                        {(routeEstimate.distanceMeters / 1000).toFixed(1)} km
+                      </strong>
+                    </span>
+                    <span className="text-muted-foreground">
+                      Est. Drive:{" "}
+                      <strong className="text-foreground">
+                        {Math.round(routeEstimate.durationSeconds / 60)} min
+                      </strong>
+                      {routeBusy ? " (updating...)" : ""}
+                    </span>
+                    <span className="text-muted-foreground">
+                      Coords: {selectedDest.latitude.toFixed(4)}, {selectedDest.longitude.toFixed(4)}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-muted-foreground">
+                    {routeEstimate.estimationNote}
+                  </p>
                 </div>
               )}
+
+              <TripRouteMap
+                terminalCode={terminalCode}
+                destination={
+                  selectedDest
+                    ? {
+                        latitude: selectedDest.latitude,
+                        longitude: selectedDest.longitude,
+                        label: selectedDest.address,
+                      }
+                    : null
+                }
+                routeCoordinates={routeEstimate?.coordinates}
+                attribution={routeEstimate?.attribution}
+                onSelectCoordinates={(lat, lng) => void handleMapClick(lat, lng)}
+              />
             </div>
 
             <div className="grid gap-3 border-t border-border pt-4 sm:grid-cols-3">
@@ -775,6 +897,20 @@ export function PassengerTripsManager({
                       : "Same/different flights"}
                   </span>
                 </div>
+
+                {trip.status === "MATCHED" && (
+                  <div className="flex flex-wrap gap-2 pt-1">
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={rowBusyId === trip.id}
+                      onClick={() => void handleRefreshFlight(trip.id)}
+                    >
+                      <RefreshCw className="mr-1 h-3 w-3" />
+                      Check Flight Advisory
+                    </Button>
+                  </div>
+                )}
 
                 {trip.status === "UNMATCHED" && (
                   <div className="flex flex-wrap gap-2 pt-1">

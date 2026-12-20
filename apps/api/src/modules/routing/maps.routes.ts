@@ -1,7 +1,9 @@
 import {
   GeocodeQuerySchema,
   PlaceAutocompleteQuerySchema,
+  ReverseGeocodeQuerySchema,
   RouteEstimateRequestSchema,
+  RouteMatrixRequestSchema,
 } from "@aeropool/shared";
 import { Router } from "express";
 import { createAuthMiddleware } from "../../shared/middleware/auth.middleware.js";
@@ -43,6 +45,19 @@ export function createMapsRouter(
     }
   });
 
+  router.get("/reverse-geocode", async (req, res, next) => {
+    try {
+      const query = parseBody(ReverseGeocodeQuerySchema, req.query);
+      const result = await mapsProvider.reverseGeocode({
+        latitude: query.latitude,
+        longitude: query.longitude,
+      });
+      res.status(200).json(result);
+    } catch (error) {
+      next(error);
+    }
+  });
+
   router.post("/route", async (req, res, next) => {
     try {
       const body = parseBody(RouteEstimateRequestSchema, req.body);
@@ -50,6 +65,19 @@ export function createMapsRouter(
         terminalCode: body.terminalCode,
         destinationLatitude: body.destinationLatitude,
         destinationLongitude: body.destinationLongitude,
+      });
+      res.status(200).json(result);
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.post("/route-matrix", async (req, res, next) => {
+    try {
+      const body = parseBody(RouteMatrixRequestSchema, req.body);
+      const result = await mapsProvider.computeRouteMatrix({
+        sources: body.sources,
+        targets: body.targets,
       });
       res.status(200).json(result);
     } catch (error) {

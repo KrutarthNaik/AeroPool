@@ -17,7 +17,8 @@ export const DOMAIN_MODULES: readonly DomainModuleDescriptor[] = [
   },
   {
     name: "flights",
-    responsibility: "FlightAware AeroAPI integration, delay detection, and smart waiting windows",
+    responsibility:
+      "Aviationstack HTTPS flight lookup, delay detection, free-tier quota budgeting, and smart waiting windows",
     status: "active",
   },
   {
@@ -27,7 +28,8 @@ export const DOMAIN_MODULES: readonly DomainModuleDescriptor[] = [
   },
   {
     name: "routing",
-    responsibility: "Google Maps multi-destination optimization and PostGIS spatial queries",
+    responsibility:
+      "Geoapify autocomplete, geocoding, reverse geocoding, routing, route matrix, and PostGIS spatial queries",
     status: "active",
   },
   {
@@ -47,7 +49,7 @@ export const DOMAIN_MODULES: readonly DomainModuleDescriptor[] = [
   },
   {
     name: "notifications",
-    responsibility: "Firebase Cloud Messaging alerts and ride status notifications",
+    responsibility: "OneSignal web push alerts and ride status notifications",
     status: "scaffolded",
   },
   {

@@ -13,9 +13,9 @@ export const IntegrationModeSchema = z.enum(INTEGRATION_MODES);
 export interface IntegrationStatusMap {
   auth: "mock" | "live";
   maps: "mock" | "live";
-  flightAware: IntegrationMode;
+  flights: IntegrationMode;
   razorpay: IntegrationMode;
-  fcm: "mock" | "live";
+  notifications: "mock" | "live";
 }
 
 export interface ApiHealthResponse {

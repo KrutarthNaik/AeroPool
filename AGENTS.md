@@ -26,13 +26,18 @@
 - **Architecture**: Modular monolith with clear frontend/backend separation via npm workspaces (`apps/web`, `apps/api`, `packages/shared`). Avoid unnecessary microservices and unnecessary dependencies.
 - **Frontend**: Next.js (App Router), React, TypeScript, Tailwind CSS, shadcn/ui, installable PWA.
 - **Backend**: Node.js, Express, TypeScript, Socket.IO.
-- **Database**: PostgreSQL, PostGIS, Prisma.
-- **External Services**:
-  - Clerk Authentication
-  - Google Maps Platform
-  - FlightAware AeroAPI
-  - Razorpay
-  - Firebase Cloud Messaging (FCM)
+- **Database**: PostgreSQL, PostGIS, Prisma (cloud target: **Neon**).
+- **External Services & Free-Tier Architecture**:
+  - **Clerk** Authentication
+  - **Geoapify + Leaflet.js** (Address Autocomplete, Geocoding, Reverse Geocoding, Routing, Route Matrix & interactive maps with Geoapify/OpenStreetMap attribution)
+  - **Aviationstack** (HTTPS flights endpoint with monthly quota budget, caching, deduplication & manual arrival fallback)
+  - **Razorpay** (future payment integration)
+  - **OneSignal** (planned web push notifications)
+- **Deployment & Design Plan**:
+  - Frontend: **Vercel**
+  - Backend: **Render**
+  - Cloud PostgreSQL: **Neon**
+  - UI/UX: **Figma MCP**
 
 ## 4. Development Rules
 1. Inspect the existing project before making changes.

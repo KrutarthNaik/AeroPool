@@ -8,19 +8,21 @@ import type {
   PassengerTripDto,
   PlaceAutocompleteResponseDto,
   RouteEstimateDto,
+  RouteMatrixResponseDto,
 } from "@aeropool/shared";
 import { createApp } from "../../app.js";
 import { loadEnv } from "../../config/env.js";
 import { InMemoryAuthRepository } from "../auth/auth.repository.js";
 import { MockClerkIdentityResolver } from "../auth/clerk-verifier.js";
 import {
-  LiveFlightAwareAdapter,
-  MockFlightAwareAdapter,
-} from "../flights/flightaware.adapter.js";
-import { MockGoogleMapsAdapter } from "../routing/maps.adapter.js";
+  AviationstackFlightAdapter,
+  MockFlightAdapter,
+} from "../flights/aviationstack.adapter.js";
+import { InMemoryApiUsageBudgetStore } from "../flights/usage-budget.js";
+import { GeoapifyMapsAdapter, MockMapsAdapter } from "../routing/maps.adapter.js";
 import { InMemoryTripsRepository } from "./trips.repository.js";
 
-describe("@aeropool/api passenger trips, flights & maps integration", () => {
+describe("@aeropool/api passenger trips, Aviationstack & Geoapify integration", () => {
   const servers: Server[] = [];
 
   afterEach(async () => {
@@ -33,17 +35,18 @@ describe("@aeropool/api passenger trips, flights & maps integration", () => {
     }
   });
 
-  async function startServer() {
+  async function startServer(envOverrides: Record<string, string | undefined> = {}) {
     const env = loadEnv({
       NODE_ENV: "test",
       AUTH_PROVIDER_MODE: "mock",
       FLIGHT_PROVIDER_MODE: "mock",
       MAPS_PROVIDER_MODE: "mock",
+      ...envOverrides,
     });
     const authRepo = new InMemoryAuthRepository();
     const tripsRepo = new InMemoryTripsRepository();
-    const flightProvider = new MockFlightAwareAdapter();
-    const mapsProvider = new MockGoogleMapsAdapter();
+    const flightProvider = new MockFlightAdapter();
+    const mapsProvider = new MockMapsAdapter();
 
     const app = createApp(env, {
       authRepository: authRepo,
@@ -51,6 +54,7 @@ describe("@aeropool/api passenger trips, flights & maps integration", () => {
       tripsRepository: tripsRepo,
       flightProvider,
       mapsProvider,
+      apiUsageBudgetStore: new InMemoryApiUsageBudgetStore(),
     });
     const server = createServer(app);
     servers.push(server);
@@ -91,45 +95,289 @@ describe("@aeropool/api passenger trips, flights & maps integration", () => {
     return { baseUrl, passengerToken, driverToken, flightProvider, tripsRepo, authRepo };
   }
 
-  it("caches FlightAware lookup responses and returns graceful fallback on upstream errors", async () => {
+  it("validates Geoapify coordinate ordering, unit conversion, geocode cache reuse, reverse geocode & route matrix", async () => {
+    const env = loadEnv({
+      NODE_ENV: "test",
+      MAPS_PROVIDER_MODE: "live",
+      GEOAPIFY_API_KEY: "test-geoapify-key",
+    });
+
+    const seenUrls: string[] = [];
+    const seenBodies: Array<Record<string, unknown>> = [];
+    const adapter = new GeoapifyMapsAdapter(env, async (input, init) => {
+      const url = String(input);
+      seenUrls.push(url);
+      if (init?.body) {
+        seenBodies.push(JSON.parse(String(init.body)) as Record<string, unknown>);
+      }
+
+      if (url.includes("/v1/geocode/autocomplete")) {
+        assert.ok(url.includes("bias=proximity%3A72.8656%2C19.0896"));
+        return new Response(
+          JSON.stringify({
+            features: [
+              {
+                properties: {
+                  place_id: "geo_bandra_1",
+                  address_line1: "Bandra West",
+                  address_line2: "Mumbai, Maharashtra, India",
+                  formatted: "Bandra West, Mumbai, Maharashtra, India",
+                },
+                geometry: {
+                  type: "Point",
+                  // GeoJSON ordering is [lon, lat]
+                  coordinates: [72.8295, 19.0596],
+                },
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+
+      if (url.includes("/v1/geocode/reverse")) {
+        return new Response(
+          JSON.stringify({
+            features: [
+              {
+                properties: {
+                  place_id: "geo_rev_1",
+                  formatted: "Pali Hill, Bandra West, Mumbai",
+                  lat: 19.0604,
+                  lon: 72.8266,
+                },
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+
+      if (url.includes("/v1/routing")) {
+        // Routing waypoints must use lat,lon|lat,lon (BOM T2 = 19.0968, 72.8744)
+        assert.ok(url.includes("waypoints=19.0968%2C72.8744%7C19.0596%2C72.8295"));
+        return new Response(
+          JSON.stringify({
+            features: [
+              {
+                properties: {
+                  distance: 8.4,
+                  distance_units: "kilometers",
+                  time: 1450,
+                },
+                geometry: {
+                  type: "MultiLineString",
+                  coordinates: [
+                    [
+                      [72.8744, 19.0968],
+                      [72.845, 19.075],
+                      [72.8295, 19.0596],
+                    ],
+                  ],
+                },
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+
+      if (url.includes("/v1/routematrix")) {
+        return new Response(
+          JSON.stringify({
+            units: "metric",
+            sources_to_targets: [
+              [{ source_index: 0, target_index: 0, distance: 8420, time: 1460 }],
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+
+      return new Response("Unexpected", { status: 404 });
+    });
+
+    const ac = await adapter.autocompletePlaces("Bandra");
+    assert.equal(ac.suggestions[0]?.placeId, "geo_bandra_1");
+
+    // Geocode should hit cache pre-populated by autocomplete (no extra HTTP call)
+    const beforeGeoCalls = seenUrls.length;
+    const geo = await adapter.geocodePlace({ placeId: "geo_bandra_1" });
+    assert.equal(seenUrls.length, beforeGeoCalls);
+    assert.equal(geo.cached, true);
+    assert.equal(geo.latitude, 19.0596);
+    assert.equal(geo.longitude, 72.8295);
+    assert.equal(geo.withinServiceArea, true);
+
+    const rev = await adapter.reverseGeocode({ latitude: 19.0604, longitude: 72.8266 });
+    assert.equal(rev.formattedAddress, "Pali Hill, Bandra West, Mumbai");
+    assert.equal(rev.withinServiceArea, true);
+
+    const route = await adapter.estimateRoute({
+      terminalCode: "T2",
+      destinationLatitude: 19.0596,
+      destinationLongitude: 72.8295,
+    });
+    // 8.4 kilometers converted to 8400 meters; MultiLineString [lon,lat] converted to Leaflet [lat,lng]
+    assert.equal(route.distanceMeters, 8400);
+    assert.equal(route.durationSeconds, 1450);
+    assert.deepEqual(route.coordinates?.[0], [19.0968, 72.8744]);
+    assert.deepEqual(route.coordinates?.[2], [19.0596, 72.8295]);
+    assert.ok(route.attribution.includes("Geoapify"));
+    assert.ok(route.attribution.includes("OpenStreetMap"));
+
+    const matrix = await adapter.computeRouteMatrix({
+      sources: [{ latitude: 19.0896, longitude: 72.8656 }],
+      targets: [{ latitude: 19.0596, longitude: 72.8295 }],
+    });
+    assert.deepEqual(seenBodies[0]?.sources, [{ location: [72.8656, 19.0896] }]);
+    assert.deepEqual(seenBodies[0]?.targets, [{ location: [72.8295, 19.0596] }]);
+    assert.equal(matrix.cells[0]?.distanceMeters, 8420);
+    assert.equal(matrix.cells[0]?.durationSeconds, 1460);
+
+    // Rate limit 429 mapped cleanly without leaking key
+    const quotaAdapter = new GeoapifyMapsAdapter(
+      env,
+      async () => new Response("Too Many Requests", { status: 429 }),
+    );
+    await assert.rejects(
+      () => quotaAdapter.reverseGeocode({ latitude: 19.06, longitude: 72.83 }),
+      (err: unknown) =>
+        err instanceof Error &&
+        err.message.includes("quota") &&
+        !err.message.includes("test-geoapify-key"),
+    );
+  });
+
+  it("enforces Aviationstack HTTPS, minute delay units, cache, deduplication, future-date guard & monthly quota budget", async () => {
+    const fixedNow = new Date("2026-12-20T06:00:00.000Z");
+    const budget = new InMemoryApiUsageBudgetStore();
     const env = loadEnv({
       NODE_ENV: "test",
       FLIGHT_PROVIDER_MODE: "live",
-      FLIGHTAWARE_API_KEY: "test-key",
-    });
-    let calls = 0;
-    const failingAdapter = new LiveFlightAwareAdapter(env, async () => {
-      calls += 1;
-      return new Response("Upstream down", { status: 503 });
+      AVIATIONSTACK_API_KEY: "test-as-key",
+      AVIATIONSTACK_MONTHLY_LIMIT: "2",
     });
 
-    const failed = await failingAdapter.lookupFlight({
+    let fetchCount = 0;
+    const adapter = new AviationstackFlightAdapter(
+      env,
+      budget,
+      async (input) => {
+        fetchCount += 1;
+        const url = String(input);
+        assert.ok(url.startsWith("https://api.aviationstack.com/v1/flights?"));
+        return new Response(
+          JSON.stringify({
+            data: [
+              {
+                flight_date: "2026-12-20",
+                flight_status: "active",
+                airline: { name: "IndiGo" },
+                departure: { iata: "DEL", scheduled: "2026-12-20T08:00:00+05:30" },
+                arrival: {
+                  iata: "BOM",
+                  terminal: "1",
+                  scheduled: "2026-12-20T10:15:00+05:30",
+                  estimated: "2026-12-20T10:40:00+05:30",
+                  delay: 25,
+                },
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      },
+      () => fixedNow,
+    );
+
+    // Future flight beyond +1 day does not burn quota
+    const future = await adapter.lookupFlight({
+      airportCode: "BOM",
+      flightNumber: "6E501",
+      arrivalDate: "2026-12-25",
+    });
+    assert.equal(future.available, false);
+    assert.equal(future.fallbackReason, "FUTURE_FLIGHT");
+    assert.equal(fetchCount, 0);
+
+    // Concurrent calls deduplicate to 1 upstream fetch and 1 budget credit
+    const [resA, resB] = await Promise.all([
+      adapter.lookupFlight({
+        airportCode: "BOM",
+        flightNumber: "6E501",
+        arrivalDate: "2026-12-20",
+      }),
+      adapter.lookupFlight({
+        airportCode: "BOM",
+        flightNumber: "6E501",
+        arrivalDate: "2026-12-20",
+      }),
+    ]);
+    assert.equal(fetchCount, 1);
+    assert.equal(resA.available, true);
+    assert.equal(resA.delayMinutes, 25);
+    assert.equal(resA.flightStatus, "DELAYED");
+    assert.equal(resA.terminalCode, "T1");
+    assert.equal(resA.quotaRemaining, 1);
+    assert.equal(resB.cached, true);
+
+    // Second distinct flight consumes the final credit (2/2)
+    const second = await adapter.lookupFlight({
       airportCode: "BOM",
       flightNumber: "AI101",
-      arrivalDate: "2026-12-22",
+      arrivalDate: "2026-12-20",
     });
-    assert.equal(failed.available, false);
-    assert.equal(calls, 1);
+    assert.equal(second.quotaRemaining, 0);
+    assert.equal(fetchCount, 2);
 
-    const mock = new MockFlightAwareAdapter();
-    const first = await mock.lookupFlight({
+    // Third lookup blocked by monthly quota budget
+    const exhausted = await adapter.lookupFlight({
       airportCode: "BOM",
-      flightNumber: "6E501",
-      arrivalDate: "2026-12-22",
+      flightNumber: "UK945",
+      arrivalDate: "2026-12-20",
     });
-    assert.equal(first.available, true);
-    assert.equal(first.cached, false);
-    assert.equal(first.terminalCode, "T1");
+    assert.equal(exhausted.available, false);
+    assert.equal(exhausted.fallbackReason, "QUOTA_EXCEEDED");
+    assert.equal(fetchCount, 2);
 
-    const second = await mock.lookupFlight({
-      airportCode: "BOM",
-      flightNumber: "6E501",
-      arrivalDate: "2026-12-22",
+    // Missing key fallback
+    const missingKeyEnv = loadEnv({
+      NODE_ENV: "test",
+      FLIGHT_PROVIDER_MODE: "mock",
+      AVIATIONSTACK_API_KEY: "",
     });
-    assert.equal(second.cached, true);
+    const missingKeyAdapter = new AviationstackFlightAdapter(
+      missingKeyEnv,
+      new InMemoryApiUsageBudgetStore(),
+      async () => new Response("nope", { status: 500 }),
+      () => fixedNow,
+    );
+    const missingRes = await missingKeyAdapter.lookupFlight({
+      airportCode: "BOM",
+      flightNumber: "AI101",
+      arrivalDate: "2026-12-20",
+    });
+    assert.equal(missingRes.available, false);
+    assert.equal(missingRes.fallbackReason, "MISSING_KEY");
+
+    // Upstream API error returns honest fallback without fabricated data
+    const errAdapter = new AviationstackFlightAdapter(
+      env,
+      new InMemoryApiUsageBudgetStore(),
+      async () => new Response("Down", { status: 503 }),
+      () => fixedNow,
+    );
+    const errRes = await errAdapter.lookupFlight({
+      airportCode: "BOM",
+      flightNumber: "AI101",
+      arrivalDate: "2026-12-20",
+    });
+    assert.equal(errRes.available, false);
+    assert.equal(errRes.fallbackReason, "API_ERROR");
   });
 
-  it("handles places autocomplete, geocoding, route estimation, and Mumbai bounds", async () => {
+  it("handles autocomplete, geocoding, reverse geocoding, route & route matrix endpoints and Mumbai bounds", async () => {
     const { baseUrl, passengerToken } = await startServer();
 
     const acRes = await fetch(`${baseUrl}/maps/autocomplete?query=Bandra`, {
@@ -148,6 +396,14 @@ describe("@aeropool/api passenger trips, flights & maps integration", () => {
     const geo = (await geoRes.json()) as GeocodeResultDto;
     assert.equal(geo.withinServiceArea, true);
 
+    const revRes = await fetch(
+      `${baseUrl}/maps/reverse-geocode?latitude=19.0596&longitude=72.8295`,
+      { headers: { Authorization: `Bearer ${passengerToken}` } },
+    );
+    assert.equal(revRes.status, 200);
+    const rev = (await revRes.json()) as GeocodeResultDto;
+    assert.equal(rev.withinServiceArea, true);
+
     const routeRes = await fetch(`${baseUrl}/maps/route`, {
       method: "POST",
       headers: {
@@ -165,6 +421,27 @@ describe("@aeropool/api passenger trips, flights & maps integration", () => {
     const route = (await routeRes.json()) as RouteEstimateDto;
     assert.ok(route.distanceMeters > 1000);
     assert.ok(route.durationSeconds >= 300);
+    assert.ok(route.attribution.includes("OpenStreetMap"));
+    assert.ok(route.estimationNote.length > 0);
+    assert.equal(route.coordinates?.length, 2);
+
+    const matrixRes = await fetch(`${baseUrl}/maps/route-matrix`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${passengerToken}`,
+      },
+      body: JSON.stringify({
+        airportCode: "BOM",
+        sources: [{ latitude: 19.0896, longitude: 72.8656 }],
+        targets: [{ latitude: geo.latitude, longitude: geo.longitude }],
+      }),
+    });
+    assert.equal(matrixRes.status, 200);
+    const matrix = (await matrixRes.json()) as RouteMatrixResponseDto;
+    assert.equal(matrix.units, "metric");
+    assert.equal(matrix.cells.length, 1);
+    assert.ok(matrix.cells[0]!.distanceMeters > 1000);
 
     // Out-of-bounds destination rejected
     const badRoute = await fetch(`${baseUrl}/maps/route`, {
@@ -183,7 +460,7 @@ describe("@aeropool/api passenger trips, flights & maps integration", () => {
     assert.equal(badRoute.status, 400);
   });
 
-  it("registers trips, falls back to manual arrival, hashes boarding pass consent, and recalculates pickup window on delay", async () => {
+  it("registers trips, hashes boarding pass consent, recalculates UNMATCHED delays, and protects MATCHED bookings", async () => {
     const { baseUrl, passengerToken, driverToken, flightProvider, tripsRepo, authRepo } =
       await startServer();
 
@@ -209,7 +486,7 @@ describe("@aeropool/api passenger trips, flights & maps integration", () => {
         terminalCode: "T2",
         flightNumber: "XX000",
         arrivalDate: "2026-12-22",
-        arrivalTimeSource: "FLIGHTAWARE",
+        arrivalTimeSource: "AVIATIONSTACK",
         destinationAddress: "Bandra West, Mumbai",
         destinationLatitude: 19.0596,
         destinationLongitude: 72.8295,
@@ -217,7 +494,7 @@ describe("@aeropool/api passenger trips, flights & maps integration", () => {
     });
     assert.equal(unavailableRes.status, 422);
 
-    // Register with FlightAware lookup + boarding-pass consent (distinct from identity verification!)
+    // Register with Aviationstack lookup + boarding-pass consent (distinct from identity KYC)
     const createRes = await fetch(`${baseUrl}/passenger/trips`, {
       method: "POST",
       headers: {
@@ -228,7 +505,7 @@ describe("@aeropool/api passenger trips, flights & maps integration", () => {
         terminalCode: "T2",
         flightNumber: "AI101",
         arrivalDate: "2026-12-22",
-        arrivalTimeSource: "FLIGHTAWARE",
+        arrivalTimeSource: "AVIATIONSTACK",
         destinationPlaceId: "mock_bandra_west",
         destinationAddress: "Bandra West, Mumbai",
         destinationLatitude: 19.0596,
@@ -247,19 +524,20 @@ describe("@aeropool/api passenger trips, flights & maps integration", () => {
     assert.equal(createRes.status, 201);
     const { trip } = (await createRes.json()) as { trip: PassengerTripDto };
     assert.equal(trip.status, "UNMATCHED");
+    assert.equal(trip.arrivalTimeSource, "AVIATIONSTACK");
     assert.equal(trip.travelProofStatus, "CONSENT_RECORDED");
     assert.equal(JSON.stringify(trip).includes("SENSITIVE-PNR-9988"), false);
 
-    // Raw PNR is NOT stored in repository either — only SHA-256 hash
+    // Raw PNR is NOT stored in repository — only SHA-256 hash
     const rawStored = tripsRepo.trips.get(trip.id)!;
     assert.equal(rawStored.travelProofFlightHash?.length, 64);
     assert.notEqual(rawStored.travelProofFlightHash, "SENSITIVE-PNR-9988");
 
-    // Identity verification status remains strictly PENDING (unchanged by boarding pass!)
+    // Identity verification status remains strictly PENDING
     const passengerProfile = [...authRepo.passengers.values()][0]!;
     assert.equal(passengerProfile.verification.status, "PENDING");
 
-    // Simulate a 60-minute delay on AI101 and refresh flight
+    // Simulate a 60-minute delay on AI101 and refresh UNMATCHED trip
     const originalPickupStart = new Date(trip.pickupWindowStart).getTime();
     flightProvider.setMockDelay("AI101", 60);
 
@@ -282,7 +560,32 @@ describe("@aeropool/api passenger trips, flights & maps integration", () => {
       60 * 60_000,
     );
 
-    // Edit UNMATCHED trip
+    // Confirm (MATCHED) trip: refresh-flight must NOT auto-modify confirmed pickup window
+    tripsRepo.trips.set(trip.id, { ...tripsRepo.trips.get(trip.id)!, status: "MATCHED" });
+    const confirmedWindowBefore = refreshed.trip.pickupWindowStart;
+    flightProvider.setMockDelay("AI101", 120);
+
+    const advisoryRes = await fetch(`${baseUrl}/passenger/trips/${trip.id}/refresh-flight`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${passengerToken}` },
+    });
+    assert.equal(advisoryRes.status, 200);
+    const advisory = (await advisoryRes.json()) as {
+      updated: boolean;
+      autoChangedConfirmedBooking: boolean;
+      recommendedPickupWindowStart: string;
+      trip: PassengerTripDto;
+    };
+    assert.equal(advisory.updated, false);
+    assert.equal(advisory.autoChangedConfirmedBooking, false);
+    assert.equal(advisory.trip.pickupWindowStart, confirmedWindowBefore);
+    assert.equal(
+      new Date(advisory.recommendedPickupWindowStart).getTime() - originalPickupStart,
+      120 * 60_000,
+    );
+
+    // Revert to UNMATCHED to test edit + cancel flow
+    tripsRepo.trips.set(trip.id, { ...tripsRepo.trips.get(trip.id)!, status: "UNMATCHED" });
     const editRes = await fetch(`${baseUrl}/passenger/trips/${trip.id}`, {
       method: "PATCH",
       headers: {
@@ -299,7 +602,6 @@ describe("@aeropool/api passenger trips, flights & maps integration", () => {
     assert.equal(edited.trip.seatCount, 3);
     assert.equal(edited.trip.matchingPreference, "SAME_FLIGHT_ONLY");
 
-    // Cancel UNMATCHED trip, then verify further edits are blocked (409)
     const cancelRes = await fetch(`${baseUrl}/passenger/trips/${trip.id}/cancel`, {
       method: "POST",
       headers: { Authorization: `Bearer ${passengerToken}` },
@@ -319,15 +621,31 @@ describe("@aeropool/api passenger trips, flights & maps integration", () => {
     assert.equal(editAfterCancel.status, 409);
   });
 
-  it("exposes GET /api/v1/flights/lookup for authenticated passengers", async () => {
-    const { baseUrl, passengerToken } = await startServer();
-    const res = await fetch(
+  it("validates flight numbers and enforces rate limiting on GET /api/v1/flights/lookup", async () => {
+    const { baseUrl, passengerToken } = await startServer({
+      FLIGHT_RATE_LIMIT_MAX_ATTEMPTS: "2",
+      FLIGHT_RATE_LIMIT_WINDOW_MS: "60000",
+    });
+
+    const invalid = await fetch(
+      `${baseUrl}/flights/lookup?flightNumber=INVALID!!!&arrivalDate=2026-12-22`,
+      { headers: { Authorization: `Bearer ${passengerToken}` } },
+    );
+    assert.equal(invalid.status, 400);
+
+    const valid = await fetch(
       `${baseUrl}/flights/lookup?flightNumber=AI999D&arrivalDate=2026-12-22`,
       { headers: { Authorization: `Bearer ${passengerToken}` } },
     );
-    assert.equal(res.status, 200);
-    const body = (await res.json()) as { flight: FlightLookupResultDto };
+    assert.equal(valid.status, 200);
+    const body = (await valid.json()) as { flight: FlightLookupResultDto };
     assert.equal(body.flight.flightStatus, "DELAYED");
     assert.equal(body.flight.delayMinutes, 45);
+
+    const limited = await fetch(
+      `${baseUrl}/flights/lookup?flightNumber=AI999D&arrivalDate=2026-12-22`,
+      { headers: { Authorization: `Bearer ${passengerToken}` } },
+    );
+    assert.equal(limited.status, 429);
   });
 });

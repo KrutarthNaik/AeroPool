@@ -33,18 +33,19 @@ AeroPool/
 
 - **Frontend**: Next.js, React, TypeScript, Tailwind CSS, shadcn/ui, Web App Manifest (PWA)
 - **Backend**: Node.js, Express, TypeScript, Socket.IO
-- **Database**: PostgreSQL, PostGIS, Prisma
-- **Integrations**: Firebase Authentication, Google Maps Platform, FlightAware AeroAPI, Razorpay, Firebase Cloud Messaging
+- **Database**: PostgreSQL, PostGIS, Prisma (cloud target: **Neon**)
+- **Integrations**: Clerk Authentication, **Geoapify + Leaflet.js**, **Aviationstack**, Razorpay (future payments), OneSignal (planned web push)
+- **Deployment & Design Plan**: Frontend on **Vercel**, Backend on **Render**, Cloud DB on **Neon**, UI/UX via **Figma MCP**
 
 ## Integration Modes
 
 All external providers explicitly declare their operating mode via environment variables (`mock`, `sandbox`, or `live`) and never silently fall back or fabricate live results:
 
 - `AUTH_PROVIDER_MODE`: `mock` | `live`
-- `MAPS_PROVIDER_MODE`: `mock` | `live`
-- `FLIGHT_PROVIDER_MODE`: `mock` | `sandbox` | `live`
-- `PAYMENT_PROVIDER_MODE`: `mock` | `sandbox` | `live`
-- `FCM_PROVIDER_MODE`: `mock` | `live`
+- `MAPS_PROVIDER_MODE`: `mock` | `live` (`Geoapify` + `Leaflet.js`)
+- `FLIGHT_PROVIDER_MODE`: `mock` | `sandbox` | `live` (`Aviationstack`, HTTPS only, 100 req/month free-tier budget)
+- `PAYMENT_PROVIDER_MODE`: `mock` | `sandbox` | `live` (`Razorpay`)
+- `NOTIFICATIONS_PROVIDER_MODE`: `mock` | `live` (`OneSignal`)
 
 ## Getting Started
 

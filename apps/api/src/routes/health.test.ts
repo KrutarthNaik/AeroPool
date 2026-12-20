@@ -16,9 +16,9 @@ describe("@aeropool/api configuration and health endpoint", () => {
     assert.deepEqual(env.integrations, {
       auth: "mock",
       maps: "mock",
-      flightAware: "mock",
+      flights: "mock",
       razorpay: "mock",
-      fcm: "mock",
+      notifications: "mock",
     });
   });
 
@@ -36,9 +36,29 @@ describe("@aeropool/api configuration and health endpoint", () => {
       () =>
         loadEnv({
           NODE_ENV: "test",
+          MAPS_PROVIDER_MODE: "live",
+        }),
+      /GEOAPIFY_API_KEY/,
+    );
+
+    assert.throws(
+      () =>
+        loadEnv({
+          NODE_ENV: "test",
           FLIGHT_PROVIDER_MODE: "live",
         }),
-      /FLIGHT_PROVIDER_MODE/,
+      /AVIATIONSTACK_API_KEY/,
+    );
+
+    assert.throws(
+      () =>
+        loadEnv({
+          NODE_ENV: "test",
+          FLIGHT_PROVIDER_MODE: "live",
+          AVIATIONSTACK_API_KEY: "test-key",
+          AVIATIONSTACK_BASE_URL: "http://api.aviationstack.com/v1",
+        }),
+      /HTTPS/,
     );
 
     assert.throws(

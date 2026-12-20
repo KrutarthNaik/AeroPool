@@ -15,8 +15,12 @@ import { createDriverRouter } from "./modules/driver/driver.routes.js";
 import {
   createFlightDataProvider,
   type FlightDataProvider,
-} from "./modules/flights/flightaware.adapter.js";
+} from "./modules/flights/aviationstack.adapter.js";
 import { createFlightsRouter } from "./modules/flights/flights.routes.js";
+import {
+  PrismaApiUsageBudgetStore,
+  type ApiUsageBudgetStore,
+} from "./modules/flights/usage-budget.js";
 import { createPassengerRouter } from "./modules/passenger/passenger.routes.js";
 import { createMapsProvider, type MapsProvider } from "./modules/routing/maps.adapter.js";
 import { createMapsRouter } from "./modules/routing/maps.routes.js";
@@ -36,13 +40,15 @@ export interface AppDependencies {
   tripsRepository?: TripsRepository;
   flightProvider?: FlightDataProvider;
   mapsProvider?: MapsProvider;
+  apiUsageBudgetStore?: ApiUsageBudgetStore;
 }
 
 export function createApp(env: AppEnv, deps: AppDependencies = {}): Express {
   const app = express();
   const authRepository = deps.authRepository ?? new PrismaAuthRepository(prisma);
   const tripsRepository = deps.tripsRepository ?? new PrismaTripsRepository(prisma);
-  const flightProvider = deps.flightProvider ?? createFlightDataProvider(env);
+  const budgetStore = deps.apiUsageBudgetStore ?? new PrismaApiUsageBudgetStore(prisma);
+  const flightProvider = deps.flightProvider ?? createFlightDataProvider(env, budgetStore);
   const mapsProvider = deps.mapsProvider ?? createMapsProvider(env);
 
   let identityResolver: AuthIdentityResolver;
@@ -91,7 +97,10 @@ export function createApp(env: AppEnv, deps: AppDependencies = {}): Express {
 
   app.use("/api/v1", createHealthRouter(env));
   app.use("/api/v1/auth", createAuthRouter(authRepository, identityResolver, env));
-  app.use("/api/v1/flights", createFlightsRouter(authRepository, identityResolver, flightProvider));
+  app.use(
+    "/api/v1/flights",
+    createFlightsRouter(authRepository, identityResolver, flightProvider, env),
+  );
   app.use("/api/v1/maps", createMapsRouter(authRepository, identityResolver, mapsProvider));
   app.use(
     "/api/v1/passenger/trips",

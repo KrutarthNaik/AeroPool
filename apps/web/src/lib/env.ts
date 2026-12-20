@@ -4,5 +4,6 @@ export const webEnv = {
   apiInternalUrl: process.env.API_INTERNAL_URL ?? "http://localhost:4000/api/v1",
   wsUrl: process.env.NEXT_PUBLIC_WS_URL ?? "http://localhost:4000",
   defaultAirportCode: process.env.NEXT_PUBLIC_DEFAULT_AIRPORT_CODE ?? "BOM",
+  geoapifyMapsApiKey: process.env.NEXT_PUBLIC_GEOAPIFY_MAPS_API_KEY ?? "",
   appMode: (process.env.NEXT_PUBLIC_APP_MODE === "mock" ? "mock" : "live") as "mock" | "live",
 } as const;

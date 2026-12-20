@@ -15,6 +15,7 @@ import { createDriverRouter } from "./modules/driver/driver.routes.js";
 import { createPassengerRouter } from "./modules/passenger/passenger.routes.js";
 import { createHealthRouter } from "./routes/health.routes.js";
 import { prisma } from "./shared/db/prisma.js";
+import { AppError } from "./shared/errors/app-error.js";
 import { errorHandler, notFoundHandler } from "./shared/middleware/error-handler.js";
 
 export interface AppDependencies {
@@ -49,12 +50,25 @@ export function createApp(env: AppEnv, deps: AppDependencies = {}): Express {
   app.use(express.json({ limit: "1mb" }));
 
   if (liveClerkClient) {
-    app.use(
-      clerkMiddleware({
-        clerkClient: liveClerkClient,
-        authorizedParties: env.corsOrigins,
-      }),
-    );
+    const middleware = clerkMiddleware({
+      clerkClient: liveClerkClient,
+      authorizedParties: env.corsOrigins,
+    });
+    app.use((req, res, next) => {
+      middleware(req, res, (err: unknown) => {
+        if (err) {
+          next(
+            new AppError(
+              "Invalid or malformed authentication token.",
+              401,
+              "INVALID_SESSION",
+            ),
+          );
+          return;
+        }
+        next();
+      });
+    });
   }
 
   app.use("/api/v1", createHealthRouter(env));

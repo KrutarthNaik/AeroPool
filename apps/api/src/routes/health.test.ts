@@ -80,6 +80,10 @@ describe("@aeropool/api configuration and health endpoint", () => {
     assert.equal(conflict.status, 409);
     assert.equal(conflict.body.error.code, "CONFLICT");
 
+    const dbAuthFail = runError({ code: "P1000" });
+    assert.equal(dbAuthFail.status, 503);
+    assert.equal(dbAuthFail.body.error.code, "DATABASE_AUTH_FAILED");
+
     const dbDown = runError({ name: "PrismaClientInitializationError", code: "P1001" });
     assert.equal(dbDown.status, 503);
     assert.equal(dbDown.body.error.code, "DATABASE_UNAVAILABLE");

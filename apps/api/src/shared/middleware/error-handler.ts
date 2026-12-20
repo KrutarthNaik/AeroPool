@@ -11,6 +11,14 @@ function mapPrismaError(err: unknown): AppError | null {
   if (!err || typeof err !== "object") return null;
   const prismaErr = err as PrismaErrorLike;
 
+  if (prismaErr.code === "P1000") {
+    return new AppError(
+      "Database authentication failed. Verify DATABASE_URL and DIRECT_URL credentials in apps/api/.env.",
+      503,
+      "DATABASE_AUTH_FAILED",
+    );
+  }
+
   if (
     prismaErr.name === "PrismaClientInitializationError" ||
     prismaErr.code === "P1001" ||

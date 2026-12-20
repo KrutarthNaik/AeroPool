@@ -102,11 +102,13 @@ export function PassengerTripsManager({
   const [routeBusy, setRouteBusy] = useState(false);
   const geocodeAbortRef = useRef<AbortController | null>(null);
   const routeAbortRef = useRef<AbortController | null>(null);
+  const flightAbortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
     return () => {
       geocodeAbortRef.current?.abort();
       routeAbortRef.current?.abort();
+      flightAbortRef.current?.abort();
     };
   }, []);
 
@@ -245,13 +247,17 @@ export function PassengerTripsManager({
   async function handleLookupFlight() {
     setError(null);
     setNotice(null);
+    flightAbortRef.current?.abort();
+    const controller = new AbortController();
+    flightAbortRef.current = controller;
     setLookingUpFlight(true);
     try {
       const token = await getToken();
       const res = await apiFetch<{ success: true; flight: FlightLookupResultDto }>(
         `/flights/lookup?flightNumber=${encodeURIComponent(flightNumber)}&arrivalDate=${encodeURIComponent(arrivalDate)}`,
-        { token },
+        { token, signal: controller.signal },
       );
+      if (controller.signal.aborted) return;
       setFlightResult(res.flight);
       if (res.flight.available) {
         setUseManualTime(false);
@@ -270,6 +276,7 @@ export function PassengerTripsManager({
         setNotice(res.flight.message);
       }
     } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") return;
       setUseManualTime(true);
       setError(
         err instanceof Error
@@ -277,7 +284,9 @@ export function PassengerTripsManager({
           : "Flight lookup failed. Enter arrival time manually.",
       );
     } finally {
-      setLookingUpFlight(false);
+      if (flightAbortRef.current === controller) {
+        setLookingUpFlight(false);
+      }
     }
   }
 
@@ -605,9 +614,38 @@ export function PassengerTripsManager({
                 </div>
                 <p className="text-muted-foreground">
                   {flightResult.available
-                    ? `Estimated Arrival: ${formatLocal(flightResult.estimatedArrivalAt)} • Terminal: ${flightResult.terminalCode ?? terminalCode}`
+                    ? [
+                        flightResult.airlineName,
+                        flightResult.departureAirport || flightResult.originAirport
+                          ? `${flightResult.departureAirport ?? flightResult.originAirport} → ${flightResult.arrivalAirport ?? "BOM"}`
+                          : null,
+                        flightResult.departureScheduledAt
+                          ? `Dep: ${formatLocal(flightResult.departureScheduledAt)}`
+                          : null,
+                        `Est. Arrival: ${formatLocal(flightResult.estimatedArrivalAt)}`,
+                        `Terminal: ${flightResult.terminalCode ?? terminalCode}`,
+                      ]
+                        .filter(Boolean)
+                        .join(" • ")
                     : flightResult.message}
                 </p>
+                {flightResult.available &&
+                  flightResult.estimatedArrivalAt &&
+                  (() => {
+                    const estMs = Date.parse(flightResult.estimatedArrivalAt);
+                    if (Number.isNaN(estMs)) return null;
+                    const readinessMin = Math.max(0, Number(pickupReadinessMinutes) || 30);
+                    const waitMin = Math.max(0, Number(maxWaitingMinutes) || 45);
+                    const recStart = new Date(estMs + readinessMin * 60_000).toISOString();
+                    const recEnd = new Date(
+                      estMs + (readinessMin + waitMin) * 60_000,
+                    ).toISOString();
+                    return (
+                      <p className="text-[11px] font-medium text-foreground">
+                        Recommended Pickup Window: {formatLocal(recStart)} – {formatLocal(recEnd)}
+                      </p>
+                    );
+                  })()}
               </div>
             )}
 

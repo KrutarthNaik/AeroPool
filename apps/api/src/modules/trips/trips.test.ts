@@ -247,6 +247,43 @@ describe("@aeropool/api passenger trips, Aviationstack & Geoapify integration", 
         err.message.includes("quota") &&
         !err.message.includes("test-geoapify-key"),
     );
+
+    // Missing Geoapify key -> 503 MAPS_PROVIDER_NOT_CONFIGURED
+    const noKeyEnv = loadEnv({
+      NODE_ENV: "test",
+      MAPS_PROVIDER_MODE: "mock",
+      GEOAPIFY_API_KEY: "",
+    });
+    const noKeyAdapter = new GeoapifyMapsAdapter(noKeyEnv);
+    await assert.rejects(
+      () => noKeyAdapter.autocompletePlaces("Bandra"),
+      (err: unknown) =>
+        err instanceof Error &&
+        (err as { code?: string }).code === "MAPS_PROVIDER_NOT_CONFIGURED",
+    );
+
+    // Empty upstream geocode -> 404 DESTINATION_NOT_FOUND
+    const emptyGeoAdapter = new GeoapifyMapsAdapter(
+      env,
+      async () => new Response(JSON.stringify({ features: [] }), { status: 200 }),
+    );
+    await assert.rejects(
+      () => emptyGeoAdapter.geocodePlace({ address: "Nonexistent Place XYZ" }),
+      (err: unknown) =>
+        err instanceof Error && (err as { code?: string }).code === "DESTINATION_NOT_FOUND",
+    );
+
+    // Network error -> 502 MAPS_PROVIDER_ERROR without leaking API key
+    const netErrAdapter = new GeoapifyMapsAdapter(env, async () => {
+      throw new Error("ECONNREFUSED test-geoapify-key");
+    });
+    await assert.rejects(
+      () => netErrAdapter.autocompletePlaces("Powai"),
+      (err: unknown) =>
+        err instanceof Error &&
+        (err as { code?: string }).code === "MAPS_PROVIDER_ERROR" &&
+        !err.message.includes("test-geoapify-key"),
+    );
   });
 
   it("enforces Aviationstack HTTPS, minute delay units, cache, deduplication, future-date guard & monthly quota budget", async () => {
@@ -375,6 +412,83 @@ describe("@aeropool/api passenger trips, Aviationstack & Geoapify integration", 
     });
     assert.equal(errRes.available, false);
     assert.equal(errRes.fallbackReason, "API_ERROR");
+
+    // Empty data: [] is negatively cached so repeated lookups consume 0 extra quota
+    let emptyCalls = 0;
+    const emptyBudget = new InMemoryApiUsageBudgetStore();
+    const emptyAdapter = new AviationstackFlightAdapter(
+      env,
+      emptyBudget,
+      async () => {
+        emptyCalls += 1;
+        return new Response(JSON.stringify({ data: [] }), { status: 200 });
+      },
+      () => fixedNow,
+    );
+    const empty1 = await emptyAdapter.lookupFlight({
+      airportCode: "BOM",
+      flightNumber: "QP999",
+      arrivalDate: "2026-12-20",
+    });
+    const empty2 = await emptyAdapter.lookupFlight({
+      airportCode: "BOM",
+      flightNumber: "QP999",
+      arrivalDate: "2026-12-20",
+    });
+    assert.equal(empty1.available, false);
+    assert.equal(empty1.fallbackReason, "UNAVAILABLE");
+    assert.equal(empty2.cached, true);
+    assert.equal(emptyCalls, 1);
+    assert.equal(empty2.quotaRemaining, 1);
+
+    // Upstream HTTP 429 and JSON usage_limit_reached both map to QUOTA_EXCEEDED
+    const http429Adapter = new AviationstackFlightAdapter(
+      env,
+      new InMemoryApiUsageBudgetStore(),
+      async () => new Response("Too Many Requests", { status: 429 }),
+      () => fixedNow,
+    );
+    const http429Res = await http429Adapter.lookupFlight({
+      airportCode: "BOM",
+      flightNumber: "AI101",
+      arrivalDate: "2026-12-20",
+    });
+    assert.equal(http429Res.fallbackReason, "QUOTA_EXCEEDED");
+
+    const jsonQuotaAdapter = new AviationstackFlightAdapter(
+      env,
+      new InMemoryApiUsageBudgetStore(),
+      async () =>
+        new Response(
+          JSON.stringify({ error: { code: "usage_limit_reached", message: "Quota hit" } }),
+          { status: 200 },
+        ),
+      () => fixedNow,
+    );
+    const jsonQuotaRes = await jsonQuotaAdapter.lookupFlight({
+      airportCode: "BOM",
+      flightNumber: "AI101",
+      arrivalDate: "2026-12-20",
+    });
+    assert.equal(jsonQuotaRes.fallbackReason, "QUOTA_EXCEEDED");
+
+    // Network throw returns API_ERROR without leaking access_key
+    const netErrFlightAdapter = new AviationstackFlightAdapter(
+      env,
+      new InMemoryApiUsageBudgetStore(),
+      async () => {
+        throw new Error("socket hang up test-as-key");
+      },
+      () => fixedNow,
+    );
+    const netErrFlight = await netErrFlightAdapter.lookupFlight({
+      airportCode: "BOM",
+      flightNumber: "AI101",
+      arrivalDate: "2026-12-20",
+    });
+    assert.equal(netErrFlight.available, false);
+    assert.equal(netErrFlight.fallbackReason, "API_ERROR");
+    assert.equal(netErrFlight.message.includes("test-as-key"), false);
   });
 
   it("handles autocomplete, geocoding, reverse geocoding, route & route matrix endpoints and Mumbai bounds", async () => {
@@ -458,6 +572,18 @@ describe("@aeropool/api passenger trips, Aviationstack & Geoapify integration", 
       }),
     });
     assert.equal(badRoute.status, 400);
+
+    // Invalid autocomplete query (<2 chars) and invalid reverse-geocode coords rejected
+    const badAc = await fetch(`${baseUrl}/maps/autocomplete?query=B`, {
+      headers: { Authorization: `Bearer ${passengerToken}` },
+    });
+    assert.equal(badAc.status, 400);
+
+    const badRev = await fetch(
+      `${baseUrl}/maps/reverse-geocode?latitude=999&longitude=72.8295`,
+      { headers: { Authorization: `Bearer ${passengerToken}` } },
+    );
+    assert.equal(badRev.status, 400);
   });
 
   it("registers trips, hashes boarding pass consent, recalculates UNMATCHED delays, and protects MATCHED bookings", async () => {

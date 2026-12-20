@@ -25,6 +25,7 @@ export interface FlightDataProvider {
 
 // 30-minute TTL cache conserves the Aviationstack free tier (100 requests/month).
 const AVIATIONSTACK_CACHE_TTL_MS = 30 * 60 * 1000;
+const AVIATIONSTACK_UNAVAILABLE_CACHE_TTL_MS = 10 * 60 * 1000;
 const MOCK_CACHE_TTL_MS = 5 * 60 * 1000;
 const FETCH_TIMEOUT_MS = 8000;
 const PROVIDER_NAME = "aviationstack";
@@ -142,6 +143,10 @@ interface AviationstackResponse {
 export class AviationstackFlightAdapter implements FlightDataProvider {
   public readonly mode: IntegrationMode;
   private readonly cache = new TtlCache<FlightLookupResultDto>(AVIATIONSTACK_CACHE_TTL_MS, 500);
+  private readonly unavailableCache = new TtlCache<FlightLookupResultDto>(
+    AVIATIONSTACK_UNAVAILABLE_CACHE_TTL_MS,
+    200,
+  );
   private readonly inFlight = new Map<string, Promise<FlightLookupResultDto>>();
   private readonly nowFn: () => Date;
 
@@ -158,9 +163,19 @@ export class AviationstackFlightAdapter implements FlightDataProvider {
   public async lookupFlight(params: FlightLookupParams): Promise<FlightLookupResultDto> {
     const cacheKey = `${params.airportCode}:${params.flightNumber}:${params.arrivalDate}`;
     if (!params.forceRefresh) {
-      const cached = this.cache.get(cacheKey);
+      const cached = this.cache.get(cacheKey) ?? this.unavailableCache.get(cacheKey);
       if (cached) {
-        return { ...cached, cached: true };
+        const status = await this.budgetStore.getStatus(
+          PROVIDER_NAME,
+          this.env.AVIATIONSTACK_MONTHLY_LIMIT,
+          this.nowFn(),
+        );
+        return {
+          ...cached,
+          cached: true,
+          quotaRemaining: status.remaining,
+          quotaLimit: status.limit,
+        };
       }
     }
 
@@ -303,7 +318,7 @@ export class AviationstackFlightAdapter implements FlightDataProvider {
         });
 
       if (!matching) {
-        return unavailableResult(
+        const unavailable = unavailableResult(
           params,
           this.mode,
           "aviationstack",
@@ -311,6 +326,8 @@ export class AviationstackFlightAdapter implements FlightDataProvider {
           "No matching BOM arrival found on Aviationstack. Please enter arrival time manually.",
           { remaining: budget.remaining, limit: budget.limit },
         );
+        this.unavailableCache.set(cacheKey, unavailable);
+        return unavailable;
       }
 
       const scheduled = toValidIso(matching.arrival?.scheduled);
@@ -320,7 +337,7 @@ export class AviationstackFlightAdapter implements FlightDataProvider {
         scheduled;
 
       if (!estimated) {
-        return unavailableResult(
+        const unavailable = unavailableResult(
           params,
           this.mode,
           "aviationstack",
@@ -328,6 +345,8 @@ export class AviationstackFlightAdapter implements FlightDataProvider {
           "Flight record did not include a valid arrival time. Please enter arrival time manually.",
           { remaining: budget.remaining, limit: budget.limit },
         );
+        this.unavailableCache.set(cacheKey, unavailable);
+        return unavailable;
       }
 
       // Aviationstack arrival.delay is reported in minutes.

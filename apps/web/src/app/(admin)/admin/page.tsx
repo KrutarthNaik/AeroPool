@@ -1,5 +1,6 @@
 import type { AdminDashboardDto } from "@aeropool/shared";
 import { AdminQueue } from "@/components/dashboards/admin-queue";
+import { AdminReconciliationPanel } from "@/components/dashboards/admin-reconciliation-panel";
 import { Badge } from "@/components/ui/badge";
 import {
   Card,
@@ -87,6 +88,8 @@ export default async function AdminDashboardPage() {
               <AdminQueue kind="driver" items={data.drivers} />
             </CardContent>
           </Card>
+
+          <AdminReconciliationPanel />
         </div>
       )}
     </main>

@@ -55,6 +55,12 @@ const EnvSchema = z.object({
   RAZORPAY_KEY_ID: z.string().optional(),
   RAZORPAY_KEY_SECRET: z.string().optional(),
   RAZORPAY_WEBHOOK_SECRET: z.string().optional(),
+  RAZORPAY_ROUTE_ENABLED: z
+    .enum(["true", "false"])
+    .default("false")
+    .transform((v) => v === "true"),
+  PAYMENT_ORDER_TTL_MINUTES: z.coerce.number().int().min(2).max(60).default(15),
+  WEBHOOK_REPLAY_TOLERANCE_SECONDS: z.coerce.number().int().min(60).max(86400).default(900),
 
   PLATFORM_COMMISSION_BPS: z.coerce.number().int().min(0).max(5000).default(1500),
 
@@ -253,7 +259,25 @@ export function loadEnv(source: Record<string, string | undefined> = process.env
   assertRequiredKeys(source, "PAYMENT_PROVIDER_MODE", parsed.PAYMENT_PROVIDER_MODE, [
     "RAZORPAY_KEY_ID",
     "RAZORPAY_KEY_SECRET",
+    "RAZORPAY_WEBHOOK_SECRET",
   ]);
+
+  if (parsed.PAYMENT_PROVIDER_MODE === "sandbox") {
+    const keyId = parsed.RAZORPAY_KEY_ID?.trim() ?? "";
+    if (!keyId.startsWith("rzp_test_")) {
+      throw new Error(
+        'Invalid configuration: RAZORPAY_KEY_ID must start with "rzp_test_" when PAYMENT_PROVIDER_MODE=sandbox.',
+      );
+    }
+  }
+  if (parsed.PAYMENT_PROVIDER_MODE === "live") {
+    const keyId = parsed.RAZORPAY_KEY_ID?.trim() ?? "";
+    if (!keyId.startsWith("rzp_live_")) {
+      throw new Error(
+        'Invalid configuration: RAZORPAY_KEY_ID must start with "rzp_live_" when PAYMENT_PROVIDER_MODE=live.',
+      );
+    }
+  }
 
   const corsOrigins = parsed.CORS_ORIGIN.split(",")
     .map((entry) => entry.trim())

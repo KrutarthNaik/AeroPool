@@ -4,6 +4,7 @@ import {
   ACCOUNT_ROLES,
   AccountRoleSchema,
   computeLuggageUnits,
+  CreatePaymentOrderSchema,
   CreateTripRequestSchema,
   DEFAULT_MATCHING_WEIGHTS,
   E164PhoneSchema,
@@ -17,6 +18,7 @@ import {
   ReviewVerificationSchema,
   RouteMatrixRequestSchema,
   SUPPORTED_AIRPORTS,
+  UpdateDriverRouteAccountSchema,
   UpdatePassengerVerificationSchema,
   VERIFICATION_STATUSES,
 } from "./index.js";
@@ -237,5 +239,33 @@ describe("@aeropool/shared constants and schemas", () => {
     assert.equal(area.includes("16th Road"), false);
     assert.ok(area.includes("Bandra West"));
     assert.ok(area.includes("Mumbai"));
+  });
+
+  it("rejects client-supplied amounts/sensitive payment fields and validates Razorpay Route account IDs", () => {
+    const validOrder = CreatePaymentOrderSchema.parse({ bookingId: "bk_123" });
+    assert.equal(validOrder.bookingId, "bk_123");
+
+    assert.throws(() =>
+      CreatePaymentOrderSchema.parse({ bookingId: "bk_123", amountPaise: 100 }),
+    );
+    assert.throws(() =>
+      CreatePaymentOrderSchema.parse({ bookingId: "bk_123", upiPin: "1234" }),
+    );
+    assert.throws(() =>
+      CreatePaymentOrderSchema.parse({ bookingId: "bk_123", cardNumber: "4111111111111111" }),
+    );
+
+    const validAccount = UpdateDriverRouteAccountSchema.parse({
+      razorpayAccountId: "acc_AbCdEf123456",
+      approved: true,
+    });
+    assert.equal(validAccount.razorpayAccountId, "acc_AbCdEf123456");
+
+    assert.throws(() =>
+      UpdateDriverRouteAccountSchema.parse({
+        razorpayAccountId: "123456789012",
+        approved: true,
+      }),
+    );
   });
 });

@@ -3,11 +3,61 @@
 import {
   formatPaiseToInr,
   MUMBAI_AIRPORT,
+  type CreatePaymentOrderResponseDto,
+  type PassengerPaymentDto,
+  type PaymentReceiptDto,
+  type PaymentRefundDto,
   type RideBookingDto,
 } from "@aeropool/shared";
 import { useAuth } from "@clerk/nextjs";
-import { AlertTriangle, CarFront, CheckCircle2, Clock, Receipt, XCircle } from "lucide-react";
-import { useEffect, useState } from "react";
+import {
+  AlertTriangle,
+  CarFront,
+  CheckCircle2,
+  Clock,
+  CreditCard,
+  Receipt,
+  XCircle,
+} from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
+
+interface RazorpayCheckoutResponse {
+  razorpay_order_id: string;
+  razorpay_payment_id: string;
+  razorpay_signature: string;
+}
+
+interface RazorpayCheckoutInstance {
+  open: () => void;
+  on: (event: string, handler: (resp: { error?: { description?: string } }) => void) => void;
+}
+
+declare global {
+  interface Window {
+    Razorpay?: new (options: Record<string, unknown>) => RazorpayCheckoutInstance;
+  }
+}
+
+function loadRazorpayCheckoutScript(): Promise<boolean> {
+  if (typeof window === "undefined") return Promise.resolve(false);
+  if (window.Razorpay) return Promise.resolve(true);
+  return new Promise((resolve) => {
+    const existing = document.querySelector<HTMLScriptElement>(
+      'script[src="https://checkout.razorpay.com/v1/checkout.js"]',
+    );
+    if (existing) {
+      existing.addEventListener("load", () => resolve(Boolean(window.Razorpay)), { once: true });
+      existing.addEventListener("error", () => resolve(false), { once: true });
+      return;
+    }
+    const script = document.createElement("script");
+    script.src = "https://checkout.razorpay.com/v1/checkout.js";
+    script.async = true;
+    script.onload = () => resolve(Boolean(window.Razorpay));
+    script.onerror = () => resolve(false);
+    document.body.appendChild(script);
+  });
+}
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -65,6 +115,10 @@ export function PassengerBookingsPanel({
 }: PassengerBookingsPanelProps) {
   const { getToken } = useAuth();
   const [bookings, setBookings] = useState<RideBookingDto[]>(initialBookings);
+  const [payments, setPayments] = useState<PassengerPaymentDto[]>([]);
+  const [receiptByPaymentId, setReceiptByPaymentId] = useState<Record<string, PaymentReceiptDto>>(
+    {},
+  );
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -72,6 +126,24 @@ export function PassengerBookingsPanel({
   useEffect(() => {
     setBookings(initialBookings);
   }, [initialBookings]);
+
+  const loadPayments = useCallback(async () => {
+    try {
+      const token = await getToken();
+      if (!token) return;
+      const res = await apiFetch<{ success: true; payments: PassengerPaymentDto[] }>(
+        "/payments/my",
+        { token },
+      );
+      setPayments(res.payments);
+    } catch {
+      // Non-fatal: bookings still display if payment list is temporarily unavailable.
+    }
+  }, [getToken]);
+
+  useEffect(() => {
+    void loadPayments();
+  }, [loadPayments, initialBookings]);
 
   async function runBookingAction(
     bookingId: string,
@@ -90,9 +162,138 @@ export function PassengerBookingsPanel({
       });
       setBookings((prev) => prev.map((b) => (b.id === res.booking.id ? res.booking : b)));
       setNotice(successMessage);
+      void loadPayments();
       onBookingsChanged();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Booking action failed.");
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function startUpiPayment(bookingId: string) {
+    setBusyId(bookingId);
+    setError(null);
+    setNotice(null);
+    try {
+      const token = await getToken();
+      const orderRes = await apiFetch<CreatePaymentOrderResponseDto>("/payments/orders", {
+        method: "POST",
+        body: JSON.stringify({ bookingId }),
+        token,
+      });
+      void loadPayments();
+
+      if (orderRes.checkoutConfig.providerMode === "mock") {
+        setNotice(
+          `Order ${orderRes.payment.razorpayOrderId} created in mock mode (${formatPaiseToInr(orderRes.payment.amountPaise)}). Set PAYMENT_PROVIDER_MODE=sandbox with Razorpay test keys to open live/test UPI Checkout.`,
+        );
+        return;
+      }
+
+      const loaded = await loadRazorpayCheckoutScript();
+      if (!loaded || !window.Razorpay) {
+        setError("Unable to load Razorpay Checkout script. Please check your connection and retry.");
+        return;
+      }
+
+      const cfg = orderRes.checkoutConfig;
+      const rzp = new window.Razorpay({
+        key: cfg.keyId,
+        order_id: cfg.orderId,
+        amount: cfg.amountPaise,
+        currency: cfg.currency,
+        name: cfg.name,
+        description: cfg.description,
+        prefill: cfg.prefill,
+        config: cfg.config,
+        theme: { color: "#0f172a" },
+        handler: async (resp: RazorpayCheckoutResponse) => {
+          try {
+            const verifyToken = await getToken();
+            const verified = await apiFetch<{
+              success: true;
+              payment: PassengerPaymentDto;
+              bookingConfirmed: boolean;
+            }>("/payments/verify", {
+              method: "POST",
+              body: JSON.stringify({
+                razorpayOrderId: resp.razorpay_order_id,
+                razorpayPaymentId: resp.razorpay_payment_id,
+                razorpaySignature: resp.razorpay_signature,
+              }),
+              token: verifyToken,
+            });
+            setNotice(
+              verified.bookingConfirmed
+                ? "Payment verified via Razorpay and shared ride is now CONFIRMED!"
+                : "Your payment is verified! Waiting for co-passenger payments to confirm the ride.",
+            );
+            void loadPayments();
+            onBookingsChanged();
+          } catch (verifyErr) {
+            setError(
+              verifyErr instanceof Error
+                ? verifyErr.message
+                : "Payment verification failed. Contact support if debited.",
+            );
+          }
+        },
+      });
+      rzp.on("payment.failed", (resp) => {
+        setError(resp.error?.description ?? "UPI payment failed or was cancelled.");
+        void loadPayments();
+      });
+      rzp.open();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Unable to initiate Razorpay payment.");
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function viewReceipt(paymentId: string) {
+    setBusyId(paymentId);
+    setError(null);
+    try {
+      const token = await getToken();
+      const res = await apiFetch<{ success: true; receipt: PaymentReceiptDto }>(
+        `/payments/${encodeURIComponent(paymentId)}/receipt`,
+        { token },
+      );
+      setReceiptByPaymentId((prev) => ({ ...prev, [paymentId]: res.receipt }));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Unable to load payment receipt.");
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function cancelWithRefund(bookingId: string) {
+    setBusyId(bookingId);
+    setError(null);
+    setNotice(null);
+    try {
+      const token = await getToken();
+      const res = await apiFetch<{
+        success: true;
+        booking: RideBookingDto;
+        refunds: PaymentRefundDto[];
+      }>(`/payments/bookings/${encodeURIComponent(bookingId)}/cancel-with-refund`, {
+        method: "POST",
+        body: JSON.stringify({ reason: "Passenger cancelled shared booking." }),
+        token,
+      });
+      setBookings((prev) => prev.map((b) => (b.id === res.booking.id ? res.booking : b)));
+      const refundNote =
+        res.refunds.length > 0
+          ? ` Initiated ${res.refunds.length} refund record(s).`
+          : "";
+      setNotice(`Booking cancelled.${refundNote}`);
+      void loadPayments();
+      onBookingsChanged();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Cancellation failed.");
     } finally {
       setBusyId(null);
     }
@@ -132,6 +333,18 @@ export function PassengerBookingsPanel({
         ) : (
           bookings.map((booking) => {
             const fb = booking.currentUserSummary.fareBreakdown;
+            const bookingPayment = payments.find(
+              (p) => p.rideBookingId === booking.id && p.quoteVersion === booking.quoteVersion,
+            );
+            const hasCapturedPayment =
+              bookingPayment?.status === "CAPTURED" ||
+              bookingPayment?.status === "PARTIALLY_REFUNDED" ||
+              bookingPayment?.status === "REFUNDED";
+            const canPay =
+              booking.status === "AWAITING_PAYMENT" &&
+              booking.currentUserMemberStatus === "ACCEPTED" &&
+              !hasCapturedPayment;
+            const receipt = bookingPayment ? receiptByPaymentId[bookingPayment.id] : undefined;
             const needsAction =
               (booking.status === "AWAITING_ACCEPTANCE" || booking.status === "AWAITING_PAYMENT") &&
               (booking.currentUserMemberStatus === "RESERVED" ||
@@ -166,6 +379,11 @@ export function PassengerBookingsPanel({
                     </Badge>
                     <Badge variant="outline">Quote v{booking.quoteVersion}</Badge>
                   </div>
+                  {bookingPayment && (
+                    <Badge variant={hasCapturedPayment ? "default" : "outline"}>
+                      Payment: {bookingPayment.status}
+                    </Badge>
+                  )}
                   <span className="font-semibold text-emerald-700">
                     Your Fare: {formatPaiseToInr(fb.totalFarePaise)} (Save{" "}
                     {formatPaiseToInr(fb.savingsPaise)} / {fb.savingsPercent}%)
@@ -357,24 +575,81 @@ export function PassengerBookingsPanel({
                         Depart Immediately
                       </Button>
                     )}
+                  {canPay && (
+                    <Button
+                      size="sm"
+                      disabled={busyId === booking.id}
+                      onClick={() => void startUpiPayment(booking.id)}
+                    >
+                      <CreditCard className="mr-1 h-3.5 w-3.5" />
+                      Pay via UPI (Razorpay) • {formatPaiseToInr(fb.totalFarePaise)}
+                    </Button>
+                  )}
+                  {bookingPayment && hasCapturedPayment && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={busyId === bookingPayment.id}
+                      onClick={() => void viewReceipt(bookingPayment.id)}
+                    >
+                      <Receipt className="mr-1 h-3.5 w-3.5" />
+                      View Receipt
+                    </Button>
+                  )}
                   {canCancel && (
                     <Button
                       size="sm"
                       variant="destructive"
                       disabled={busyId === booking.id}
                       onClick={() =>
-                        void runBookingAction(
-                          booking.id,
-                          `/passenger/bookings/${encodeURIComponent(booking.id)}/cancel`,
-                          { method: "POST" },
-                          "Booking cancelled. Remaining passengers will not be silently charged more.",
-                        )
+                        hasCapturedPayment
+                          ? void cancelWithRefund(booking.id)
+                          : void runBookingAction(
+                              booking.id,
+                              `/passenger/bookings/${encodeURIComponent(booking.id)}/cancel`,
+                              { method: "POST" },
+                              "Booking cancelled. Remaining passengers will not be silently charged more.",
+                            )
                       }
                     >
-                      Cancel Booking
+                      {hasCapturedPayment ? "Cancel & Refund" : "Cancel Booking"}
                     </Button>
                   )}
                 </div>
+
+                {receipt && (
+                  <div className="space-y-1 rounded-md border border-emerald-200 bg-emerald-50/70 p-3 text-[11px] text-emerald-950">
+                    <div className="flex flex-wrap items-center justify-between gap-2 font-semibold">
+                      <span>Receipt {receipt.receiptNumber}</span>
+                      <span>
+                        {receipt.providerMode.toUpperCase()} • {receipt.paymentStatus}
+                      </span>
+                    </div>
+                    <p>
+                      Order: <code>{receipt.razorpayOrderId}</code>
+                      {receipt.razorpayPaymentId && (
+                        <>
+                          {" "}• Payment: <code>{receipt.razorpayPaymentId}</code>
+                        </>
+                      )}
+                    </p>
+                    <p>
+                      Total Paid: <strong>{formatPaiseToInr(receipt.fareBreakdown.totalPaidPaise)}</strong>{" "}
+                      • Refunded: <strong>{formatPaiseToInr(receipt.fareBreakdown.refundedPaise)}</strong>{" "}
+                      • Net Paid: <strong>{formatPaiseToInr(receipt.fareBreakdown.netPaidPaise)}</strong>
+                    </p>
+                    <p>
+                      Platform Gross Commission:{" "}
+                      <strong>
+                        {formatPaiseToInr(receipt.marketplaceSplit.platformGrossCommissionPaise)}
+                      </strong>{" "}
+                      • Driver Earnings Share:{" "}
+                      <strong>
+                        {formatPaiseToInr(receipt.marketplaceSplit.driverEarningsSharePaise)}
+                      </strong>
+                    </p>
+                  </div>
+                )}
               </div>
             );
           })

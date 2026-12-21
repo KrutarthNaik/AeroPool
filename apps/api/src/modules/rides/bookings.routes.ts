@@ -21,6 +21,7 @@ export function createPassengerBookingsRouter(
   tripsRepository: TripsRepository,
   bookingsService: RideBookingsService,
   dispatchService?: DriverDispatchService,
+  assertBookingPaidForConfirm?: (bookingId: string) => Promise<void>,
 ): Router {
   const router = Router();
   const { requireAuth, requireRole } = createAuthMiddleware(authRepository, resolver);
@@ -146,6 +147,9 @@ export function createPassengerBookingsRouter(
       if (!bookingId) throw new AppError("Booking ID is required.", 400, "VALIDATION_ERROR");
       const body = parseBody(TransitionRideStateSchema, req.body);
       const profileId = await requireProfileId(req.aeroAuth!.user.id);
+      if (body.targetStatus === "CONFIRMED" && assertBookingPaidForConfirm) {
+        await assertBookingPaidForConfirm(bookingId);
+      }
       const booking = await bookingsService.transitionState({
         bookingId,
         passengerProfileId: profileId,

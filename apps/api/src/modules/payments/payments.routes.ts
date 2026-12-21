@@ -1,0 +1,135 @@
+import {
+  CancelBookingWithRefundSchema,
+  CreatePaymentOrderSchema,
+  VerifyPaymentSignatureSchema,
+} from "@aeropool/shared";
+import { Router, type Request } from "express";
+import { AppError } from "../../shared/errors/app-error.js";
+import { createAuthMiddleware } from "../../shared/middleware/auth.middleware.js";
+import { parseBody } from "../../shared/utils/validate.js";
+import type { AuthRepository } from "../auth/auth.repository.js";
+import type { AuthIdentityResolver } from "../auth/clerk-verifier.js";
+import type { RideBookingsService } from "../rides/bookings.service.js";
+import type { TripsRepository } from "../trips/trips.repository.js";
+import type { PaymentsService } from "./payments.service.js";
+
+type RawBodyRequest = Request & { rawBody?: Buffer };
+
+export function createPaymentsRouter(
+  authRepository: AuthRepository,
+  resolver: AuthIdentityResolver,
+  tripsRepository: TripsRepository,
+  bookingsService: RideBookingsService,
+  paymentsService: PaymentsService,
+): Router {
+  const router = Router();
+  const { requireAuth, requireRole } = createAuthMiddleware(authRepository, resolver);
+
+  async function requirePassengerProfileId(userId: string): Promise<string> {
+    const profileId = await tripsRepository.getPassengerProfileIdByUserId(userId);
+    if (!profileId) {
+      throw new AppError("Passenger profile not found.", 404, "PROFILE_NOT_FOUND");
+    }
+    return profileId;
+  }
+
+  // Public signed webhook endpoint (verified via rawBody HMAC-SHA256 + replay window + eventId idempotency)
+  router.post("/webhooks/razorpay", async (req, res, next) => {
+    try {
+      const rawReq = req as RawBodyRequest;
+      const rawBody =
+        rawReq.rawBody ?? Buffer.from(JSON.stringify(req.body ?? {}), "utf8");
+      const signatureHeader = req.header("x-razorpay-signature");
+      const eventIdHeader = req.header("x-razorpay-event-id");
+      const result = await paymentsService.handleWebhook({
+        rawBody,
+        signatureHeader,
+        eventIdHeader,
+      });
+      res.status(200).json(result);
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.get("/my", requireAuth, requireRole("PASSENGER"), async (req, res, next) => {
+    try {
+      const profileId = await requirePassengerProfileId(req.aeroAuth!.user.id);
+      const payments = await paymentsService.getPassengerPayments(profileId);
+      res.status(200).json({ success: true, payments });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.post("/orders", requireAuth, requireRole("PASSENGER"), async (req, res, next) => {
+    try {
+      const body = parseBody(CreatePaymentOrderSchema, req.body);
+      const profileId = await requirePassengerProfileId(req.aeroAuth!.user.id);
+      const orderResponse = await paymentsService.createOrderForPassenger(
+        profileId,
+        body.bookingId,
+      );
+      res.status(orderResponse.reusedExistingOrder ? 200 : 201).json(orderResponse);
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.post("/verify", requireAuth, requireRole("PASSENGER"), async (req, res, next) => {
+    try {
+      const body = parseBody(VerifyPaymentSignatureSchema, req.body);
+      const profileId = await requirePassengerProfileId(req.aeroAuth!.user.id);
+      const result = await paymentsService.verifyPassengerCheckoutPayment(profileId, body);
+      res.status(200).json({ success: true, ...result });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.post(
+    "/bookings/:bookingId/cancel-with-refund",
+    requireAuth,
+    requireRole("PASSENGER"),
+    async (req, res, next) => {
+      try {
+        const bookingId = req.params.bookingId;
+        if (typeof bookingId !== "string" || !bookingId) {
+          throw new AppError("Booking ID is required.", 400, "VALIDATION_ERROR");
+        }
+        const body = parseBody(CancelBookingWithRefundSchema, req.body ?? {});
+        const profileId = await requirePassengerProfileId(req.aeroAuth!.user.id);
+        const result = await paymentsService.cancelBookingAndRefund({
+          userId: req.aeroAuth!.user.id,
+          passengerProfileId: profileId,
+          bookingId,
+          bookingsService,
+          reason: body.reason,
+        });
+        res.status(200).json({ success: true, ...result });
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
+
+  router.get("/:paymentId/receipt", requireAuth, async (req, res, next) => {
+    try {
+      const paymentId = req.params.paymentId;
+      if (typeof paymentId !== "string" || !paymentId) {
+        throw new AppError("Payment ID is required.", 400, "VALIDATION_ERROR");
+      }
+      const user = req.aeroAuth!.user;
+      const profileId =
+        user.role === "PASSENGER"
+          ? await tripsRepository.getPassengerProfileIdByUserId(user.id)
+          : null;
+      const receipt = await paymentsService.getPaymentReceipt(user, profileId, paymentId);
+      res.status(200).json({ success: true, receipt });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  return router;
+}

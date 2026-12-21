@@ -120,6 +120,7 @@ model PassengerProfile {
   trips              PassengerTripRequest[]
   matchMemberships   MatchGroupMember[]
   bookingMemberships RideBookingMember[]
+  payments           PassengerPayment[]
 }
 
 model PassengerVerification {
@@ -177,12 +178,15 @@ model DriverProfile {
   currentLongitude    Float?
   currentLocation     Unsupported("geography(Point, 4326)")?
   lastLocationAt      DateTime?
+  razorpayAccountId   String?                                @unique
+  razorpayAccountApproved Boolean                            @default(false)
   createdAt           DateTime                               @default(now())
   updatedAt           DateTime                               @updatedAt
 
   user         User                        @relation(fields: [userId], references: [id], onDelete: Cascade)
   verification DriverDocumentVerification?
   assignments  DriverAssignment[]
+  settlements  DriverSettlement[]
 }
 
 model DriverDocumentVerification {
@@ -412,6 +416,9 @@ model RideBooking {
 
   members     RideBookingMember[]
   assignments DriverAssignment[]
+  payments    PassengerPayment[]
+  refunds     PaymentRefund[]
+  settlements DriverSettlement[]
 
   @@index([status, reservationExpiresAt])
   @@index([airportCode, status, departureMode])
@@ -433,8 +440,9 @@ model DriverAssignment {
   createdAt                 DateTime               @default(now())
   updatedAt                 DateTime               @updatedAt
 
-  rideBooking   RideBooking   @relation(fields: [rideBookingId], references: [id], onDelete: Cascade)
-  driverProfile DriverProfile @relation(fields: [driverProfileId], references: [id], onDelete: Cascade)
+  rideBooking   RideBooking       @relation(fields: [rideBookingId], references: [id], onDelete: Cascade)
+  driverProfile DriverProfile     @relation(fields: [driverProfileId], references: [id], onDelete: Cascade)
+  settlement    DriverSettlement?
 
   @@index([rideBookingId, status])
   @@index([driverProfileId, status])
@@ -471,6 +479,7 @@ model RideBookingMember {
   rideBooking      RideBooking          @relation(fields: [rideBookingId], references: [id], onDelete: Cascade)
   tripRequest      PassengerTripRequest @relation(fields: [tripRequestId], references: [id], onDelete: Cascade)
   passengerProfile PassengerProfile     @relation(fields: [passengerProfileId], references: [id], onDelete: Cascade)
+  payments         PassengerPayment[]
 
   @@unique([rideBookingId, passengerProfileId])
   @@index([rideBookingId])
@@ -489,4 +498,127 @@ model ExternalApiMonthlyUsage {
   updatedAt    DateTime @updatedAt
 
   @@unique([provider, monthKey])
+}
+
+enum PaymentStatus {
+  CREATED
+  AUTHORIZED
+  CAPTURED
+  FAILED
+  EXPIRED
+  PARTIALLY_REFUNDED
+  REFUNDED
+}
+
+enum RefundStatus {
+  INITIATED
+  PROCESSED
+  FAILED
+}
+
+enum SettlementStatus {
+  PENDING
+  DEFERRED
+  PROCESSING
+  SETTLED
+  FAILED
+  CANCELLED
+}
+
+model PassengerPayment {
+  id                      String        @id @default(cuid())
+  rideBookingId           String
+  bookingMemberId         String
+  passengerProfileId      String
+  quoteVersion            Int
+  providerMode            String
+  status                  PaymentStatus @default(CREATED)
+  currency                String        @default("INR")
+  amountPaise             Int
+  platformCommissionPaise Int
+  driverPayoutSharePaise  Int
+  refundedAmountPaise     Int           @default(0)
+  razorpayOrderId         String        @unique
+  razorpayPaymentId       String?       @unique
+  paymentMethod           String?
+  paymentMethodHint       String?
+  receiptNumber           String?       @unique
+  receiptSnapshotJson     Json?
+  failureCode             String?
+  failureReason           String?
+  expiresAt               DateTime
+  capturedAt              DateTime?
+  createdAt               DateTime      @default(now())
+  updatedAt               DateTime      @updatedAt
+
+  rideBooking      RideBooking       @relation(fields: [rideBookingId], references: [id], onDelete: Cascade)
+  bookingMember    RideBookingMember @relation(fields: [bookingMemberId], references: [id], onDelete: Cascade)
+  passengerProfile PassengerProfile  @relation(fields: [passengerProfileId], references: [id], onDelete: Cascade)
+  refunds          PaymentRefund[]
+
+  @@index([rideBookingId, quoteVersion, status])
+  @@index([passengerProfileId, status])
+  @@index([status, expiresAt])
+}
+
+model PaymentRefund {
+  id                   String       @id @default(cuid())
+  paymentId            String
+  rideBookingId        String
+  initiatedByUserId    String?
+  providerMode         String
+  status               RefundStatus @default(INITIATED)
+  amountPaise          Int
+  cancellationFeePaise Int          @default(0)
+  reason               String
+  idempotencyKey       String       @unique
+  razorpayRefundId     String?      @unique
+  failureReason        String?
+  processedAt          DateTime?
+  createdAt            DateTime     @default(now())
+  updatedAt            DateTime     @updatedAt
+
+  payment     PassengerPayment @relation(fields: [paymentId], references: [id], onDelete: Cascade)
+  rideBooking RideBooking      @relation(fields: [rideBookingId], references: [id], onDelete: Cascade)
+
+  @@index([paymentId, status])
+  @@index([rideBookingId])
+}
+
+model DriverSettlement {
+  id                    String           @id @default(cuid())
+  driverAssignmentId    String           @unique
+  rideBookingId         String
+  driverProfileId       String
+  providerMode          String
+  status                SettlementStatus @default(PENDING)
+  grossBookingFarePaise Int
+  platformCommissionPaise Int
+  driverPayoutPaise     Int
+  linkedAccountId       String?
+  razorpayTransferId    String?          @unique
+  deferralReason        String?
+  failureReason         String?
+  settledAt             DateTime?
+  createdAt             DateTime         @default(now())
+  updatedAt             DateTime         @updatedAt
+
+  driverAssignment DriverAssignment @relation(fields: [driverAssignmentId], references: [id], onDelete: Cascade)
+  rideBooking      RideBooking      @relation(fields: [rideBookingId], references: [id], onDelete: Cascade)
+  driverProfile    DriverProfile    @relation(fields: [driverProfileId], references: [id], onDelete: Cascade)
+
+  @@index([driverProfileId, status])
+  @@index([status])
+}
+
+model PaymentWebhookEvent {
+  id           String   @id @default(cuid())
+  eventId      String   @unique
+  eventType    String
+  payloadHash  String
+  providerMode String
+  processedAt  DateTime @default(now())
+  createdAt    DateTime @default(now())
+
+  @@index([eventType, createdAt])
 }

@@ -1,4 +1,8 @@
-import { ReviewVerificationSchema } from "@aeropool/shared";
+import {
+  AdminInitiateRefundSchema,
+  ReviewVerificationSchema,
+  UpdateDriverRouteAccountSchema,
+} from "@aeropool/shared";
 import { Router } from "express";
 import { AppError } from "../../shared/errors/app-error.js";
 import { createAuthMiddleware } from "../../shared/middleware/auth.middleware.js";
@@ -6,11 +10,13 @@ import { parseBody } from "../../shared/utils/validate.js";
 import type { AuthRepository } from "../auth/auth.repository.js";
 import type { AuthIdentityResolver } from "../auth/clerk-verifier.js";
 import type { DriverDispatchService } from "../driver/dispatch.service.js";
+import type { PaymentsService } from "../payments/payments.service.js";
 
 export function createAdminRouter(
   repository: AuthRepository,
   resolver: AuthIdentityResolver,
   dispatchService?: DriverDispatchService,
+  paymentsService?: PaymentsService,
 ): Router {
   const router = Router();
   const { requireAuth, requireRole } = createAuthMiddleware(repository, resolver);
@@ -85,6 +91,95 @@ export function createAdminRouter(
       }
       const result = await dispatchService.dispatchBooking(bookingId);
       res.status(200).json({ success: true, ...result });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.get("/payments/reconciliation", async (_req, res, next) => {
+    try {
+      if (!paymentsService) {
+        throw new AppError("Payments service unavailable.", 503, "SERVICE_UNAVAILABLE");
+      }
+      const reconciliation = await paymentsService.getAdminReconciliation();
+      res.status(200).json(reconciliation);
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.post("/payments/expire-timeouts", async (_req, res, next) => {
+    try {
+      if (!paymentsService) {
+        throw new AppError("Payments service unavailable.", 503, "SERVICE_UNAVAILABLE");
+      }
+      const result = await paymentsService.expirePaymentTimeouts();
+      res.status(200).json({ success: true, ...result });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.post("/payments/:paymentId/refund", async (req, res, next) => {
+    try {
+      if (!paymentsService) {
+        throw new AppError("Payments service unavailable.", 503, "SERVICE_UNAVAILABLE");
+      }
+      const paymentId = req.params.paymentId;
+      if (!paymentId) {
+        throw new AppError("Payment ID is required.", 400, "VALIDATION_ERROR");
+      }
+      const data = parseBody(AdminInitiateRefundSchema, req.body);
+      const refund = await paymentsService.initiateRefund({
+        paymentId,
+        initiatedByUserId: req.aeroAuth!.user.id,
+        amountPaise: data.amountPaise,
+        reason: data.reason,
+        idempotencyKey: `admin_${paymentId}_${data.amountPaise ?? "full"}_${data.reason.slice(0, 24)}`,
+      });
+      res.status(200).json({ success: true, refund });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.post("/payments/settlements/:assignmentId/settle", async (req, res, next) => {
+    try {
+      if (!paymentsService) {
+        throw new AppError("Payments service unavailable.", 503, "SERVICE_UNAVAILABLE");
+      }
+      const assignmentId = req.params.assignmentId;
+      if (!assignmentId) {
+        throw new AppError("Assignment ID is required.", 400, "VALIDATION_ERROR");
+      }
+      const settlement = await paymentsService.settleDriverAssignment(assignmentId);
+      res.status(200).json({ success: true, settlement });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.patch("/drivers/:driverProfileId/route-account", async (req, res, next) => {
+    try {
+      if (!paymentsService) {
+        throw new AppError("Payments service unavailable.", 503, "SERVICE_UNAVAILABLE");
+      }
+      const driverProfileId = req.params.driverProfileId;
+      if (!driverProfileId) {
+        throw new AppError("Driver profile ID is required.", 400, "VALIDATION_ERROR");
+      }
+      const data = parseBody(UpdateDriverRouteAccountSchema, req.body);
+      await paymentsService.updateDriverRouteAccount(
+        driverProfileId,
+        data.razorpayAccountId,
+        data.approved,
+      );
+      res.status(200).json({
+        success: true,
+        driverProfileId,
+        razorpayAccountId: data.razorpayAccountId,
+        approved: data.approved,
+      });
     } catch (error) {
       next(error);
     }

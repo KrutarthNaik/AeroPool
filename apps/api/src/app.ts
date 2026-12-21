@@ -34,6 +34,13 @@ import {
 import { createPassengerMatchesRouter } from "./modules/matching/matching.routes.js";
 import { createPassengerRouter } from "./modules/passenger/passenger.routes.js";
 import {
+  PrismaPaymentsRepository,
+  type PaymentsRepository,
+} from "./modules/payments/payments.repository.js";
+import { createPaymentsRouter } from "./modules/payments/payments.routes.js";
+import { PaymentsService } from "./modules/payments/payments.service.js";
+import { createPaymentGateway, type PaymentGateway } from "./modules/payments/razorpay.adapter.js";
+import {
   PrismaRideBookingsRepository,
   type RideBookingsRepository,
 } from "./modules/rides/bookings.repository.js";
@@ -58,6 +65,9 @@ export interface AppDependencies {
   matchingRepository?: MatchingRepository;
   bookingsRepository?: RideBookingsRepository;
   dispatchRepository?: DriverDispatchRepository;
+  paymentsRepository?: PaymentsRepository;
+  paymentGateway?: PaymentGateway;
+  allowMockRouteSettlement?: boolean;
   flightProvider?: FlightDataProvider;
   mapsProvider?: MapsProvider;
   apiUsageBudgetStore?: ApiUsageBudgetStore;
@@ -71,6 +81,8 @@ export function createApp(env: AppEnv, deps: AppDependencies = {}): Express {
   const matchingRepository = deps.matchingRepository ?? new PrismaMatchingRepository(prisma);
   const bookingsRepository = deps.bookingsRepository ?? new PrismaRideBookingsRepository(prisma);
   const dispatchRepository = deps.dispatchRepository ?? new PrismaDriverDispatchRepository(prisma);
+  const paymentsRepository = deps.paymentsRepository ?? new PrismaPaymentsRepository(prisma);
+  const paymentGateway = deps.paymentGateway ?? createPaymentGateway(env);
   const budgetStore = deps.apiUsageBudgetStore ?? new PrismaApiUsageBudgetStore(prisma);
   const flightProvider = deps.flightProvider ?? createFlightDataProvider(env, budgetStore);
   const mapsProvider = deps.mapsProvider ?? createMapsProvider(env);
@@ -85,6 +97,18 @@ export function createApp(env: AppEnv, deps: AppDependencies = {}): Express {
     radiusMeters: env.DRIVER_DISPATCH_RADIUS_METERS,
     offerTtlSeconds: env.DRIVER_OFFER_TTL_SECONDS,
   });
+  const paymentsService = new PaymentsService(paymentsRepository, paymentGateway, {
+    keySecret: env.RAZORPAY_KEY_SECRET ?? "",
+    webhookSecret: env.RAZORPAY_WEBHOOK_SECRET ?? "",
+    orderTtlMinutes: env.PAYMENT_ORDER_TTL_MINUTES,
+    webhookReplayToleranceSeconds: env.WEBHOOK_REPLAY_TOLERANCE_SECONDS,
+    routeEnabled: env.RAZORPAY_ROUTE_ENABLED,
+    allowMockRouteSettlement: deps.allowMockRouteSettlement,
+  });
+  const enforcePaymentOnConfirm =
+    Boolean(deps.paymentsRepository) ||
+    env.PAYMENT_PROVIDER_MODE !== "mock" ||
+    env.NODE_ENV !== "test";
 
   let identityResolver: AuthIdentityResolver;
   let liveClerkClient: ReturnType<typeof createLiveClerkSetup>["clerkClient"] | null = null;
@@ -106,7 +130,14 @@ export function createApp(env: AppEnv, deps: AppDependencies = {}): Express {
       credentials: true,
     }),
   );
-  app.use(express.json({ limit: "1mb" }));
+  app.use(
+    express.json({
+      limit: "1mb",
+      verify: (req, _res, buf) => {
+        (req as express.Request & { rawBody?: Buffer }).rawBody = buf;
+      },
+    }),
+  );
 
   if (liveClerkClient) {
     const middleware = clerkMiddleware({
@@ -138,6 +169,16 @@ export function createApp(env: AppEnv, deps: AppDependencies = {}): Express {
   );
   app.use("/api/v1/maps", createMapsRouter(authRepository, identityResolver, mapsProvider));
   app.use(
+    "/api/v1/payments",
+    createPaymentsRouter(
+      authRepository,
+      identityResolver,
+      tripsRepository,
+      bookingsService,
+      paymentsService,
+    ),
+  );
+  app.use(
     "/api/v1/passenger/bookings",
     createPassengerBookingsRouter(
       authRepository,
@@ -145,6 +186,9 @@ export function createApp(env: AppEnv, deps: AppDependencies = {}): Express {
       tripsRepository,
       bookingsService,
       dispatchService,
+      enforcePaymentOnConfirm
+        ? (bookingId) => paymentsService.assertBookingPaidForConfirm(bookingId)
+        : undefined,
     ),
   );
   app.use(
@@ -176,7 +220,7 @@ export function createApp(env: AppEnv, deps: AppDependencies = {}): Express {
   );
   app.use(
     "/api/v1/admin",
-    createAdminRouter(authRepository, identityResolver, dispatchService),
+    createAdminRouter(authRepository, identityResolver, dispatchService, paymentsService),
   );
 
   app.use(notFoundHandler);

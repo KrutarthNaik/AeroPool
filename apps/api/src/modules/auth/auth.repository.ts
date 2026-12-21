@@ -637,6 +637,8 @@ interface InMemoryDriverData {
   currentLatitude: number | null;
   currentLongitude: number | null;
   lastLocationAt: Date | null;
+  razorpayAccountId?: string | null;
+  razorpayAccountApproved?: boolean;
   verification: {
     status: VerificationStatus;
     licenseNumber: string;

@@ -1,0 +1,780 @@
+import assert from "node:assert/strict";
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import { afterEach, describe, it } from "node:test";
+import type {
+  AdminPaymentReconciliationDto,
+  CreatePaymentOrderResponseDto,
+  DriverAssignmentDto,
+  DriverSettlementDto,
+  PaymentReceiptDto,
+  PaymentRefundDto,
+  RideBookingDto,
+  RouteMatrixResponseDto,
+} from "@aeropool/shared";
+import type { Request } from "express";
+import { createApp } from "../../app.js";
+import { loadEnv } from "../../config/env.js";
+import { InMemoryAuthRepository } from "../auth/auth.repository.js";
+import {
+  MockClerkIdentityResolver,
+  type AuthIdentityResolver,
+  type ClerkIdentity,
+} from "../auth/clerk-verifier.js";
+import { InMemoryDriverDispatchRepository } from "../driver/dispatch.repository.js";
+import { MockFlightAdapter } from "../flights/aviationstack.adapter.js";
+import { InMemoryApiUsageBudgetStore } from "../flights/usage-budget.js";
+import { InMemoryMatchingRepository } from "../matching/matching.repository.js";
+import { InMemoryRideBookingsRepository } from "../rides/bookings.repository.js";
+import { MockMapsAdapter, type CoordinatePoint } from "../routing/maps.adapter.js";
+import { InMemoryTripsRepository } from "../trips/trips.repository.js";
+import { InMemoryPaymentsRepository } from "./payments.repository.js";
+import {
+  allocateMemberFinancialSplit,
+  calculateCancellationRefundPaise,
+} from "./payments.service.js";
+import {
+  computeRazorpayCheckoutSignature,
+  computeRazorpayWebhookSignature,
+  MockPaymentGateway,
+} from "./razorpay.adapter.js";
+
+class CorridorMapsAdapter extends MockMapsAdapter {
+  private key(p: CoordinatePoint): string {
+    return `${p.latitude.toFixed(3)},${p.longitude.toFixed(3)}`;
+  }
+
+  public override async computeRouteMatrix(params: {
+    sources: CoordinatePoint[];
+    targets: CoordinatePoint[];
+  }): Promise<RouteMatrixResponseDto> {
+    const label = (p: CoordinatePoint): string => {
+      const k = this.key(p);
+      if (k === "19.097,72.874") return "BOM";
+      if (k === "19.060,72.830") return "BANDRA";
+      if (k === "19.018,72.816") return "WORLI";
+      return "OTHER";
+    };
+    const edge: Record<string, [number, number]> = {
+      "BOM->BANDRA": [8500, 1080],
+      "BOM->WORLI": [13500, 1680],
+      "BANDRA->WORLI": [5200, 600],
+      "WORLI->BANDRA": [5800, 660],
+    };
+
+    const cells: RouteMatrixResponseDto["cells"] = [];
+    params.sources.forEach((s, si) => {
+      params.targets.forEach((t, ti) => {
+        if (si === ti) {
+          cells.push({ sourceIndex: si, targetIndex: ti, distanceMeters: 0, durationSeconds: 0 });
+          return;
+        }
+        const f = edge[`${label(s)}->${label(t)}`] ?? [30000, 3600];
+        cells.push({ sourceIndex: si, targetIndex: ti, distanceMeters: f[0], durationSeconds: f[1] });
+      });
+    });
+
+    return {
+      success: true,
+      providerMode: "mock",
+      cached: false,
+      units: "metric",
+      cells,
+      attribution: "Mock Matrix | © OpenStreetMap contributors",
+      estimationNote: "Deterministic corridor matrix.",
+    };
+  }
+}
+
+class CustomTokenResolver implements AuthIdentityResolver {
+  public readonly mode = "mock" as const;
+  private readonly fallback = new MockClerkIdentityResolver();
+  private readonly tokens = new Map<string, ClerkIdentity>();
+
+  register(token: string, identity: ClerkIdentity) {
+    this.tokens.set(token, identity);
+  }
+
+  public async resolveRequestIdentity(req: Request): Promise<ClerkIdentity | null> {
+    const header = req.headers.authorization;
+    if (header?.startsWith("Bearer ")) {
+      const token = header.slice(7).trim();
+      const custom = this.tokens.get(token);
+      if (custom) return custom;
+    }
+    return this.fallback.resolveRequestIdentity(req);
+  }
+}
+
+const TEST_KEY_SECRET = "test_rzp_key_secret_123456";
+const TEST_WEBHOOK_SECRET = "test_rzp_webhook_secret_654321";
+
+describe("@aeropool/api Razorpay payments, webhooks, refunds & Route settlements", () => {
+  const servers: Server[] = [];
+
+  afterEach(async () => {
+    while (servers.length > 0) {
+      const server = servers.pop();
+      if (!server) continue;
+      await new Promise<void>((resolve, reject) => {
+        server.close((err) => (err ? reject(err) : resolve()));
+      });
+    }
+  });
+
+  async function setupHarness(opts?: {
+    routeEnabled?: boolean;
+    allowMockRouteSettlement?: boolean;
+  }) {
+    const env = loadEnv({
+      NODE_ENV: "test",
+      AUTH_PROVIDER_MODE: "mock",
+      MAPS_PROVIDER_MODE: "mock",
+      FLIGHT_PROVIDER_MODE: "mock",
+      PAYMENT_PROVIDER_MODE: "mock",
+      RAZORPAY_KEY_SECRET: TEST_KEY_SECRET,
+      RAZORPAY_WEBHOOK_SECRET: TEST_WEBHOOK_SECRET,
+      RAZORPAY_ROUTE_ENABLED: opts?.routeEnabled ? "true" : "false",
+      WEBHOOK_REPLAY_TOLERANCE_SECONDS: "900",
+      PAYMENT_ORDER_TTL_MINUTES: "15",
+    });
+
+    const authRepo = new InMemoryAuthRepository();
+    const tripsRepo = new InMemoryTripsRepository();
+    const matchingRepo = new InMemoryMatchingRepository(tripsRepo, authRepo);
+    const bookingsRepo = new InMemoryRideBookingsRepository(tripsRepo, authRepo);
+    const dispatchRepo = new InMemoryDriverDispatchRepository(authRepo, bookingsRepo, tripsRepo);
+    const paymentsRepo = new InMemoryPaymentsRepository(
+      authRepo,
+      tripsRepo,
+      bookingsRepo,
+      dispatchRepo,
+    );
+    const gateway = new MockPaymentGateway();
+    const resolver = new CustomTokenResolver();
+
+    const app = createApp(env, {
+      authRepository: authRepo,
+      identityResolver: resolver,
+      tripsRepository: tripsRepo,
+      matchingRepository: matchingRepo,
+      bookingsRepository: bookingsRepo,
+      dispatchRepository: dispatchRepo,
+      paymentsRepository: paymentsRepo,
+      paymentGateway: gateway,
+      allowMockRouteSettlement: opts?.allowMockRouteSettlement,
+      flightProvider: new MockFlightAdapter(),
+      mapsProvider: new CorridorMapsAdapter(),
+      apiUsageBudgetStore: new InMemoryApiUsageBudgetStore(),
+    });
+    const server = createServer(app);
+    servers.push(server);
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+    const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/v1`;
+
+    const admin = await authRepo.createAdminUser({
+      clerkUserId: "user_admin_pay",
+      email: "admin-pay@aeropool.test",
+      phone: "+919800001111",
+      fullName: "Payments Admin",
+    });
+    const adminToken = "tok-admin-pay";
+    resolver.register(adminToken, {
+      clerkUserId: admin.clerkUserId!,
+      email: admin.email!,
+      phone: admin.phone,
+      fullName: admin.fullName,
+      isMock: false,
+    });
+
+    async function makePassenger(id: string) {
+      const email = `${id}@pay.test`;
+      const phone = `+9197${Math.floor(10000000 + Math.random() * 89999999)}`;
+      const user = await authRepo.createPassengerUser({
+        clerkUserId: `mock:${id}`,
+        email,
+        phone,
+        fullName: `Pay Rider ${id}`,
+        documentType: "PASSPORT",
+        documentReference: `PR-${id}`,
+      });
+      const profile = [...authRepo.passengers.values()].find((p) => p.userId === user.id)!;
+      profile.verification.status = "VERIFIED";
+      profile.verification.reviewedAt = new Date();
+      tripsRepo.profileByUserId.set(user.id, profile.id);
+      return { token: `mock-clerk:${id}:${email}`, profileId: profile.id, userId: user.id };
+    }
+
+    async function makeDriver(id: string, routeApproved = false) {
+      const email = `${id}@drv.test`;
+      const phone = `+9196${Math.floor(10000000 + Math.random() * 89999999)}`;
+      const user = await authRepo.createDriverUser({
+        clerkUserId: `mock:${id}`,
+        email,
+        phone,
+        fullName: `Driver ${id}`,
+        vehicleMakeModel: "Maruti Dzire",
+        vehiclePlateNumber: `MH02P${Math.floor(1000 + Math.random() * 8999)}`,
+        seatCapacity: 4,
+        luggageCapacity: 4,
+        licenseNumber: `DL${id}`,
+        licenseExpiryDate: new Date(Date.now() + 365 * 86_400_000),
+        rcNumber: `RC${id}`,
+      });
+      const profile = [...authRepo.drivers.values()].find((d) => d.userId === user.id)!;
+      profile.verification.status = "VERIFIED";
+      profile.verification.reviewedAt = new Date();
+      profile.availabilityStatus = "ONLINE";
+      profile.currentLatitude = 19.097;
+      profile.currentLongitude = 72.874;
+      profile.razorpayAccountId = routeApproved ? `acc_${id.replace(/[^a-zA-Z0-9]/g, "")}1234` : null;
+      profile.razorpayAccountApproved = routeApproved;
+      return { token: `mock-clerk:${id}:${email}`, profileId: profile.id };
+    }
+
+    async function makeAcceptedAwaitingPaymentBooking() {
+      const tag = `${Date.now()}_${Math.floor(Math.random() * 10000)}`;
+      const p1 = await makePassenger(`p1_${tag}`);
+      const p2 = await makePassenger(`p2_${tag}`);
+      const start = new Date(Date.now() + 10 * 60_000);
+      const t1 = await tripsRepo.createTrip(p1.profileId, {
+        airportCode: "BOM",
+        terminalCode: "T2",
+        flightNumber: "AI101",
+        arrivalDate: "2026-12-22",
+        flightStatus: "SCHEDULED",
+        flightProviderMode: "mock",
+        arrivalTimeSource: "MANUAL",
+        scheduledArrivalAt: new Date(start.getTime() - 30 * 60_000),
+        estimatedArrivalAt: new Date(start.getTime() - 30 * 60_000),
+        delayMinutes: 0,
+        destinationPlaceId: null,
+        destinationAddress: "Bandra West, Mumbai",
+        destinationLatitude: 19.06,
+        destinationLongitude: 72.83,
+        routeDistanceMeters: 8500,
+        routeDurationSeconds: 1080,
+        routeSummary: "WEH",
+        routePolyline: null,
+        seatCount: 1,
+        luggageCount: 1,
+        luggageSize: "MEDIUM",
+        pickupReadinessMinutes: 30,
+        maxWaitingMinutes: 45,
+        maxAdditionalTravelMinutes: 30,
+        pickupWindowStart: start,
+        pickupWindowEnd: new Date(start.getTime() + 45 * 60_000),
+        matchingPreference: "SAME_OR_DIFFERENT_FLIGHT",
+        optInPooling: true,
+        allowCrossTerminal: false,
+        maxCoPassengers: 3,
+        travelProofStatus: "NOT_SUBMITTED",
+        travelProofConsentAt: null,
+        travelProofMethod: null,
+        travelProofFlightHash: null,
+      });
+      const t2 = await tripsRepo.createTrip(p2.profileId, {
+        airportCode: "BOM",
+        terminalCode: "T2",
+        flightNumber: "6E202",
+        arrivalDate: "2026-12-22",
+        flightStatus: "SCHEDULED",
+        flightProviderMode: "mock",
+        arrivalTimeSource: "MANUAL",
+        scheduledArrivalAt: new Date(start.getTime() - 30 * 60_000),
+        estimatedArrivalAt: new Date(start.getTime() - 30 * 60_000),
+        delayMinutes: 0,
+        destinationPlaceId: null,
+        destinationAddress: "Worli, Mumbai",
+        destinationLatitude: 19.018,
+        destinationLongitude: 72.816,
+        routeDistanceMeters: 13500,
+        routeDurationSeconds: 1680,
+        routeSummary: "Sea Link",
+        routePolyline: null,
+        seatCount: 1,
+        luggageCount: 1,
+        luggageSize: "MEDIUM",
+        pickupReadinessMinutes: 30,
+        maxWaitingMinutes: 45,
+        maxAdditionalTravelMinutes: 30,
+        pickupWindowStart: start,
+        pickupWindowEnd: new Date(start.getTime() + 45 * 60_000),
+        matchingPreference: "SAME_OR_DIFFERENT_FLIGHT",
+        optInPooling: true,
+        allowCrossTerminal: false,
+        maxCoPassengers: 3,
+        travelProofStatus: "NOT_SUBMITTED",
+        travelProofConsentAt: null,
+        travelProofMethod: null,
+        travelProofFlightHash: null,
+      });
+
+      const createRes = await fetch(`${baseUrl}/passenger/bookings`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${p1.token}` },
+        body: JSON.stringify({
+          tripId: t1.id,
+          candidateTripIds: [t2.id],
+          departureMode: "DEPART_IMMEDIATELY",
+        }),
+      });
+      assert.equal(createRes.status, 201);
+      const { booking } = (await createRes.json()) as { booking: RideBookingDto };
+
+      await fetch(`${baseUrl}/passenger/bookings/${booking.id}/respond`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${p1.token}` },
+        body: JSON.stringify({ action: "ACCEPT", expectedQuoteVersion: 1 }),
+      });
+      const accept2 = await fetch(`${baseUrl}/passenger/bookings/${booking.id}/respond`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${p2.token}` },
+        body: JSON.stringify({ action: "ACCEPT", expectedQuoteVersion: 1 }),
+      });
+      const updated = ((await accept2.json()) as { booking: RideBookingDto }).booking;
+      assert.equal(updated.status, "AWAITING_PAYMENT");
+      return { booking: updated, p1, p2 };
+    }
+
+    async function payAndVerify(
+      token: string,
+      bookingId: string,
+      gatewayPaymentId: string,
+      status: "captured" | "failed" = "captured",
+    ) {
+      const orderRes = await fetch(`${baseUrl}/payments/orders`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ bookingId }),
+      });
+      assert.ok(orderRes.status === 200 || orderRes.status === 201);
+      const orderBody = (await orderRes.json()) as CreatePaymentOrderResponseDto;
+
+      gateway.seedPayment({
+        paymentId: gatewayPaymentId,
+        orderId: orderBody.payment.razorpayOrderId,
+        amountPaise: orderBody.payment.amountPaise,
+        currency: "INR",
+        status,
+        method: "upi",
+        methodHint: "ro***@okaxis",
+        errorCode: status === "failed" ? "BAD_REQUEST_ERROR" : null,
+        errorDescription: status === "failed" ? "UPI collect request declined." : null,
+        createdAtUnix: Math.floor(Date.now() / 1000),
+      });
+
+      const signature = computeRazorpayCheckoutSignature(
+        orderBody.payment.razorpayOrderId,
+        gatewayPaymentId,
+        TEST_KEY_SECRET,
+      );
+      const verifyRes = await fetch(`${baseUrl}/payments/verify`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+        body: JSON.stringify({
+          razorpayOrderId: orderBody.payment.razorpayOrderId,
+          razorpayPaymentId: gatewayPaymentId,
+          razorpaySignature: signature,
+        }),
+      });
+      return { orderBody, verifyRes };
+    }
+
+    return {
+      baseUrl,
+      adminToken,
+      authRepo,
+      bookingsRepo,
+      dispatchRepo,
+      paymentsRepo,
+      gateway,
+      makeDriver,
+      makeAcceptedAwaitingPaymentBooking,
+      payAndVerify,
+    };
+  }
+
+  it("enforces Razorpay env key prefixes, exact paise splits, and cancellation refund math", () => {
+    assert.throws(
+      () =>
+        loadEnv({
+          NODE_ENV: "test",
+          PAYMENT_PROVIDER_MODE: "sandbox",
+          RAZORPAY_KEY_ID: "rzp_live_wrong",
+          RAZORPAY_KEY_SECRET: "sec",
+          RAZORPAY_WEBHOOK_SECRET: "wh",
+        }),
+      /rzp_test_/,
+    );
+    assert.throws(
+      () =>
+        loadEnv({
+          NODE_ENV: "test",
+          PAYMENT_PROVIDER_MODE: "live",
+          RAZORPAY_KEY_ID: "rzp_test_wrong",
+          RAZORPAY_KEY_SECRET: "sec",
+          RAZORPAY_WEBHOOK_SECRET: "wh",
+        }),
+      /rzp_live_/,
+    );
+    assert.throws(
+      () =>
+        loadEnv({
+          NODE_ENV: "test",
+          PAYMENT_PROVIDER_MODE: "sandbox",
+          RAZORPAY_KEY_ID: "rzp_test_valid",
+          RAZORPAY_KEY_SECRET: "sec",
+        }),
+      /RAZORPAY_WEBHOOK_SECRET/,
+    );
+
+    const splits = allocateMemberFinancialSplit(
+      [
+        { id: "m1", totalFarePaise: 33333 },
+        { id: "m2", totalFarePaise: 33333 },
+        { id: "m3", totalFarePaise: 33334 },
+      ],
+      15001,
+      84999,
+    );
+    assert.equal(splits.reduce((s, x) => s + x.platformCommissionPaise, 0), 15001);
+    assert.equal(splits.reduce((s, x) => s + x.driverPayoutSharePaise, 0), 84999);
+    for (const s of splits) {
+      assert.equal(s.platformCommissionPaise + s.driverPayoutSharePaise, s.amountPaise);
+    }
+
+    assert.deepEqual(calculateCancellationRefundPaise(50000, "CONFIRMED", "PASSENGER"), {
+      refundAmountPaise: 50000,
+      cancellationFeePaise: 0,
+    });
+    assert.deepEqual(calculateCancellationRefundPaise(50000, "DRIVER_ASSIGNED", "PASSENGER"), {
+      refundAmountPaise: 45000,
+      cancellationFeePaise: 5000,
+    });
+    assert.throws(() => calculateCancellationRefundPaise(50000, "IN_PROGRESS", "PASSENGER"));
+  });
+
+  it("handles UPI-first order reuse, partial group payment gating, receipts, and privacy", async () => {
+    const h = await setupHarness();
+    const { booking, p1, p2 } = await h.makeAcceptedAwaitingPaymentBooking();
+
+    // Reject client-supplied amountPaise
+    const badOrder = await fetch(`${h.baseUrl}/payments/orders`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${p1.token}` },
+      body: JSON.stringify({ bookingId: booking.id, amountPaise: 100 }),
+    });
+    assert.equal(badOrder.status, 400);
+
+    // Order creation returns UPI-first checkout config and reuses existing unexpired order
+    const firstOrder = await fetch(`${h.baseUrl}/payments/orders`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${p1.token}` },
+      body: JSON.stringify({ bookingId: booking.id }),
+    });
+    assert.equal(firstOrder.status, 201);
+    const o1 = (await firstOrder.json()) as CreatePaymentOrderResponseDto;
+    assert.equal(o1.checkoutConfig.methodPreference, "upi");
+    assert.deepEqual(o1.checkoutConfig.config.display.sequence, ["block.upi"]);
+    assert.equal(o1.reusedExistingOrder, false);
+
+    const secondOrder = await fetch(`${h.baseUrl}/payments/orders`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${p1.token}` },
+      body: JSON.stringify({ bookingId: booking.id }),
+    });
+    assert.equal(secondOrder.status, 200);
+    const o2 = (await secondOrder.json()) as CreatePaymentOrderResponseDto;
+    assert.equal(o2.payment.razorpayOrderId, o1.payment.razorpayOrderId);
+    assert.equal(o2.reusedExistingOrder, true);
+
+    // Tampered checkout signature rejected
+    const badSig = await fetch(`${h.baseUrl}/payments/verify`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${p1.token}` },
+      body: JSON.stringify({
+        razorpayOrderId: o1.payment.razorpayOrderId,
+        razorpayPaymentId: "pay_tampered",
+        razorpaySignature: "deadbeef",
+      }),
+    });
+    assert.equal(badSig.status, 400);
+
+    // P1 captures -> booking MUST stay AWAITING_PAYMENT & manual confirm returns 402
+    const p1Pay = await h.payAndVerify(p1.token, booking.id, "pay_p1_ok");
+    assert.equal(p1Pay.verifyRes.status, 200);
+    const p1Verified = (await p1Pay.verifyRes.json()) as { bookingConfirmed: boolean };
+    assert.equal(p1Verified.bookingConfirmed, false);
+
+    const blockedConfirm = await fetch(`${h.baseUrl}/passenger/bookings/${booking.id}/transition`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${p1.token}` },
+      body: JSON.stringify({ targetStatus: "CONFIRMED" }),
+    });
+    assert.equal(blockedConfirm.status, 402);
+
+    // P2 payment failure recorded cleanly without confirming
+    const p2Fail = await h.payAndVerify(p2.token, booking.id, "pay_p2_fail", "failed");
+    assert.equal(p2Fail.verifyRes.status, 402);
+    assert.equal(h.bookingsRepo.bookings.get(booking.id)?.status, "AWAITING_PAYMENT");
+
+    // P2 retry succeeds -> booking atomically CONFIRMED
+    const p2Ok = await h.payAndVerify(p2.token, booking.id, "pay_p2_ok", "captured");
+    assert.equal(p2Ok.verifyRes.status, 200);
+    const p2Verified = (await p2Ok.verifyRes.json()) as { bookingConfirmed: boolean };
+    assert.equal(p2Verified.bookingConfirmed, true);
+    assert.equal(h.bookingsRepo.bookings.get(booking.id)?.status, "CONFIRMED");
+
+    // Individual receipt shows gross commission and driver earnings separately; co-passenger blocked
+    const r1Res = await fetch(`${h.baseUrl}/payments/${o1.payment.id}/receipt`, {
+      headers: { Authorization: `Bearer ${p1.token}` },
+    });
+    assert.equal(r1Res.status, 200);
+    const { receipt } = (await r1Res.json()) as { receipt: PaymentReceiptDto };
+    assert.ok(receipt.receiptNumber.startsWith("AP-BOM-"));
+    assert.equal(
+      receipt.marketplaceSplit.platformGrossCommissionPaise +
+        receipt.marketplaceSplit.driverEarningsSharePaise,
+      receipt.fareBreakdown.totalPaidPaise,
+    );
+
+    const crossReceipt = await fetch(`${h.baseUrl}/payments/${o1.payment.id}/receipt`, {
+      headers: { Authorization: `Bearer ${p2.token}` },
+    });
+    assert.equal(crossReceipt.status, 403);
+  });
+
+  it("enforces webhook signatures, replay tolerance, idempotency, and partial-payment timeout auto-refunds", async () => {
+    const h = await setupHarness();
+    const { booking, p1, p2 } = await h.makeAcceptedAwaitingPaymentBooking();
+
+    const p2OrderRes = await fetch(`${h.baseUrl}/payments/orders`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${p2.token}` },
+      body: JSON.stringify({ bookingId: booking.id }),
+    });
+    const p2Order = (await p2OrderRes.json()) as CreatePaymentOrderResponseDto;
+
+    // P1 pays & captures
+    await h.payAndVerify(p1.token, booking.id, "pay_timeout_p1");
+
+    // Invalid webhook signature -> 401
+    const rawFailed = JSON.stringify({
+      event: "payment.failed",
+      created_at: Math.floor(Date.now() / 1000),
+      payload: {
+        payment: {
+          entity: {
+            id: "pay_wh_fail",
+            order_id: p2Order.payment.razorpayOrderId,
+            error_code: "BAD_REQUEST",
+            error_description: "Insufficient balance",
+          },
+        },
+      },
+    });
+    const badWh = await fetch(`${h.baseUrl}/payments/webhooks/razorpay`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-razorpay-signature": "invalid" },
+      body: rawFailed,
+    });
+    assert.equal(badWh.status, 401);
+
+    // Stale replay timestamp -> 400
+    const staleBody = JSON.stringify({
+      event: "payment.failed",
+      created_at: Math.floor(Date.now() / 1000) - 7200,
+      payload: {},
+    });
+    const staleRes = await fetch(`${h.baseUrl}/payments/webhooks/razorpay`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-razorpay-signature": computeRazorpayWebhookSignature(staleBody, TEST_WEBHOOK_SECRET),
+        "x-razorpay-event-id": "evt_stale_1",
+      },
+      body: staleBody,
+    });
+    assert.equal(staleRes.status, 400);
+
+    // Valid webhook processed once, duplicate event ignored idempotently
+    const validSig = computeRazorpayWebhookSignature(rawFailed, TEST_WEBHOOK_SECRET);
+    const wh1 = await fetch(`${h.baseUrl}/payments/webhooks/razorpay`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-razorpay-signature": validSig,
+        "x-razorpay-event-id": "evt_fail_001",
+      },
+      body: rawFailed,
+    });
+    assert.equal(wh1.status, 200);
+    assert.equal(((await wh1.json()) as { duplicate?: boolean }).duplicate, undefined);
+
+    const whDup = await fetch(`${h.baseUrl}/payments/webhooks/razorpay`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-razorpay-signature": validSig,
+        "x-razorpay-event-id": "evt_fail_001",
+      },
+      body: rawFailed,
+    });
+    assert.equal(whDup.status, 200);
+    assert.equal(((await whDup.json()) as { duplicate?: boolean }).duplicate, true);
+
+    // Expire booking -> P1 automatically refunded 100%
+    h.bookingsRepo.bookings.get(booking.id)!.reservationExpiresAt = new Date(Date.now() - 60_000);
+    const expRes = await fetch(`${h.baseUrl}/admin/payments/expire-timeouts`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${h.adminToken}` },
+    });
+    assert.equal(expRes.status, 200);
+    const expBody = (await expRes.json()) as {
+      expiredCapturedPayments: number;
+      refunds: PaymentRefundDto[];
+    };
+    assert.equal(expBody.expiredCapturedPayments, 1);
+    assert.equal(expBody.refunds[0]?.status, "PROCESSED");
+    assert.equal(h.bookingsRepo.bookings.get(booking.id)?.status, "EXPIRED");
+  });
+
+  it("handles group-collapse cancellation refunds, gateway refund failures, deferred payouts, Route failures/retry & reconciliation", async () => {
+    // 1. Cancellation with collapse refunds both passengers 100%
+    const hCancel = await setupHarness();
+    const cBooking = await hCancel.makeAcceptedAwaitingPaymentBooking();
+    await hCancel.payAndVerify(cBooking.p1.token, cBooking.booking.id, "pay_c1");
+    await hCancel.payAndVerify(cBooking.p2.token, cBooking.booking.id, "pay_c2");
+
+    const cancelRes = await fetch(
+      `${hCancel.baseUrl}/payments/bookings/${cBooking.booking.id}/cancel-with-refund`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${cBooking.p1.token}` },
+        body: JSON.stringify({ reason: "Flight rescheduled" }),
+      },
+    );
+    assert.equal(cancelRes.status, 200);
+    const cancelBody = (await cancelRes.json()) as {
+      booking: RideBookingDto;
+      refunds: PaymentRefundDto[];
+    };
+    assert.equal(cancelBody.booking.status, "CANCELLED");
+    assert.equal(cancelBody.refunds.length, 2);
+    assert.ok(cancelBody.refunds.every((r) => r.status === "PROCESSED"));
+
+    // 2. Gateway refund failure recorded without marking payment REFUNDED
+    const hFail = await setupHarness();
+    const fBooking = await hFail.makeAcceptedAwaitingPaymentBooking();
+    const f1 = await hFail.payAndVerify(fBooking.p1.token, fBooking.booking.id, "pay_rf_1");
+    hFail.gateway.nextRefundFailure = "Razorpay bank timeout";
+    const rfFailRes = await fetch(
+      `${hFail.baseUrl}/admin/payments/${f1.orderBody.payment.id}/refund`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${hFail.adminToken}` },
+        body: JSON.stringify({ reason: "Manual refund test" }),
+      },
+    );
+    assert.equal(rfFailRes.status, 502);
+    assert.equal(hFail.paymentsRepo.payments.get(f1.orderBody.payment.id)?.status, "CAPTURED");
+    assert.equal([...hFail.paymentsRepo.refunds.values()][0]?.status, "FAILED");
+
+    // 3. Deferred payout when Route disabled; then Route enabled with failure -> retry -> SETTLED
+    const hSettle = await setupHarness({ routeEnabled: false });
+    const sBooking = await hSettle.makeAcceptedAwaitingPaymentBooking();
+    await hSettle.payAndVerify(sBooking.p1.token, sBooking.booking.id, "pay_s1");
+    await hSettle.payAndVerify(sBooking.p2.token, sBooking.booking.id, "pay_s2");
+    const drv = await hSettle.makeDriver("route1", false);
+
+    const disp = await fetch(`${hSettle.baseUrl}/admin/dispatch/${sBooking.booking.id}`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${hSettle.adminToken}` },
+    });
+    const { offer } = (await disp.json()) as { offer: DriverAssignmentDto };
+
+    // Before trip COMPLETED -> 409
+    const earlySettle = await fetch(
+      `${hSettle.baseUrl}/admin/payments/settlements/${offer.id}/settle`,
+      { method: "POST", headers: { Authorization: `Bearer ${hSettle.adminToken}` } },
+    );
+    assert.equal(earlySettle.status, 409);
+
+    // Complete trip directly in repo
+    hSettle.bookingsRepo.bookings.get(sBooking.booking.id)!.status = "COMPLETED";
+    hSettle.dispatchRepo.assignments.get(offer.id)!.status = "COMPLETED";
+    hSettle.dispatchRepo.assignments.get(offer.id)!.payoutStatus = "SCHEDULED";
+
+    const deferredRes = await fetch(
+      `${hSettle.baseUrl}/admin/payments/settlements/${offer.id}/settle`,
+      { method: "POST", headers: { Authorization: `Bearer ${hSettle.adminToken}` } },
+    );
+    assert.equal(deferredRes.status, 200);
+    const { settlement: deferred } = (await deferredRes.json()) as {
+      settlement: DriverSettlementDto;
+    };
+    assert.equal(deferred.status, "DEFERRED");
+    assert.equal(hSettle.dispatchRepo.assignments.get(offer.id)?.payoutStatus, "SCHEDULED");
+
+    // Non-admin blocked from reconciliation
+    const forbidRecon = await fetch(`${hSettle.baseUrl}/admin/payments/reconciliation`, {
+      headers: { Authorization: `Bearer ${sBooking.p1.token}` },
+    });
+    assert.equal(forbidRecon.status, 403);
+
+    // Route enabled with approved linked account: gateway failure -> FAILED, retry -> SETTLED
+    const hRoute = await setupHarness({ routeEnabled: true, allowMockRouteSettlement: true });
+    const rBooking = await hRoute.makeAcceptedAwaitingPaymentBooking();
+    await hRoute.payAndVerify(rBooking.p1.token, rBooking.booking.id, "pay_rt1");
+    await hRoute.payAndVerify(rBooking.p2.token, rBooking.booking.id, "pay_rt2");
+    await hRoute.makeDriver("rtok", true);
+    const rDisp = await fetch(`${hRoute.baseUrl}/admin/dispatch/${rBooking.booking.id}`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${hRoute.adminToken}` },
+    });
+    const { offer: rOffer } = (await rDisp.json()) as { offer: DriverAssignmentDto };
+    hRoute.bookingsRepo.bookings.get(rBooking.booking.id)!.status = "COMPLETED";
+    hRoute.dispatchRepo.assignments.get(rOffer.id)!.status = "COMPLETED";
+    hRoute.dispatchRepo.assignments.get(rOffer.id)!.payoutStatus = "SCHEDULED";
+
+    hRoute.gateway.nextTransferFailure = "Linked account temporarily frozen";
+    const failSettleRes = await fetch(
+      `${hRoute.baseUrl}/admin/payments/settlements/${rOffer.id}/settle`,
+      { method: "POST", headers: { Authorization: `Bearer ${hRoute.adminToken}` } },
+    );
+    assert.equal(failSettleRes.status, 200);
+    assert.equal(
+      ((await failSettleRes.json()) as { settlement: DriverSettlementDto }).settlement.status,
+      "FAILED",
+    );
+    assert.equal(hRoute.dispatchRepo.assignments.get(rOffer.id)?.payoutStatus, "SCHEDULED");
+
+    const okSettleRes = await fetch(
+      `${hRoute.baseUrl}/admin/payments/settlements/${rOffer.id}/settle`,
+      { method: "POST", headers: { Authorization: `Bearer ${hRoute.adminToken}` } },
+    );
+    assert.equal(okSettleRes.status, 200);
+    const { settlement: settled } = (await okSettleRes.json()) as {
+      settlement: DriverSettlementDto;
+    };
+    assert.equal(settled.status, "SETTLED");
+    assert.ok(settled.razorpayTransferId);
+    assert.equal(hRoute.dispatchRepo.assignments.get(rOffer.id)?.payoutStatus, "SETTLED");
+
+    const reconRes = await fetch(`${hRoute.baseUrl}/admin/payments/reconciliation`, {
+      headers: { Authorization: `Bearer ${hRoute.adminToken}` },
+    });
+    assert.equal(reconRes.status, 200);
+    const recon = (await reconRes.json()) as AdminPaymentReconciliationDto;
+    assert.equal(recon.summary.capturedPaymentCount, 2);
+    assert.equal(
+      recon.summary.totalPlatformCommissionPaise + recon.summary.totalDriverEarningsPaise,
+      recon.summary.totalGrossCapturedPaise,
+    );
+    assert.equal(recon.summary.totalSettledDriverPayoutsPaise, settled.driverPayoutPaise);
+    assert.equal(recon.summary.discrepancyCount, 0);
+    // Avoid unused warning
+    assert.ok(drv.profileId);
+  });
+});

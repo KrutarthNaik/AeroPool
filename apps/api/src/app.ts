@@ -33,6 +33,7 @@ import {
 } from "./modules/matching/matching.repository.js";
 import { createPassengerMatchesRouter } from "./modules/matching/matching.routes.js";
 import {
+  buildOneSignalClientConfig,
   createPushProvider,
   createNotificationsRouter,
   NotificationsService,
@@ -111,7 +112,10 @@ export function createApp(env: AppEnv, deps: AppDependencies = {}): Express {
     notificationsRepository,
     pushProvider,
     realtimeHub,
+    buildOneSignalClientConfig(env),
   );
+  const enableNotificationHooks =
+    Boolean(deps.notificationsRepository) || env.NODE_ENV !== "test";
   const safetyService = new SafetyTrackingService(
     safetyRepository,
     realtimeHub,
@@ -132,14 +136,20 @@ export function createApp(env: AppEnv, deps: AppDependencies = {}): Express {
     radiusMeters: env.DRIVER_DISPATCH_RADIUS_METERS,
     offerTtlSeconds: env.DRIVER_OFFER_TTL_SECONDS,
   });
-  const paymentsService = new PaymentsService(paymentsRepository, paymentGateway, {
-    keySecret: env.RAZORPAY_KEY_SECRET ?? "",
-    webhookSecret: env.RAZORPAY_WEBHOOK_SECRET ?? "",
-    orderTtlMinutes: env.PAYMENT_ORDER_TTL_MINUTES,
-    webhookReplayToleranceSeconds: env.WEBHOOK_REPLAY_TOLERANCE_SECONDS,
-    routeEnabled: env.RAZORPAY_ROUTE_ENABLED,
-    allowMockRouteSettlement: deps.allowMockRouteSettlement,
-  });
+  const paymentsService = new PaymentsService(
+    paymentsRepository,
+    paymentGateway,
+    {
+      keySecret: env.RAZORPAY_KEY_SECRET ?? "",
+      webhookSecret: env.RAZORPAY_WEBHOOK_SECRET ?? "",
+      orderTtlMinutes: env.PAYMENT_ORDER_TTL_MINUTES,
+      webhookReplayToleranceSeconds: env.WEBHOOK_REPLAY_TOLERANCE_SECONDS,
+      routeEnabled: env.RAZORPAY_ROUTE_ENABLED,
+      allowMockRouteSettlement: deps.allowMockRouteSettlement,
+    },
+    undefined,
+    enableNotificationHooks ? { notificationsService, safetyService } : undefined,
+  );
   const enforcePaymentOnConfirm =
     Boolean(deps.paymentsRepository) ||
     env.PAYMENT_PROVIDER_MODE !== "mock" ||
@@ -240,6 +250,7 @@ export function createApp(env: AppEnv, deps: AppDependencies = {}): Express {
       enforcePaymentOnConfirm
         ? (bookingId) => paymentsService.assertBookingPaidForConfirm(bookingId)
         : undefined,
+      enableNotificationHooks ? { notificationsService, safetyService } : undefined,
     ),
   );
   app.use(
@@ -250,6 +261,7 @@ export function createApp(env: AppEnv, deps: AppDependencies = {}): Express {
       tripsRepository,
       matchingRepository,
       matchingEngine,
+      enableNotificationHooks ? notificationsService : undefined,
     ),
   );
   app.use(
@@ -262,6 +274,7 @@ export function createApp(env: AppEnv, deps: AppDependencies = {}): Express {
       mapsProvider,
       matchingRepository,
       matchingEngine,
+      enableNotificationHooks ? notificationsService : undefined,
     ),
   );
   app.use("/api/v1/passenger", createPassengerRouter(authRepository, identityResolver));
@@ -291,6 +304,7 @@ export function createApp(env: AppEnv, deps: AppDependencies = {}): Express {
       dispatchService,
       paymentsService,
       safetyService,
+      enableNotificationHooks ? notificationsService : undefined,
     ),
   );
 

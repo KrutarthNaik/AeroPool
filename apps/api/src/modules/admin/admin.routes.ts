@@ -11,6 +11,7 @@ import { parseBody } from "../../shared/utils/validate.js";
 import type { AuthRepository } from "../auth/auth.repository.js";
 import type { AuthIdentityResolver } from "../auth/clerk-verifier.js";
 import type { DriverDispatchService } from "../driver/dispatch.service.js";
+import type { NotificationsService } from "../notifications/notifications.service.js";
 import type { PaymentsService } from "../payments/payments.service.js";
 import type { SafetyTrackingService } from "../safety/safety.service.js";
 
@@ -20,6 +21,7 @@ export function createAdminRouter(
   dispatchService?: DriverDispatchService,
   paymentsService?: PaymentsService,
   safetyService?: SafetyTrackingService,
+  notificationsService?: NotificationsService,
 ): Router {
   const router = Router();
   const { requireAuth, requireRole } = createAuthMiddleware(repository, resolver);
@@ -93,6 +95,24 @@ export function createAdminRouter(
         throw new AppError("Booking ID is required.", 400, "VALIDATION_ERROR");
       }
       const result = await dispatchService.dispatchBooking(bookingId);
+      if (result.assigned && result.offer && notificationsService) {
+        const offer = result.offer;
+        void notificationsService
+          .resolveDriverUserId(offer.driverProfileId)
+          .then((driverUserId) => {
+            if (!driverUserId) return;
+            return notificationsService.notifyUsers({
+              userIds: [driverUserId],
+              rideBookingId: bookingId,
+              eventType: "RIDE_REQUEST",
+              title: `New ride offer — BOM ${offer.pickupTerminal}`,
+              body: `${offer.passengerCount} passenger(s) · Accept before the offer expires.`,
+              dedupeKey: `driver_offer:${offer.id}`,
+              url: "/driver",
+            });
+          })
+          .catch(() => undefined);
+      }
       res.status(200).json({ success: true, ...result });
     } catch (error) {
       next(error);
@@ -195,6 +215,35 @@ export function createAdminRouter(
       }
       const overview = await safetyService.getAdminSafetyOverview();
       res.status(200).json(overview);
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.post("/notifications/ride-reminders/:bookingId", async (req, res, next) => {
+    try {
+      if (!safetyService || !notificationsService) {
+        throw new AppError("Notifications service unavailable.", 503, "SERVICE_UNAVAILABLE");
+      }
+      const bookingId = req.params.bookingId;
+      if (typeof bookingId !== "string" || !bookingId) {
+        throw new AppError("Booking ID is required.", 400, "VALIDATION_ERROR");
+      }
+      const userIds = await safetyService.getParticipantUserIds(bookingId);
+      if (userIds.length === 0) {
+        throw new AppError("No active participants found for booking.", 404, "BOOKING_NOT_FOUND");
+      }
+      const hourBucket = new Date().toISOString().slice(0, 13);
+      const sent = await notificationsService.notifyUsers({
+        userIds,
+        rideBookingId: bookingId,
+        eventType: "RIDE_REMINDER",
+        title: "Upcoming AeroPool pickup reminder",
+        body: "Please check your live ride details and head to the Mumbai Airport pickup zone on time.",
+        dedupeKey: `ride_reminder:${bookingId}:${hourBucket}`,
+        url: "/passenger",
+      });
+      res.status(200).json({ success: true, notifiedCount: sent.length, notifications: sent });
     } catch (error) {
       next(error);
     }

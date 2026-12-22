@@ -12,6 +12,8 @@ import { parseBody } from "../../shared/utils/validate.js";
 import type { AuthRepository } from "../auth/auth.repository.js";
 import type { AuthIdentityResolver } from "../auth/clerk-verifier.js";
 import type { DriverDispatchService } from "../driver/dispatch.service.js";
+import type { NotificationsService } from "../notifications/notifications.service.js";
+import type { SafetyTrackingService } from "../safety/safety.service.js";
 import type { TripsRepository } from "../trips/trips.repository.js";
 import type { RideBookingsService } from "./bookings.service.js";
 
@@ -22,6 +24,10 @@ export function createPassengerBookingsRouter(
   bookingsService: RideBookingsService,
   dispatchService?: DriverDispatchService,
   assertBookingPaidForConfirm?: (bookingId: string) => Promise<void>,
+  notificationHooks?: {
+    notificationsService?: NotificationsService;
+    safetyService?: SafetyTrackingService;
+  },
 ): Router {
   const router = Router();
   const { requireAuth, requireRole } = createAuthMiddleware(authRepository, resolver);
@@ -68,6 +74,22 @@ export function createPassengerBookingsRouter(
         departureMode: body.departureMode,
         tollPaiseOverride: body.tollPaiseOverride,
       });
+      if (notificationHooks?.notificationsService && notificationHooks.safetyService) {
+        void notificationHooks.safetyService
+          .getParticipantUserIds(booking.id)
+          .then((userIds) =>
+            notificationHooks.notificationsService!.notifyUsers({
+              userIds,
+              rideBookingId: booking.id,
+              eventType: "RIDE_REQUEST",
+              title: "New shared ride request",
+              body: `Review and accept your ${booking.vehicleLabel} quote from BOM ${booking.pickupTerminal}.`,
+              dedupeKey: `booking_req:${booking.id}`,
+              url: "/passenger",
+            }),
+          )
+          .catch(() => undefined);
+      }
       res.status(201).json({ success: true, booking });
     } catch (error) {
       next(error);
@@ -135,6 +157,29 @@ export function createPassengerBookingsRouter(
         bookingId,
         passengerProfileId: profileId,
       });
+      if (notificationHooks?.notificationsService && notificationHooks.safetyService) {
+        const cancellerUserId = req.aeroAuth!.user.id;
+        void notificationHooks.safetyService
+          .getParticipantUserIds(bookingId)
+          .then((userIds) =>
+            notificationHooks.notificationsService!.notifyUsers({
+              userIds,
+              rideBookingId: bookingId,
+              eventType: "RIDE_CANCELLED",
+              title:
+                booking.status === "CANCELLED"
+                  ? "Shared ride cancelled"
+                  : "Passenger left shared booking",
+              body:
+                booking.status === "CANCELLED"
+                  ? "Your shared ride booking has been cancelled."
+                  : "A co-passenger cancelled. Remaining confirmed fares stay protected.",
+              dedupeKey: `booking_cancel:${bookingId}:${cancellerUserId}`,
+              url: "/passenger",
+            }),
+          )
+          .catch(() => undefined);
+      }
       res.status(200).json({ success: true, booking });
     } catch (error) {
       next(error);
@@ -156,6 +201,27 @@ export function createPassengerBookingsRouter(
         targetStatus: body.targetStatus,
         reason: body.reason,
       });
+      if (
+        body.targetStatus === "CONFIRMED" &&
+        booking.status === "CONFIRMED" &&
+        notificationHooks?.notificationsService &&
+        notificationHooks.safetyService
+      ) {
+        void notificationHooks.safetyService
+          .getParticipantUserIds(bookingId)
+          .then((userIds) =>
+            notificationHooks.notificationsService!.notifyUsers({
+              userIds,
+              rideBookingId: bookingId,
+              eventType: "BOOKING_CONFIRMED",
+              title: "Shared ride confirmed",
+              body: `Your shared ${booking.vehicleLabel} at BOM ${booking.pickupTerminal} is confirmed and ready for driver dispatch.`,
+              dedupeKey: `booking_confirmed:${bookingId}`,
+              url: "/passenger",
+            }),
+          )
+          .catch(() => undefined);
+      }
       res.status(200).json({ success: true, booking });
     } catch (error) {
       next(error);
@@ -175,6 +241,24 @@ export function createPassengerBookingsRouter(
         throw new AppError("Booking not found.", 404, "BOOKING_NOT_FOUND");
       }
       const result = await dispatchService.dispatchBooking(bookingId);
+      if (result.assigned && result.offer && notificationHooks?.notificationsService) {
+        const offer = result.offer;
+        void notificationHooks.notificationsService
+          .resolveDriverUserId(offer.driverProfileId)
+          .then((driverUserId) => {
+            if (!driverUserId) return;
+            return notificationHooks.notificationsService!.notifyUsers({
+              userIds: [driverUserId],
+              rideBookingId: bookingId,
+              eventType: "RIDE_REQUEST",
+              title: `New ride offer — BOM ${offer.pickupTerminal}`,
+              body: `${offer.passengerCount} passenger(s) · Accept before the offer expires.`,
+              dedupeKey: `driver_offer:${offer.id}`,
+              url: "/driver",
+            });
+          })
+          .catch(() => undefined);
+      }
       res.status(200).json({ success: true, ...result });
     } catch (error) {
       next(error);

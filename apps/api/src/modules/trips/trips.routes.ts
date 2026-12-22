@@ -8,6 +8,7 @@ import type { AuthIdentityResolver } from "../auth/clerk-verifier.js";
 import type { FlightDataProvider } from "../flights/aviationstack.adapter.js";
 import type { MatchingEngine } from "../matching/matching.engine.js";
 import type { MatchingRepository } from "../matching/matching.repository.js";
+import type { NotificationsService } from "../notifications/notifications.service.js";
 import type { MapsProvider } from "../routing/maps.adapter.js";
 import {
   computePickupWindow,
@@ -24,6 +25,7 @@ export function createPassengerTripsRouter(
   mapsProvider: MapsProvider,
   matchingRepository?: MatchingRepository,
   matchingEngine?: MatchingEngine,
+  notificationsService?: NotificationsService,
 ): Router {
   const router = Router();
   const { requireAuth, requireRole } = createAuthMiddleware(authRepository, resolver);
@@ -358,6 +360,24 @@ export function createPassengerTripsRouter(
         existing.maxWaitingMinutes,
       );
 
+      const delayChanged = flight.delayMinutes !== existing.delayMinutes;
+      const statusChanged = flight.flightStatus !== existing.flightStatus;
+      const notifyFlightChange = () => {
+        if (!notificationsService || (!delayChanged && !statusChanged)) return;
+        const delayLabel =
+          flight.delayMinutes > 0 ? `delayed by ${flight.delayMinutes} min` : flight.flightStatus;
+        void notificationsService
+          .notifyUsers({
+            userIds: [req.aeroAuth!.user.id],
+            eventType: "FLIGHT_DELAY",
+            title: `Flight ${existing.flightNumber} update`,
+            body: `Status updated (${delayLabel}). Check your recommended BOM pickup window.`,
+            dedupeKey: `flight_delay:${tripId}:${flight.flightStatus}:${flight.delayMinutes}`,
+            url: "/passenger",
+          })
+          .catch(() => undefined);
+      };
+
       // Do not automatically modify confirmed (MATCHED) bookings when flight info changes.
       if (existing.status === "MATCHED") {
         let delayExceedsGroupWaitingLimit = false;
@@ -378,6 +398,7 @@ export function createPassengerTripsRouter(
           }
         }
 
+        notifyFlightChange();
         res.status(200).json({
           success: true,
           updated: false,
@@ -409,6 +430,7 @@ export function createPassengerTripsRouter(
         pickupWindowEnd,
       });
 
+      notifyFlightChange();
       res.status(200).json({
         success: true,
         updated: true,

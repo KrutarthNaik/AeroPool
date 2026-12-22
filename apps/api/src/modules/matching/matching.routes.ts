@@ -5,6 +5,7 @@ import { createAuthMiddleware } from "../../shared/middleware/auth.middleware.js
 import { parseBody } from "../../shared/utils/validate.js";
 import type { AuthRepository } from "../auth/auth.repository.js";
 import type { AuthIdentityResolver } from "../auth/clerk-verifier.js";
+import type { NotificationsService } from "../notifications/notifications.service.js";
 import type { TripsRepository } from "../trips/trips.repository.js";
 import type { MatchingEngine } from "./matching.engine.js";
 import type { MatchingRepository } from "./matching.repository.js";
@@ -15,6 +16,7 @@ export function createPassengerMatchesRouter(
   tripsRepository: TripsRepository,
   matchingRepository: MatchingRepository,
   matchingEngine: MatchingEngine,
+  notificationsService?: NotificationsService,
 ): Router {
   const router = Router();
   const { requireAuth, requireRole } = createAuthMiddleware(authRepository, resolver);
@@ -70,6 +72,23 @@ export function createPassengerMatchesRouter(
         body.candidateTripIds,
       );
       const matchGroup = await matchingRepository.allocateMatchGroup(allocationInput);
+      if (notificationsService) {
+        const userIds = await notificationsService.resolvePassengerUserIds(
+          allocationInput.members.map((m) => m.passengerProfileId),
+        );
+        if (userIds.length > 0) {
+          void notificationsService
+            .notifyUsers({
+              userIds,
+              eventType: "MATCH_FOUND",
+              title: "Compatible cab match found",
+              body: `Shared ${matchGroup.vehicleLabel} match at BOM ${matchGroup.pickupTerminal} for ${allocationInput.members.length} passengers.`,
+              dedupeKey: `match:${matchGroup.id}`,
+              url: "/passenger",
+            })
+            .catch(() => undefined);
+        }
+      }
       res.status(201).json({ success: true, matchGroup });
     } catch (error) {
       next(error);

@@ -19,9 +19,12 @@ export type SosAlertStatus = (typeof SOS_ALERT_STATUSES)[number];
 
 export const NOTIFICATION_EVENT_TYPES = [
   "MATCH_FOUND",
+  "RIDE_REQUEST",
   "BOOKING_CONFIRMED",
   "DRIVER_ARRIVED",
   "FLIGHT_DELAY",
+  "RIDE_REMINDER",
+  "PAYMENT_VERIFIED",
   "RIDE_CANCELLED",
   "RIDE_COMPLETED",
   "SOS_ALERT",
@@ -232,6 +235,14 @@ export interface NotificationLogDto {
   providerMode: string;
   deliveryStatus: string;
   createdAt: string;
+}
+
+export interface OneSignalIdentityDto {
+  enabled: boolean;
+  appId: string | null;
+  externalId: string;
+  identityVerificationEnabled: boolean;
+  identityJwt: string | null;
 }
 
 export interface AdminSafetyOverviewDto {

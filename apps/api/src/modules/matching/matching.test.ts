@@ -23,6 +23,8 @@ import {
 import { InMemoryTripsRepository } from "../trips/trips.repository.js";
 import { InMemoryMatchingRepository } from "./matching.repository.js";
 
+const FUTURE_DATE = new Date(Date.now() + 7 * 86_400_000).toISOString().slice(0, 10);
+
 /**
  * Deterministic Mumbai corridor route matrix provider so matching tests verify
  * exact corridor ratios, stop ordering, capacity, waiting & detour constraints.
@@ -210,7 +212,7 @@ describe("@aeropool/api deterministic flight-aware passenger matching engine", (
         airportCode: "BOM",
         terminalCode: opts.terminalCode ?? "T2",
         flightNumber: opts.flightNumber,
-        arrivalDate: "2026-12-22",
+        arrivalDate: FUTURE_DATE,
         flightStatus: "SCHEDULED",
         flightProviderMode: "mock",
         arrivalTimeSource: "MANUAL",
@@ -516,7 +518,7 @@ describe("@aeropool/api deterministic flight-aware passenger matching engine", (
 
     const t1 = await h.createTrip(p1.profileId, {
       flightNumber: "AI101",
-      pickupStartIso: "2026-12-22T10:00:00Z",
+      pickupStartIso: `${FUTURE_DATE}T10:00:00Z`,
       maxWaitingMinutes: 30,
       address: "Bandra West, Mumbai",
       lat: 19.06,
@@ -524,7 +526,7 @@ describe("@aeropool/api deterministic flight-aware passenger matching engine", (
     });
     const t2 = await h.createTrip(p2.profileId, {
       flightNumber: "UK945",
-      pickupStartIso: "2026-12-22T10:05:00Z",
+      pickupStartIso: `${FUTURE_DATE}T10:05:00Z`,
       maxWaitingMinutes: 30,
       address: "Worli, Mumbai",
       lat: 19.018,
@@ -532,7 +534,7 @@ describe("@aeropool/api deterministic flight-aware passenger matching engine", (
     });
     const t3 = await h.createTrip(p3.profileId, {
       flightNumber: "6E501",
-      pickupStartIso: "2026-12-22T10:05:00Z",
+      pickupStartIso: `${FUTURE_DATE}T10:05:00Z`,
       maxWaitingMinutes: 30,
       address: "Lower Parel, Mumbai",
       lat: 18.998,

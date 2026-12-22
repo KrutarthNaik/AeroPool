@@ -31,7 +31,7 @@ const EnvSchema = z.object({
   MAPS_PROVIDER_MODE: z.enum(["mock", "live"]).default("mock"),
   FLIGHT_PROVIDER_MODE: z.enum(["mock", "sandbox", "live"]).default("mock"),
   PAYMENT_PROVIDER_MODE: z.enum(["mock", "sandbox", "live"]).default("mock"),
-  NOTIFICATIONS_PROVIDER_MODE: z.enum(["mock", "live"]).default("mock"),
+  NOTIFICATIONS_PROVIDER_MODE: z.enum(["mock", "live"]).optional(),
 
   CLERK_PUBLISHABLE_KEY: z.string().optional(),
   CLERK_SECRET_KEY: z.string().optional(),
@@ -40,6 +40,11 @@ const EnvSchema = z.object({
   // OneSignal or Firebase FCM Push Notifications
   ONESIGNAL_APP_ID: z.string().optional(),
   ONESIGNAL_REST_API_KEY: z.string().optional(),
+  ONESIGNAL_IDENTITY_VERIFICATION_ENABLED: z
+    .enum(["true", "false"])
+    .default("false")
+    .transform((v) => v === "true"),
+  ONESIGNAL_JWT_SECRET: z.string().optional(),
   FCM_PROJECT_ID: z.string().optional(),
   FCM_ACCESS_TOKEN: z.string().optional(),
   GPS_STALE_THRESHOLD_SECONDS: z.coerce.number().int().min(10).max(600).default(45),
@@ -129,8 +134,12 @@ export interface BookingPricingConfig {
   rateCards: Record<VehicleCategory, OperatorRateCardPaise>;
 }
 
-export type AppEnv = Omit<z.infer<typeof EnvSchema>, "AUTH_PROVIDER_MODE"> & {
+export type AppEnv = Omit<
+  z.infer<typeof EnvSchema>,
+  "AUTH_PROVIDER_MODE" | "NOTIFICATIONS_PROVIDER_MODE"
+> & {
   AUTH_PROVIDER_MODE: "mock" | "live";
+  NOTIFICATIONS_PROVIDER_MODE: "mock" | "live";
   corsOrigins: string[];
   provisionedAdminEmails: string[];
   provisionedAdminPhones: string[];
@@ -237,18 +246,22 @@ export function loadEnv(source: Record<string, string | undefined> = process.env
     "CLERK_SECRET_KEY",
   ]);
 
-  if (parsed.NOTIFICATIONS_PROVIDER_MODE === "live") {
-    const hasOneSignal =
-      !isPlaceholderSecret(source.ONESIGNAL_APP_ID) &&
-      !isPlaceholderSecret(source.ONESIGNAL_REST_API_KEY);
-    const hasFcm =
-      !isPlaceholderSecret(source.FCM_PROJECT_ID) &&
-      !isPlaceholderSecret(source.FCM_ACCESS_TOKEN);
-    if (!hasOneSignal && !hasFcm) {
-      throw new Error(
-        'Invalid configuration: NOTIFICATIONS_PROVIDER_MODE is "live" but neither Firebase FCM (FCM_PROJECT_ID, FCM_ACCESS_TOKEN) nor OneSignal (ONESIGNAL_APP_ID, ONESIGNAL_REST_API_KEY) credentials are configured.',
-      );
-    }
+  const hasOneSignalKeys =
+    !isPlaceholderSecret(source.ONESIGNAL_APP_ID) &&
+    !isPlaceholderSecret(source.ONESIGNAL_REST_API_KEY);
+  const hasFcmKeys =
+    !isPlaceholderSecret(source.FCM_PROJECT_ID) &&
+    !isPlaceholderSecret(source.FCM_ACCESS_TOKEN);
+  const hasLivePushKeys = hasOneSignalKeys || hasFcmKeys;
+
+  const notificationsProviderMode: "mock" | "live" =
+    parsed.NOTIFICATIONS_PROVIDER_MODE ??
+    (parsed.NODE_ENV !== "test" && hasLivePushKeys ? "live" : "mock");
+
+  if (notificationsProviderMode === "live" && !hasLivePushKeys) {
+    console.warn(
+      '[AeroPool env] NOTIFICATIONS_PROVIDER_MODE is "live" but neither OneSignal (ONESIGNAL_APP_ID, ONESIGNAL_REST_API_KEY) nor Firebase FCM credentials are configured. Push delivery will degrade safely to SKIPPED_UNCONFIGURED.',
+    );
   }
 
   assertRequiredKeys(source, "MAPS_PROVIDER_MODE", parsed.MAPS_PROVIDER_MODE, [
@@ -339,6 +352,7 @@ export function loadEnv(source: Record<string, string | undefined> = process.env
   return {
     ...parsed,
     AUTH_PROVIDER_MODE: authProviderMode,
+    NOTIFICATIONS_PROVIDER_MODE: notificationsProviderMode,
     corsOrigins,
     provisionedAdminEmails,
     provisionedAdminPhones,
@@ -347,7 +361,7 @@ export function loadEnv(source: Record<string, string | undefined> = process.env
       maps: parsed.MAPS_PROVIDER_MODE,
       flights: parsed.FLIGHT_PROVIDER_MODE,
       razorpay: parsed.PAYMENT_PROVIDER_MODE,
-      notifications: parsed.NOTIFICATIONS_PROVIDER_MODE,
+      notifications: notificationsProviderMode,
     },
     matchingConfig: {
       weights: matchingWeights,

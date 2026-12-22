@@ -8,6 +8,7 @@ const STATIC_ASSETS = ["/offline", "/icons/icon.svg", "/icons/icon-192.png", "/i
 
 const BYPASS_PREFIXES = [
   "/api/",
+  "/push/onesignal/",
   "/passenger",
   "/driver",
   "/admin",

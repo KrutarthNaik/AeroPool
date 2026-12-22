@@ -647,9 +647,12 @@ enum SosAlertStatus {
 
 enum NotificationEventType {
   MATCH_FOUND
+  RIDE_REQUEST
   BOOKING_CONFIRMED
   DRIVER_ARRIVED
   FLIGHT_DELAY
+  RIDE_REMINDER
+  PAYMENT_VERIFIED
   RIDE_CANCELLED
   RIDE_COMPLETED
   SOS_ALERT
@@ -752,6 +755,7 @@ model NotificationLog {
   body           String
   providerMode   String
   deliveryStatus String
+  dedupeKey      String?               @unique
   createdAt      DateTime              @default(now())
 
   @@index([userId, createdAt])

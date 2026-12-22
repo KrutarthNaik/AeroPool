@@ -13,7 +13,9 @@ import {
   type UpiCheckoutConfigDto,
 } from "@aeropool/shared";
 import { AppError } from "../../shared/errors/app-error.js";
+import type { NotificationsService } from "../notifications/notifications.service.js";
 import type { RideBookingsService } from "../rides/bookings.service.js";
+import type { SafetyTrackingService } from "../safety/safety.service.js";
 import type {
   BookingMemberPaymentContext,
   PaymentsRepository,
@@ -147,7 +149,52 @@ export class PaymentsService {
     private readonly gateway: PaymentGateway,
     private readonly config: PaymentsServiceConfig,
     private readonly nowFn: () => Date = () => new Date(),
+    private readonly notificationHooks?: {
+      notificationsService?: NotificationsService;
+      safetyService?: SafetyTrackingService;
+    },
   ) {}
+
+  private notifyPaymentCaptured(
+    passengerProfileId: string,
+    payment: PassengerPaymentDto,
+    bookingConfirmed: boolean,
+  ): void {
+    const notificationsService = this.notificationHooks?.notificationsService;
+    if (!notificationsService) return;
+    void notificationsService
+      .resolvePassengerUserIds([passengerProfileId])
+      .then((payerUserIds) => {
+        if (payerUserIds.length === 0) return;
+        return notificationsService.notifyUsers({
+          userIds: payerUserIds,
+          rideBookingId: payment.rideBookingId,
+          eventType: "PAYMENT_VERIFIED",
+          title: "Payment verified",
+          body: `Your AeroPool payment of ₹${(payment.amountPaise / 100).toFixed(2)} has been verified.`,
+          dedupeKey: `payment_verified:${payment.id}`,
+          url: "/passenger",
+        });
+      })
+      .catch(() => undefined);
+
+    if (bookingConfirmed && this.notificationHooks?.safetyService) {
+      void this.notificationHooks.safetyService
+        .getParticipantUserIds(payment.rideBookingId)
+        .then((userIds) =>
+          notificationsService.notifyUsers({
+            userIds,
+            rideBookingId: payment.rideBookingId,
+            eventType: "BOOKING_CONFIRMED",
+            title: "Shared ride confirmed",
+            body: "All required passenger payments are verified. Your ride is ready for driver dispatch.",
+            dedupeKey: `booking_confirmed:${payment.rideBookingId}`,
+            url: "/passenger",
+          }),
+        )
+        .catch(() => undefined);
+    }
+  }
 
   private buildUpiCheckoutConfig(params: {
     payment: PassengerPaymentDto;
@@ -440,7 +487,7 @@ export class PaymentsService {
         issuedAt: now,
       });
 
-    return this.repository.markPaymentCapturedAndMaybeConfirmBooking({
+    const result = await this.repository.markPaymentCapturedAndMaybeConfirmBooking({
       paymentId: stored.dto.id,
       razorpayPaymentId: gatewayPayment.paymentId,
       paymentMethod: gatewayPayment.method,
@@ -449,6 +496,8 @@ export class PaymentsService {
       receiptSnapshot,
       now,
     });
+    this.notifyPaymentCaptured(stored.passengerProfileId, result.payment, result.bookingConfirmed);
+    return result;
   }
 
   public async verifyPassengerCheckoutPayment(
@@ -884,6 +933,30 @@ export class PaymentsService {
           }),
         );
       }
+    }
+
+    if (this.notificationHooks?.notificationsService && this.notificationHooks.safetyService) {
+      const notificationsService = this.notificationHooks.notificationsService;
+      void this.notificationHooks.safetyService
+        .getParticipantUserIds(params.bookingId)
+        .then((userIds) =>
+          notificationsService.notifyUsers({
+            userIds,
+            rideBookingId: params.bookingId,
+            eventType: "RIDE_CANCELLED",
+            title:
+              updatedBooking.status === "CANCELLED"
+                ? "Shared ride cancelled"
+                : "Booking updated after cancellation",
+            body:
+              refunds.length > 0
+                ? "Your booking cancellation has been processed and eligible refund initiated."
+                : "Your booking cancellation has been processed.",
+            dedupeKey: `booking_cancel_refund:${params.bookingId}:${params.userId}`,
+            url: "/passenger",
+          }),
+        )
+        .catch(() => undefined);
     }
 
     return { booking: updatedBooking, refunds };

@@ -261,6 +261,7 @@ model PassengerTripRequest {
   pickupWindowEnd            DateTime
   matchingPreference         MatchingPreference                     @default(SAME_OR_DIFFERENT_FLIGHT)
   optInPooling               Boolean                                @default(true)
+  womenOnlyPreference        Boolean                                @default(false)
   allowCrossTerminal         Boolean                                @default(false)
   maxCoPassengers            Int                                    @default(3)
   travelProofStatus          TravelProofStatus                      @default(NOT_SUBMITTED)
@@ -414,11 +415,15 @@ model RideBooking {
   createdAt               DateTime          @default(now())
   updatedAt               DateTime          @updatedAt
 
-  members     RideBookingMember[]
-  assignments DriverAssignment[]
-  payments    PassengerPayment[]
-  refunds     PaymentRefund[]
-  settlements DriverSettlement[]
+  members      RideBookingMember[]
+  assignments  DriverAssignment[]
+  payments     PassengerPayment[]
+  refunds      PaymentRefund[]
+  settlements  DriverSettlement[]
+  liveLocation RideLiveLocation?
+  shareLinks   TripShareLink[]
+  sosAlerts    SafetySosAlert[]
+  feedbacks    RideFeedback[]
 
   @@index([status, reservationExpiresAt])
   @@index([airportCode, status, departureMode])
@@ -622,4 +627,133 @@ model PaymentWebhookEvent {
   createdAt    DateTime @default(now())
 
   @@index([eventType, createdAt])
+}
+
+enum SafetyIncidentCategory {
+  NONE
+  UNSAFE_DRIVING
+  HARASSMENT
+  ROUTE_DEVIATION
+  OVERCHARGING
+  VEHICLE_CONDITION
+  OTHER
+}
+
+enum SosAlertStatus {
+  OPEN
+  ACKNOWLEDGED
+  RESOLVED
+}
+
+enum NotificationEventType {
+  MATCH_FOUND
+  BOOKING_CONFIRMED
+  DRIVER_ARRIVED
+  FLIGHT_DELAY
+  RIDE_CANCELLED
+  RIDE_COMPLETED
+  SOS_ALERT
+}
+
+model RideLiveLocation {
+  id                   String    @id @default(cuid())
+  rideBookingId        String    @unique
+  driverProfileId      String
+  latitude             Float
+  longitude            Float
+  heading              Float?
+  speedKmh             Float?
+  accuracyMeters       Float?
+  driverConsentGranted Boolean   @default(true)
+  trackingActive       Boolean   @default(true)
+  estimatedEtaMinutes  Int?
+  lastPingAt           DateTime  @default(now())
+  stoppedAt            DateTime?
+  updatedAt            DateTime  @updatedAt
+
+  rideBooking RideBooking @relation(fields: [rideBookingId], references: [id], onDelete: Cascade)
+
+  @@index([driverProfileId, trackingActive])
+}
+
+model TripShareLink {
+  id              String    @id @default(cuid())
+  rideBookingId   String
+  createdByUserId String
+  tokenHash       String    @unique
+  recipientLabel  String?
+  expiresAt       DateTime
+  revokedAt       DateTime?
+  createdAt       DateTime  @default(now())
+
+  rideBooking RideBooking @relation(fields: [rideBookingId], references: [id], onDelete: Cascade)
+
+  @@index([rideBookingId, expiresAt])
+}
+
+model SafetySosAlert {
+  id                             String         @id @default(cuid())
+  rideBookingId                  String?
+  reporterUserId                 String
+  reporterRole                   String
+  latitude                       Float?
+  longitude                      Float?
+  notes                          String
+  trustedContactShared           Boolean        @default(false)
+  emergencyServicesAutoContacted Boolean        @default(false)
+  status                         SosAlertStatus @default(OPEN)
+  resolvedById                   String?
+  resolvedAt                     DateTime?
+  createdAt                      DateTime       @default(now())
+  updatedAt                      DateTime       @updatedAt
+
+  rideBooking RideBooking? @relation(fields: [rideBookingId], references: [id], onDelete: SetNull)
+
+  @@index([status, createdAt])
+  @@index([rideBookingId])
+}
+
+model RideFeedback {
+  id             String                 @id @default(cuid())
+  rideBookingId  String
+  raterUserId    String
+  targetUserId   String
+  rating         Int
+  safetyCategory SafetyIncidentCategory @default(NONE)
+  comment        String?
+  createdAt      DateTime               @default(now())
+
+  rideBooking RideBooking @relation(fields: [rideBookingId], references: [id], onDelete: Cascade)
+
+  @@unique([rideBookingId, raterUserId, targetUserId])
+  @@index([rideBookingId])
+  @@index([safetyCategory])
+}
+
+model NotificationDeviceToken {
+  id        String    @id @default(cuid())
+  userId    String
+  provider  String    @default("FCM")
+  token     String    @unique
+  platform  String    @default("WEB")
+  revokedAt DateTime?
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+
+  @@index([userId, provider])
+}
+
+model NotificationLog {
+  id             String                @id @default(cuid())
+  userId         String
+  rideBookingId  String?
+  eventType      NotificationEventType
+  title          String
+  body           String
+  providerMode   String
+  deliveryStatus String
+  createdAt      DateTime              @default(now())
+
+  @@index([userId, createdAt])
+  @@index([rideBookingId])
 }

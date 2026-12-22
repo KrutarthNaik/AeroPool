@@ -37,9 +37,12 @@ const EnvSchema = z.object({
   CLERK_SECRET_KEY: z.string().optional(),
   CLERK_JWT_KEY: z.string().optional(),
 
-  // OneSignal Web Push Notifications (planned integration)
+  // OneSignal or Firebase FCM Push Notifications
   ONESIGNAL_APP_ID: z.string().optional(),
   ONESIGNAL_REST_API_KEY: z.string().optional(),
+  FCM_PROJECT_ID: z.string().optional(),
+  FCM_ACCESS_TOKEN: z.string().optional(),
+  GPS_STALE_THRESHOLD_SECONDS: z.coerce.number().int().min(10).max(600).default(45),
 
   // Geoapify (server-side API key; never expose via NEXT_PUBLIC_*)
   GEOAPIFY_API_KEY: z.string().optional(),
@@ -234,10 +237,19 @@ export function loadEnv(source: Record<string, string | undefined> = process.env
     "CLERK_SECRET_KEY",
   ]);
 
-  assertRequiredKeys(source, "NOTIFICATIONS_PROVIDER_MODE", parsed.NOTIFICATIONS_PROVIDER_MODE, [
-    "ONESIGNAL_APP_ID",
-    "ONESIGNAL_REST_API_KEY",
-  ]);
+  if (parsed.NOTIFICATIONS_PROVIDER_MODE === "live") {
+    const hasOneSignal =
+      !isPlaceholderSecret(source.ONESIGNAL_APP_ID) &&
+      !isPlaceholderSecret(source.ONESIGNAL_REST_API_KEY);
+    const hasFcm =
+      !isPlaceholderSecret(source.FCM_PROJECT_ID) &&
+      !isPlaceholderSecret(source.FCM_ACCESS_TOKEN);
+    if (!hasOneSignal && !hasFcm) {
+      throw new Error(
+        'Invalid configuration: NOTIFICATIONS_PROVIDER_MODE is "live" but neither Firebase FCM (FCM_PROJECT_ID, FCM_ACCESS_TOKEN) nor OneSignal (ONESIGNAL_APP_ID, ONESIGNAL_REST_API_KEY) credentials are configured.',
+      );
+    }
+  }
 
   assertRequiredKeys(source, "MAPS_PROVIDER_MODE", parsed.MAPS_PROVIDER_MODE, [
     "GEOAPIFY_API_KEY",

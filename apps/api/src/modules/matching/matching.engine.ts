@@ -314,6 +314,15 @@ export class MatchingEngine {
       }
     }
 
+    const anyWomenOnly = trips.some((t) => Boolean(t.womenOnlyPreference));
+    if (anyWomenOnly && trips.some((t) => !t.womenOnlyPreference)) {
+      throw new AppError(
+        "Women-only sharing preference cannot be mixed with standard pooling requests.",
+        409,
+        "WOMEN_ONLY_PREFERENCE_MISMATCH",
+      );
+    }
+
     const origin = getTerminalCoords(requester.terminalCode);
     const matrixPoints: CoordinatePoint[] = [
       origin,
@@ -405,7 +414,10 @@ export class MatchingEngine {
       if (groupTrips.length - 1 > trip.maxCoPassengers) return null;
     }
 
-    // 2. Bidirectional same-flight preference check
+    // 2. Bidirectional women-only & same-flight preference checks
+    const anyWomenOnly = groupTrips.some((t) => Boolean(t.womenOnlyPreference));
+    if (anyWomenOnly && groupTrips.some((t) => !t.womenOnlyPreference)) return null;
+
     const distinctFlights = new Set(groupTrips.map(flightKey));
     const anySameFlightOnly = groupTrips.some(
       (t) => t.matchingPreference === "SAME_FLIGHT_ONLY",

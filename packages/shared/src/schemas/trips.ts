@@ -202,6 +202,7 @@ export const CreateTripRequestSchema = z
       .enum(MATCHING_PREFERENCES)
       .default("SAME_OR_DIFFERENT_FLIGHT"),
     optInPooling: z.boolean().optional().default(true),
+    womenOnlyPreference: z.boolean().optional().default(false),
     allowCrossTerminal: z.boolean().optional().default(false),
     maxCoPassengers: z.coerce.number().int().min(1).max(5).optional().default(3),
     boardingPassConsent: z.boolean().optional().default(false),
@@ -256,6 +257,7 @@ export const UpdateTripRequestSchema = z
     maxAdditionalTravelMinutes: z.coerce.number().int().min(5).max(120).optional(),
     matchingPreference: z.enum(MATCHING_PREFERENCES).optional(),
     optInPooling: z.boolean().optional(),
+    womenOnlyPreference: z.boolean().optional(),
     allowCrossTerminal: z.boolean().optional(),
     maxCoPassengers: z.coerce.number().int().min(1).max(5).optional(),
     boardingPassConsent: z.boolean().optional(),
@@ -404,6 +406,7 @@ export interface PassengerTripDto {
   pickupWindowEnd: string;
   matchingPreference: MatchingPreference;
   optInPooling: boolean;
+  womenOnlyPreference: boolean;
   allowCrossTerminal: boolean;
   maxCoPassengers: number;
   travelProofStatus: TravelProofStatus;

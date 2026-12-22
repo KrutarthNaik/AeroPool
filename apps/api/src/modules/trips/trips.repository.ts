@@ -66,6 +66,7 @@ export interface CreateTripData {
   pickupWindowEnd: Date;
   matchingPreference: MatchingPreference;
   optInPooling?: boolean;
+  womenOnlyPreference?: boolean;
   allowCrossTerminal?: boolean;
   maxCoPassengers?: number;
   travelProofStatus: TravelProofStatus;
@@ -100,6 +101,7 @@ export interface UpdateTripData {
   pickupWindowEnd?: Date;
   matchingPreference?: MatchingPreference;
   optInPooling?: boolean;
+  womenOnlyPreference?: boolean;
   allowCrossTerminal?: boolean;
   maxCoPassengers?: number;
   travelProofStatus?: TravelProofStatus;
@@ -149,6 +151,7 @@ function mapRowToDto(row: {
   pickupWindowEnd: Date;
   matchingPreference: string;
   optInPooling: boolean;
+  womenOnlyPreference: boolean;
   allowCrossTerminal: boolean;
   maxCoPassengers: number;
   travelProofStatus: string;
@@ -190,6 +193,7 @@ function mapRowToDto(row: {
     pickupWindowEnd: row.pickupWindowEnd.toISOString(),
     matchingPreference: row.matchingPreference as MatchingPreference,
     optInPooling: row.optInPooling,
+    womenOnlyPreference: row.womenOnlyPreference,
     allowCrossTerminal: row.allowCrossTerminal,
     maxCoPassengers: row.maxCoPassengers,
     travelProofStatus: row.travelProofStatus as TravelProofStatus,
@@ -347,6 +351,7 @@ interface StoredInMemoryTrip {
   pickupWindowEnd: Date;
   matchingPreference: MatchingPreference;
   optInPooling: boolean;
+  womenOnlyPreference: boolean;
   allowCrossTerminal: boolean;
   maxCoPassengers: number;
   travelProofStatus: TravelProofStatus;
@@ -398,6 +403,7 @@ export class InMemoryTripsRepository implements TripsRepository {
       status: "UNMATCHED",
       ...data,
       optInPooling: data.optInPooling ?? true,
+      womenOnlyPreference: data.womenOnlyPreference ?? false,
       allowCrossTerminal: data.allowCrossTerminal ?? false,
       maxCoPassengers: data.maxCoPassengers ?? 3,
       cancelledAt: null,

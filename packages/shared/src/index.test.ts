@@ -7,9 +7,12 @@ import {
   CreatePaymentOrderSchema,
   CreateTripRequestSchema,
   DEFAULT_MATCHING_WEIGHTS,
+  DriverLocationPingSchema,
   E164PhoneSchema,
   extractGeneralDestinationArea,
   FlightLookupQuerySchema,
+  maskPersonName,
+  maskPhoneNumber,
   MatchingWeightsSchema,
   MUMBAI_AIRPORT,
   RegisterDriverSchema,
@@ -18,6 +21,7 @@ import {
   ReviewVerificationSchema,
   RouteMatrixRequestSchema,
   SUPPORTED_AIRPORTS,
+  TriggerSosAlertSchema,
   UpdateDriverRouteAccountSchema,
   UpdatePassengerVerificationSchema,
   VERIFICATION_STATUSES,
@@ -267,5 +271,40 @@ describe("@aeropool/shared constants and schemas", () => {
         approved: true,
       }),
     );
+  });
+
+  it("validates live GPS consent, SOS schema, and masks personal contact info", () => {
+    assert.throws(() =>
+      DriverLocationPingSchema.parse({
+        latitude: 19.097,
+        longitude: 72.874,
+        consentGranted: false,
+      }),
+    );
+    const ping = DriverLocationPingSchema.parse({
+      latitude: 19.097,
+      longitude: 72.874,
+      consentGranted: true,
+      speedKmh: 28,
+    });
+    assert.equal(ping.consentGranted, true);
+
+    assert.throws(() =>
+      DriverLocationPingSchema.parse({
+        latitude: 28.6139,
+        longitude: 77.209,
+        consentGranted: true,
+      }),
+    );
+
+    const sos = TriggerSosAlertSchema.parse({
+      notes: "Cab deviated from Western Express Highway",
+      trustedContactShared: true,
+    });
+    assert.equal(sos.trustedContactShared, true);
+
+    assert.equal(maskPersonName("Asha Mehta"), "Asha M.");
+    assert.equal(maskPersonName("Rohan"), "Rohan");
+    assert.equal(maskPhoneNumber("+919876543210"), "+91******3210");
   });
 });

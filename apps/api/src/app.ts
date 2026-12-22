@@ -32,6 +32,14 @@ import {
   type MatchingRepository,
 } from "./modules/matching/matching.repository.js";
 import { createPassengerMatchesRouter } from "./modules/matching/matching.routes.js";
+import {
+  createPushProvider,
+  createNotificationsRouter,
+  NotificationsService,
+  PrismaNotificationsRepository,
+  type NotificationsRepository,
+  type PushProvider,
+} from "./modules/notifications/notifications.service.js";
 import { createPassengerRouter } from "./modules/passenger/passenger.routes.js";
 import {
   PrismaPaymentsRepository,
@@ -48,6 +56,13 @@ import { createPassengerBookingsRouter } from "./modules/rides/bookings.routes.j
 import { RideBookingsService } from "./modules/rides/bookings.service.js";
 import { createMapsProvider, type MapsProvider } from "./modules/routing/maps.adapter.js";
 import { createMapsRouter } from "./modules/routing/maps.routes.js";
+import {
+  PrismaSafetyRepository,
+  type SafetyRepository,
+} from "./modules/safety/safety.repository.js";
+import { createSafetyRouter } from "./modules/safety/safety.routes.js";
+import { SafetyTrackingService } from "./modules/safety/safety.service.js";
+import { RealtimeHub } from "./realtime/socket.js";
 import {
   PrismaTripsRepository,
   type TripsRepository,
@@ -67,6 +82,10 @@ export interface AppDependencies {
   dispatchRepository?: DriverDispatchRepository;
   paymentsRepository?: PaymentsRepository;
   paymentGateway?: PaymentGateway;
+  safetyRepository?: SafetyRepository;
+  notificationsRepository?: NotificationsRepository;
+  pushProvider?: PushProvider;
+  realtimeHub?: RealtimeHub;
   allowMockRouteSettlement?: boolean;
   flightProvider?: FlightDataProvider;
   mapsProvider?: MapsProvider;
@@ -83,6 +102,22 @@ export function createApp(env: AppEnv, deps: AppDependencies = {}): Express {
   const dispatchRepository = deps.dispatchRepository ?? new PrismaDriverDispatchRepository(prisma);
   const paymentsRepository = deps.paymentsRepository ?? new PrismaPaymentsRepository(prisma);
   const paymentGateway = deps.paymentGateway ?? createPaymentGateway(env);
+  const safetyRepository = deps.safetyRepository ?? new PrismaSafetyRepository(prisma);
+  const notificationsRepository =
+    deps.notificationsRepository ?? new PrismaNotificationsRepository(prisma);
+  const pushProvider = deps.pushProvider ?? createPushProvider(env);
+  const realtimeHub = deps.realtimeHub ?? new RealtimeHub();
+  const notificationsService = new NotificationsService(
+    notificationsRepository,
+    pushProvider,
+    realtimeHub,
+  );
+  const safetyService = new SafetyTrackingService(
+    safetyRepository,
+    realtimeHub,
+    notificationsService,
+    env.GPS_STALE_THRESHOLD_SECONDS,
+  );
   const budgetStore = deps.apiUsageBudgetStore ?? new PrismaApiUsageBudgetStore(prisma);
   const flightProvider = deps.flightProvider ?? createFlightDataProvider(env, budgetStore);
   const mapsProvider = deps.mapsProvider ?? createMapsProvider(env);
@@ -161,8 +196,24 @@ export function createApp(env: AppEnv, deps: AppDependencies = {}): Express {
     });
   }
 
+  app.locals.realtimeHub = realtimeHub;
+  app.locals.socketDeps = {
+    corsOrigins: env.corsOrigins,
+    authRepository,
+    identityResolver,
+    safetyService,
+  };
+
   app.use("/api/v1", createHealthRouter(env, deps.dbHealthCheck));
   app.use("/api/v1/auth", createAuthRouter(authRepository, identityResolver, env));
+  app.use(
+    "/api/v1/notifications",
+    createNotificationsRouter(authRepository, identityResolver, notificationsService),
+  );
+  app.use(
+    "/api/v1/safety",
+    createSafetyRouter(authRepository, identityResolver, safetyService),
+  );
   app.use(
     "/api/v1/flights",
     createFlightsRouter(authRepository, identityResolver, flightProvider, env),
@@ -214,13 +265,33 @@ export function createApp(env: AppEnv, deps: AppDependencies = {}): Express {
     ),
   );
   app.use("/api/v1/passenger", createPassengerRouter(authRepository, identityResolver));
+  const enableRealtimeHooks =
+    Boolean(deps.safetyRepository) || env.NODE_ENV !== "test";
   app.use(
     "/api/v1/driver",
-    createDriverRouter(authRepository, identityResolver, dispatchRepository, dispatchService),
+    createDriverRouter(
+      authRepository,
+      identityResolver,
+      dispatchRepository,
+      dispatchService,
+      enableRealtimeHooks
+        ? {
+            realtimeHub,
+            safetyService,
+            notificationsService,
+          }
+        : undefined,
+    ),
   );
   app.use(
     "/api/v1/admin",
-    createAdminRouter(authRepository, identityResolver, dispatchService, paymentsService),
+    createAdminRouter(
+      authRepository,
+      identityResolver,
+      dispatchService,
+      paymentsService,
+      safetyService,
+    ),
   );
 
   app.use(notFoundHandler);

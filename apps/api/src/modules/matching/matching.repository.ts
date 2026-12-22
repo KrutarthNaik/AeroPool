@@ -42,6 +42,7 @@ export interface EligibleMatchingTrip {
   luggageSize: LuggageSize;
   matchingPreference: MatchingPreference;
   optInPooling: boolean;
+  womenOnlyPreference?: boolean;
   allowCrossTerminal: boolean;
   maxCoPassengers: number;
   verificationStatus: VerificationStatus;
@@ -278,6 +279,7 @@ function mapPrismaTrip(row: {
   luggageSize: string;
   matchingPreference: string;
   optInPooling: boolean;
+  womenOnlyPreference?: boolean;
   allowCrossTerminal: boolean;
   maxCoPassengers: number;
   passengerProfile: {
@@ -309,6 +311,7 @@ function mapPrismaTrip(row: {
     luggageSize: row.luggageSize as LuggageSize,
     matchingPreference: row.matchingPreference as MatchingPreference,
     optInPooling: row.optInPooling,
+    womenOnlyPreference: Boolean((row as { womenOnlyPreference?: boolean }).womenOnlyPreference),
     allowCrossTerminal: row.allowCrossTerminal,
     maxCoPassengers: row.maxCoPassengers,
     verificationStatus: (row.passengerProfile.verification?.status ??
@@ -831,6 +834,7 @@ export class InMemoryMatchingRepository implements MatchingRepository {
       luggageSize: trip.luggageSize,
       matchingPreference: trip.matchingPreference,
       optInPooling: trip.optInPooling,
+      womenOnlyPreference: trip.womenOnlyPreference,
       allowCrossTerminal: trip.allowCrossTerminal,
       maxCoPassengers: trip.maxCoPassengers,
       verificationStatus: profile.verification.status,
@@ -890,6 +894,7 @@ export class InMemoryMatchingRepository implements MatchingRepository {
       if (trip.airportCode !== requester.airportCode) continue;
       if (trip.passengerProfileId === requester.passengerProfileId) continue;
       if (!trip.optInPooling) continue;
+      if (Boolean(requester.womenOnlyPreference) !== Boolean(trip.womenOnlyPreference)) continue;
       if (trip.verificationStatus !== "VERIFIED" || !trip.userIsActive) continue;
       if (this.hasActiveAllocation(trip.id)) continue;
 

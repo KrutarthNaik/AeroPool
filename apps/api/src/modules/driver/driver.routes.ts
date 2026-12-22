@@ -12,6 +12,9 @@ import { Router } from "express";
 import { AppError } from "../../shared/errors/app-error.js";
 import { createAuthMiddleware } from "../../shared/middleware/auth.middleware.js";
 import { parseBody } from "../../shared/utils/validate.js";
+import type { RealtimeHub } from "../../realtime/socket.js";
+import type { NotificationsService } from "../notifications/notifications.service.js";
+import type { SafetyTrackingService } from "../safety/safety.service.js";
 import type { AuthRepository } from "../auth/auth.repository.js";
 import type { AuthIdentityResolver } from "../auth/clerk-verifier.js";
 import type { DriverDispatchRepository } from "./dispatch.repository.js";
@@ -22,6 +25,11 @@ export function createDriverRouter(
   resolver: AuthIdentityResolver,
   dispatchRepository?: DriverDispatchRepository,
   dispatchService?: DriverDispatchService,
+  realtimeHooks?: {
+    realtimeHub?: RealtimeHub;
+    safetyService?: SafetyTrackingService;
+    notificationsService?: NotificationsService;
+  },
 ): Router {
   const router = Router();
   const { requireAuth, requireRole } = createAuthMiddleware(repository, resolver);
@@ -154,6 +162,23 @@ export function createDriverRouter(
       if (!assignmentId) throw new AppError("Assignment ID is required.", 400, "VALIDATION_ERROR");
       const profileId = await requireDriverProfileId(req.aeroAuth!.user.id);
       const assignment = await dispatchRepository!.startPickup(assignmentId, profileId);
+      realtimeHooks?.realtimeHub?.emitRideStatus(assignment.rideBookingId, {
+        bookingId: assignment.rideBookingId,
+        status: assignment.bookingStatus,
+        event: "DRIVER_ARRIVED",
+      });
+      if (realtimeHooks?.safetyService && realtimeHooks?.notificationsService) {
+        const userIds = await realtimeHooks.safetyService.getParticipantUserIds(
+          assignment.rideBookingId,
+        );
+        await realtimeHooks.notificationsService.notifyUsers({
+          userIds,
+          rideBookingId: assignment.rideBookingId,
+          eventType: "DRIVER_ARRIVED",
+          title: `Cab arriving at BOM ${assignment.pickupTerminal}`,
+          body: `${assignment.vehicleLabel} is heading to the terminal pickup zone. Keep your boarding OTP ready.`,
+        });
+      }
       res.status(200).json({ success: true, assignment });
     } catch (error) {
       next(error);
@@ -172,6 +197,11 @@ export function createDriverRouter(
         data.bookingMemberId,
         data.otp,
       );
+      realtimeHooks?.realtimeHub?.emitRideStatus(assignment.rideBookingId, {
+        bookingId: assignment.rideBookingId,
+        status: assignment.bookingStatus,
+        event: "PASSENGER_BOARDED",
+      });
       res.status(200).json({ success: true, assignment });
     } catch (error) {
       next(error);
@@ -184,6 +214,11 @@ export function createDriverRouter(
       if (!assignmentId) throw new AppError("Assignment ID is required.", 400, "VALIDATION_ERROR");
       const profileId = await requireDriverProfileId(req.aeroAuth!.user.id);
       const assignment = await dispatchRepository!.startTrip(assignmentId, profileId);
+      realtimeHooks?.realtimeHub?.emitRideStatus(assignment.rideBookingId, {
+        bookingId: assignment.rideBookingId,
+        status: assignment.bookingStatus,
+        event: "TRIP_STARTED",
+      });
       res.status(200).json({ success: true, assignment });
     } catch (error) {
       next(error);
@@ -201,6 +236,29 @@ export function createDriverRouter(
         profileId,
         data.bookingMemberId,
       );
+      realtimeHooks?.realtimeHub?.emitRideStatus(assignment.rideBookingId, {
+        bookingId: assignment.rideBookingId,
+        status: assignment.bookingStatus,
+        event: assignment.bookingStatus === "COMPLETED" ? "RIDE_COMPLETED" : "PASSENGER_DROPPED_OFF",
+      });
+      if (assignment.bookingStatus === "COMPLETED") {
+        await realtimeHooks?.safetyService?.stopTrackingForRide(
+          assignment.rideBookingId,
+          "RIDE_COMPLETED",
+        );
+        if (realtimeHooks?.safetyService && realtimeHooks?.notificationsService) {
+          const userIds = await realtimeHooks.safetyService.getParticipantUserIds(
+            assignment.rideBookingId,
+          );
+          await realtimeHooks.notificationsService.notifyUsers({
+            userIds,
+            rideBookingId: assignment.rideBookingId,
+            eventType: "RIDE_COMPLETED",
+            title: "Ride completed safely",
+            body: "Live GPS sharing has automatically stopped. Rate your ride or report any safety issue.",
+          });
+        }
+      }
       res.status(200).json({ success: true, assignment });
     } catch (error) {
       next(error);
@@ -221,6 +279,23 @@ export function createDriverRouter(
         profileId,
         data.reason,
       );
+      realtimeHooks?.realtimeHub?.emitRideStatus(result.assignment.rideBookingId, {
+        bookingId: result.assignment.rideBookingId,
+        status: result.assignment.bookingStatus,
+        event: "DRIVER_CANCELLED",
+      });
+      if (realtimeHooks?.safetyService && realtimeHooks?.notificationsService) {
+        const userIds = await realtimeHooks.safetyService.getParticipantUserIds(
+          result.assignment.rideBookingId,
+        );
+        await realtimeHooks.notificationsService.notifyUsers({
+          userIds,
+          rideBookingId: result.assignment.rideBookingId,
+          eventType: "RIDE_CANCELLED",
+          title: "Driver cancelled — reassigning cab",
+          body: "Your ride is being automatically reassigned to another verified partner driver.",
+        });
+      }
       res.status(200).json({ success: true, ...result });
     } catch (error) {
       next(error);

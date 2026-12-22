@@ -2,6 +2,7 @@ import {
   AdminInitiateRefundSchema,
   ReviewVerificationSchema,
   UpdateDriverRouteAccountSchema,
+  UpdateSosAlertStatusSchema,
 } from "@aeropool/shared";
 import { Router } from "express";
 import { AppError } from "../../shared/errors/app-error.js";
@@ -11,12 +12,14 @@ import type { AuthRepository } from "../auth/auth.repository.js";
 import type { AuthIdentityResolver } from "../auth/clerk-verifier.js";
 import type { DriverDispatchService } from "../driver/dispatch.service.js";
 import type { PaymentsService } from "../payments/payments.service.js";
+import type { SafetyTrackingService } from "../safety/safety.service.js";
 
 export function createAdminRouter(
   repository: AuthRepository,
   resolver: AuthIdentityResolver,
   dispatchService?: DriverDispatchService,
   paymentsService?: PaymentsService,
+  safetyService?: SafetyTrackingService,
 ): Router {
   const router = Router();
   const { requireAuth, requireRole } = createAuthMiddleware(repository, resolver);
@@ -180,6 +183,39 @@ export function createAdminRouter(
         razorpayAccountId: data.razorpayAccountId,
         approved: data.approved,
       });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.get("/safety/overview", async (_req, res, next) => {
+    try {
+      if (!safetyService) {
+        throw new AppError("Safety service unavailable.", 503, "SERVICE_UNAVAILABLE");
+      }
+      const overview = await safetyService.getAdminSafetyOverview();
+      res.status(200).json(overview);
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.patch("/safety/sos/:alertId", async (req, res, next) => {
+    try {
+      if (!safetyService) {
+        throw new AppError("Safety service unavailable.", 503, "SERVICE_UNAVAILABLE");
+      }
+      const alertId = req.params.alertId;
+      if (typeof alertId !== "string" || !alertId) {
+        throw new AppError("Alert ID is required.", 400, "VALIDATION_ERROR");
+      }
+      const data = parseBody(UpdateSosAlertStatusSchema, req.body);
+      const alert = await safetyService.updateSosAlertStatus(
+        alertId,
+        data.status,
+        req.aeroAuth!.user.id,
+      );
+      res.status(200).json({ success: true, alert });
     } catch (error) {
       next(error);
     }

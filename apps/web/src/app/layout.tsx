@@ -1,6 +1,7 @@
 import { ClerkProvider } from "@clerk/nextjs";
 import type { Metadata, Viewport } from "next";
 import { Navbar } from "@/components/layout/navbar";
+import { PwaManager } from "@/components/pwa/pwa-manager";
 import { clerkAppearance } from "@/lib/clerk-appearance";
 import "./globals.css";
 
@@ -32,6 +33,7 @@ export default function RootLayout({
       <body className="min-h-screen font-sans">
         <ClerkProvider appearance={clerkAppearance}>
           <Navbar />
+          <PwaManager />
           {children}
         </ClerkProvider>
       </body>

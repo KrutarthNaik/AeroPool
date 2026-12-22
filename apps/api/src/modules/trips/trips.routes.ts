@@ -144,6 +144,7 @@ export function createPassengerTripsRouter(
         pickupWindowEnd,
         matchingPreference: data.matchingPreference,
         optInPooling: data.optInPooling,
+        womenOnlyPreference: data.womenOnlyPreference,
         allowCrossTerminal: data.allowCrossTerminal,
         maxCoPassengers: data.maxCoPassengers,
         travelProofStatus: hasTravelProof ? "CONSENT_RECORDED" : "NOT_SUBMITTED",
@@ -219,6 +220,9 @@ export function createPassengerTripsRouter(
           : {}),
         ...(data.matchingPreference ? { matchingPreference: data.matchingPreference } : {}),
         ...(data.optInPooling !== undefined ? { optInPooling: data.optInPooling } : {}),
+        ...(data.womenOnlyPreference !== undefined
+          ? { womenOnlyPreference: data.womenOnlyPreference }
+          : {}),
         ...(data.allowCrossTerminal !== undefined
           ? { allowCrossTerminal: data.allowCrossTerminal }
           : {}),

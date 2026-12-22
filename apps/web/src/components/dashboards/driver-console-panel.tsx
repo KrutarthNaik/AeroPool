@@ -30,6 +30,7 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { DriverLiveGpsControl } from "@/components/dashboards/driver-live-gps-control";
 import { apiFetch } from "@/lib/api-client";
 
 function formatIst(iso: string | null): string {
@@ -358,6 +359,10 @@ export function DriverConsolePanel({
             <CardDescription>{active.pickupInstructions}</CardDescription>
           </CardHeader>
           <CardContent className="space-y-4 text-xs">
+            <DriverLiveGpsControl
+              bookingId={active.rideBookingId}
+              bookingStatus={active.bookingStatus}
+            />
             <div className="flex flex-wrap gap-2">
               {active.bookingStatus === "DRIVER_ASSIGNED" && (
                 <Button

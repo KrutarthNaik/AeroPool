@@ -105,6 +105,7 @@ export function PassengerTripsManager({
     "SAME_OR_DIFFERENT_FLIGHT",
   );
   const [optInPooling, setOptInPooling] = useState(true);
+  const [womenOnlyPreference, setWomenOnlyPreference] = useState(false);
   const [allowCrossTerminal, setAllowCrossTerminal] = useState(false);
   const [maxCoPassengers, setMaxCoPassengers] = useState("3");
 
@@ -415,6 +416,7 @@ export function PassengerTripsManager({
               maxAdditionalTravelMinutes: Number(maxAdditionalTravelMinutes),
               matchingPreference,
               optInPooling,
+              womenOnlyPreference,
               allowCrossTerminal,
               maxCoPassengers: Number(maxCoPassengers),
               boardingPassConsent: boardingPassConsent && boardingPassRef ? true : undefined,
@@ -450,6 +452,7 @@ export function PassengerTripsManager({
               maxAdditionalTravelMinutes: Number(maxAdditionalTravelMinutes),
               matchingPreference,
               optInPooling,
+              womenOnlyPreference,
               allowCrossTerminal,
               maxCoPassengers: Number(maxCoPassengers),
               boardingPassConsent,
@@ -881,6 +884,14 @@ export function PassengerTripsManager({
                     onChange={(e) => setOptInPooling(e.target.checked)}
                   />
                   Opt in to shared cab pooling
+                </label>
+                <label className="flex items-center gap-2 text-muted-foreground">
+                  <input
+                    type="checkbox"
+                    checked={womenOnlyPreference}
+                    onChange={(e) => setWomenOnlyPreference(e.target.checked)}
+                  />
+                  Women-only sharing preference
                 </label>
                 <label className="flex items-center gap-2 text-muted-foreground">
                   <input

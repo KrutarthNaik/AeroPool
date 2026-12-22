@@ -69,6 +69,7 @@ function loadRazorpayCheckoutScript(): Promise<boolean> {
     document.body.appendChild(script);
   });
 }
+import { LiveRideSafetyPanel } from "@/components/dashboards/live-ride-safety-panel";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -794,6 +795,18 @@ export function PassengerBookingsPanel({
                       </strong>
                     </p>
                   </div>
+                )}
+
+                {(booking.status === "DRIVER_ASSIGNED" ||
+                  booking.status === "PICKUP" ||
+                  booking.status === "IN_PROGRESS" ||
+                  booking.status === "COMPLETED" ||
+                  booking.status === "CANCELLED") && (
+                  <LiveRideSafetyPanel
+                    bookingId={booking.id}
+                    bookingStatus={booking.status}
+                    onStatusEvent={onBookingsChanged}
+                  />
                 )}
               </div>
             );

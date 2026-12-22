@@ -163,6 +163,13 @@ export class PaymentsService {
       name: "AeroPool",
       description: `BOM ${params.pickupTerminal} shared ${params.vehicleLabel} (Quote v${params.payment.quoteVersion})`,
       methodPreference: "upi",
+      enabledMethods: ["upi", "card", "netbanking"],
+      method: {
+        upi: true,
+        card: true,
+        netbanking: true,
+        wallet: false,
+      },
       prefill: {
         name: params.member.passengerName,
         email: params.member.passengerEmail,
@@ -175,8 +182,16 @@ export class PaymentsService {
               name: "Pay via UPI (Recommended)",
               instruments: [{ method: "upi" }],
             },
+            card: {
+              name: "Credit / Debit Cards",
+              instruments: [{ method: "card" }],
+            },
+            netbanking: {
+              name: "Net Banking",
+              instruments: [{ method: "netbanking" }],
+            },
           },
-          sequence: ["block.upi"],
+          sequence: ["block.upi", "block.card", "block.netbanking"],
           preferences: {
             show_default_blocks: true,
           },
@@ -464,6 +479,110 @@ export class PaymentsService {
     }
 
     return this.finalizePaymentFromGateway(input.razorpayOrderId, input.razorpayPaymentId);
+  }
+
+  public async cancelCheckoutOrder(
+    passengerProfileId: string,
+    orderId: string,
+    reason = "Checkout cancelled by passenger before payment completion.",
+  ): Promise<{ payment: PassengerPaymentDto; bookingConfirmed: boolean }> {
+    const stored = await this.repository.findPaymentByRazorpayOrderId(orderId);
+    if (!stored || stored.passengerProfileId !== passengerProfileId) {
+      throw new AppError("Payment order not found.", 404, "PAYMENT_NOT_FOUND");
+    }
+    if (stored.dto.status !== "CREATED") {
+      return { payment: stored.dto, bookingConfirmed: false };
+    }
+
+    // Before cancelling, verify with gateway whether a payment was already captured for this order.
+    try {
+      const gwPayments = await this.gateway.fetchOrderPayments(orderId);
+      const captured = gwPayments.find((p) => p.status === "captured");
+      if (captured) {
+        return this.finalizePaymentFromGateway(orderId, captured.paymentId);
+      }
+      const authorized = gwPayments.find((p) => p.status === "authorized");
+      if (authorized) {
+        const updated = await this.repository.markPaymentAuthorized(
+          stored.dto.id,
+          authorized.paymentId,
+          authorized.method,
+          authorized.methodHint,
+        );
+        return { payment: updated, bookingConfirmed: false };
+      }
+    } catch {
+      // Safe fallback: if gateway check fails during dismiss, mark only uncaptured CREATED order cancelled.
+    }
+
+    const cancelled = await this.repository.markPaymentCancelled(stored.dto.id, reason);
+    return { payment: cancelled, bookingConfirmed: false };
+  }
+
+  public async syncPaymentStatus(
+    user: AuthUserDto,
+    passengerProfileId: string | null,
+    paymentId: string,
+    hintRazorpayPaymentId?: string,
+  ): Promise<{ payment: PassengerPaymentDto; bookingConfirmed: boolean }> {
+    const stored = await this.repository.findPaymentById(paymentId);
+    if (!stored) {
+      throw new AppError("Payment not found.", 404, "PAYMENT_NOT_FOUND");
+    }
+    if (user.role !== "ADMIN" && stored.passengerProfileId !== passengerProfileId) {
+      throw new AppError("You do not have permission to access this payment.", 403, "FORBIDDEN");
+    }
+    if (
+      stored.dto.status === "CAPTURED" ||
+      stored.dto.status === "PARTIALLY_REFUNDED" ||
+      stored.dto.status === "REFUNDED"
+    ) {
+      return { payment: stored.dto, bookingConfirmed: false };
+    }
+
+    const targetPaymentId = hintRazorpayPaymentId ?? stored.dto.razorpayPaymentId;
+    let chosenGatewayPayment = null;
+
+    if (targetPaymentId) {
+      chosenGatewayPayment = await this.gateway.fetchPayment(targetPaymentId);
+    } else {
+      const orderPayments = await this.gateway.fetchOrderPayments(stored.dto.razorpayOrderId);
+      chosenGatewayPayment =
+        orderPayments.find((p) => p.status === "captured") ??
+        orderPayments.find((p) => p.status === "authorized") ??
+        orderPayments.find((p) => p.status === "failed") ??
+        null;
+    }
+
+    if (!chosenGatewayPayment) {
+      return { payment: stored.dto, bookingConfirmed: false };
+    }
+    if (
+      chosenGatewayPayment.orderId !== stored.dto.razorpayOrderId ||
+      chosenGatewayPayment.amountPaise !== stored.dto.amountPaise ||
+      chosenGatewayPayment.currency.toUpperCase() !== "INR"
+    ) {
+      throw new AppError(
+        "Gateway payment details do not match server-calculated order.",
+        400,
+        "PAYMENT_AMOUNT_MISMATCH",
+      );
+    }
+
+    if (chosenGatewayPayment.status === "failed") {
+      const failed = await this.repository.markPaymentFailed(
+        stored.dto.id,
+        chosenGatewayPayment.errorCode,
+        chosenGatewayPayment.errorDescription ?? "Payment failed at gateway.",
+        chosenGatewayPayment.paymentId,
+      );
+      return { payment: failed, bookingConfirmed: false };
+    }
+
+    return this.finalizePaymentFromGateway(
+      stored.dto.razorpayOrderId,
+      chosenGatewayPayment.paymentId,
+    );
   }
 
   public async handleWebhook(params: {

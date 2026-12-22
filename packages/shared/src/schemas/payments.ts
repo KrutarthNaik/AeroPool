@@ -5,6 +5,7 @@ export const PAYMENT_STATUSES = [
   "AUTHORIZED",
   "CAPTURED",
   "FAILED",
+  "CANCELLED",
   "EXPIRED",
   "PARTIALLY_REFUNDED",
   "REFUNDED",
@@ -45,6 +46,18 @@ export const VerifyPaymentSignatureSchema = z
   })
   .strict();
 
+export const CancelCheckoutOrderSchema = z
+  .object({
+    reason: z.string().trim().min(3).max(240).optional(),
+  })
+  .strict();
+
+export const SyncPaymentStatusSchema = z
+  .object({
+    razorpayPaymentId: z.string().trim().min(1).optional(),
+  })
+  .strict();
+
 export const CancelBookingWithRefundSchema = z
   .object({
     reason: z.string().trim().min(3).max(240).optional(),
@@ -79,6 +92,13 @@ export interface UpiCheckoutConfigDto {
   name: "AeroPool";
   description: string;
   methodPreference: "upi";
+  enabledMethods: readonly ["upi", "card", "netbanking"];
+  method: {
+    upi: boolean;
+    card: boolean;
+    netbanking: boolean;
+    wallet: boolean;
+  };
   prefill: {
     name: string | null;
     email: string | null;
@@ -91,8 +111,16 @@ export interface UpiCheckoutConfigDto {
           name: string;
           instruments: Array<{ method: "upi" }>;
         };
+        card: {
+          name: string;
+          instruments: Array<{ method: "card" }>;
+        };
+        netbanking: {
+          name: string;
+          instruments: Array<{ method: "netbanking" }>;
+        };
       };
-      sequence: ["block.upi"];
+      sequence: ["block.upi", "block.card", "block.netbanking"];
       preferences: {
         show_default_blocks: boolean;
       };

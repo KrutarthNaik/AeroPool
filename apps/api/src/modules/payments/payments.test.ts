@@ -37,6 +37,7 @@ import {
   computeRazorpayCheckoutSignature,
   computeRazorpayWebhookSignature,
   MockPaymentGateway,
+  RazorpayHttpGateway,
 } from "./razorpay.adapter.js";
 
 class CorridorMapsAdapter extends MockMapsAdapter {
@@ -476,7 +477,18 @@ describe("@aeropool/api Razorpay payments, webhooks, refunds & Route settlements
     assert.equal(firstOrder.status, 201);
     const o1 = (await firstOrder.json()) as CreatePaymentOrderResponseDto;
     assert.equal(o1.checkoutConfig.methodPreference, "upi");
-    assert.deepEqual(o1.checkoutConfig.config.display.sequence, ["block.upi"]);
+    assert.deepEqual(o1.checkoutConfig.enabledMethods, ["upi", "card", "netbanking"]);
+    assert.deepEqual(o1.checkoutConfig.method, {
+      upi: true,
+      card: true,
+      netbanking: true,
+      wallet: false,
+    });
+    assert.deepEqual(o1.checkoutConfig.config.display.sequence, [
+      "block.upi",
+      "block.card",
+      "block.netbanking",
+    ]);
     assert.equal(o1.reusedExistingOrder, false);
 
     const secondOrder = await fetch(`${h.baseUrl}/payments/orders`, {
@@ -776,5 +788,379 @@ describe("@aeropool/api Razorpay payments, webhooks, refunds & Route settlements
     assert.equal(recon.summary.discrepancyCount, 0);
     // Avoid unused warning
     assert.ok(drv.profileId);
+  });
+
+  it("runs complete Razorpay Standard Checkout Test Mode (sandbox) lifecycle via RazorpayHttpGateway", async () => {
+    const testKeyId = "rzp_test_SandboxKey001";
+    const testSecret = "sandbox_key_secret_test_only";
+    const testWebhookSecret = "sandbox_webhook_secret_test_only";
+
+    const env = loadEnv({
+      NODE_ENV: "test",
+      AUTH_PROVIDER_MODE: "mock",
+      MAPS_PROVIDER_MODE: "mock",
+      FLIGHT_PROVIDER_MODE: "mock",
+      PAYMENT_PROVIDER_MODE: "sandbox",
+      RAZORPAY_KEY_ID: testKeyId,
+      RAZORPAY_KEY_SECRET: testSecret,
+      RAZORPAY_WEBHOOK_SECRET: testWebhookSecret,
+      WEBHOOK_REPLAY_TOLERANCE_SECONDS: "900",
+    });
+
+    const recordedCalls: Array<{ url: string; method: string; auth: string; body?: unknown }> = [];
+    const gwOrders = new Map<string, { id: string; amount: number; currency: string; status: string }>();
+    const gwPayments = new Map<
+      string,
+      {
+        id: string;
+        order_id: string;
+        amount: number;
+        currency: string;
+        status: string;
+        method: string;
+        vpa?: string;
+        bank?: string;
+        card?: { network: string; last4: string };
+        error_code?: string;
+        error_description?: string;
+        created_at: number;
+      }
+    >();
+    let orderSeq = 0;
+
+    const fakeFetch: typeof fetch = async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      const method = init?.method ?? "GET";
+      const headers = new Headers(init?.headers);
+      const body = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
+      recordedCalls.push({ url, method, auth: headers.get("authorization") ?? "", body });
+
+      if (url === "https://api.razorpay.com/v1/orders" && method === "POST") {
+        orderSeq += 1;
+        const id = `order_test_00${orderSeq}`;
+        const order = { id, amount: body.amount, currency: body.currency, status: "created" };
+        gwOrders.set(id, order);
+        return new Response(JSON.stringify(order), { status: 200 });
+      }
+      const orderPaymentsMatch = url.match(/\/v1\/orders\/([^/]+)\/payments$/);
+      if (orderPaymentsMatch && method === "GET") {
+        const oid = decodeURIComponent(orderPaymentsMatch[1]!);
+        const items = [...gwPayments.values()].filter((p) => p.order_id === oid);
+        return new Response(JSON.stringify({ items }), { status: 200 });
+      }
+      const paymentMatch = url.match(/\/v1\/payments\/([^/]+)$/);
+      if (paymentMatch && method === "GET") {
+        const pid = decodeURIComponent(paymentMatch[1]!);
+        const p = gwPayments.get(pid);
+        if (!p) return new Response(JSON.stringify({ error: { description: "Not found" } }), { status: 404 });
+        return new Response(JSON.stringify(p), { status: 200 });
+      }
+      return new Response(JSON.stringify({ error: { description: "Unexpected route" } }), { status: 500 });
+    };
+
+    const gateway = new RazorpayHttpGateway({
+      mode: "sandbox",
+      keyId: testKeyId,
+      keySecret: testSecret,
+      fetchImpl: fakeFetch,
+    });
+
+    const authRepo = new InMemoryAuthRepository();
+    const tripsRepo = new InMemoryTripsRepository();
+    const matchingRepo = new InMemoryMatchingRepository(tripsRepo, authRepo);
+    const bookingsRepo = new InMemoryRideBookingsRepository(tripsRepo, authRepo);
+    const dispatchRepo = new InMemoryDriverDispatchRepository(authRepo, bookingsRepo, tripsRepo);
+    const paymentsRepo = new InMemoryPaymentsRepository(
+      authRepo,
+      tripsRepo,
+      bookingsRepo,
+      dispatchRepo,
+    );
+
+    const app = createApp(env, {
+      authRepository: authRepo,
+      identityResolver: new MockClerkIdentityResolver(),
+      tripsRepository: tripsRepo,
+      matchingRepository: matchingRepo,
+      bookingsRepository: bookingsRepo,
+      dispatchRepository: dispatchRepo,
+      paymentsRepository: paymentsRepo,
+      paymentGateway: gateway,
+      flightProvider: new MockFlightAdapter(),
+      mapsProvider: new CorridorMapsAdapter(),
+      apiUsageBudgetStore: new InMemoryApiUsageBudgetStore(),
+    });
+    const server = createServer(app);
+    servers.push(server);
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+    const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/v1`;
+
+    const mkUser = async (id: string) => {
+      const email = `${id}@sandbox.test`;
+      const phone = `+9195${Math.floor(10000000 + Math.random() * 89999999)}`;
+      const u = await authRepo.createPassengerUser({
+        clerkUserId: `mock:${id}`,
+        email,
+        phone,
+        fullName: `Sandbox ${id}`,
+        documentType: "PASSPORT",
+        documentReference: `SB-${id}`,
+      });
+      const prof = [...authRepo.passengers.values()].find((p) => p.userId === u.id)!;
+      prof.verification.status = "VERIFIED";
+      prof.verification.reviewedAt = new Date();
+      tripsRepo.profileByUserId.set(u.id, prof.id);
+      return { token: `mock-clerk:${id}:${email}`, profileId: prof.id };
+    };
+
+    const p1 = await mkUser("sb1");
+    const p2 = await mkUser("sb2");
+    const start = new Date(Date.now() + 10 * 60_000);
+    const t1 = await tripsRepo.createTrip(p1.profileId, {
+      airportCode: "BOM",
+      terminalCode: "T2",
+      flightNumber: "AI101",
+      arrivalDate: "2026-12-22",
+      flightStatus: "SCHEDULED",
+      flightProviderMode: "mock",
+      arrivalTimeSource: "MANUAL",
+      scheduledArrivalAt: new Date(start.getTime() - 30 * 60_000),
+      estimatedArrivalAt: new Date(start.getTime() - 30 * 60_000),
+      delayMinutes: 0,
+      destinationPlaceId: null,
+      destinationAddress: "Bandra West, Mumbai",
+      destinationLatitude: 19.06,
+      destinationLongitude: 72.83,
+      routeDistanceMeters: 8500,
+      routeDurationSeconds: 1080,
+      routeSummary: "WEH",
+      routePolyline: null,
+      seatCount: 1,
+      luggageCount: 1,
+      luggageSize: "MEDIUM",
+      pickupReadinessMinutes: 30,
+      maxWaitingMinutes: 45,
+      maxAdditionalTravelMinutes: 30,
+      pickupWindowStart: start,
+      pickupWindowEnd: new Date(start.getTime() + 45 * 60_000),
+      matchingPreference: "SAME_OR_DIFFERENT_FLIGHT",
+      optInPooling: true,
+      allowCrossTerminal: false,
+      maxCoPassengers: 3,
+      travelProofStatus: "NOT_SUBMITTED",
+      travelProofConsentAt: null,
+      travelProofMethod: null,
+      travelProofFlightHash: null,
+    });
+    const t2 = await tripsRepo.createTrip(p2.profileId, {
+      airportCode: "BOM",
+      terminalCode: "T2",
+      flightNumber: "6E202",
+      arrivalDate: "2026-12-22",
+      flightStatus: "SCHEDULED",
+      flightProviderMode: "mock",
+      arrivalTimeSource: "MANUAL",
+      scheduledArrivalAt: new Date(start.getTime() - 30 * 60_000),
+      estimatedArrivalAt: new Date(start.getTime() - 30 * 60_000),
+      delayMinutes: 0,
+      destinationPlaceId: null,
+      destinationAddress: "Worli, Mumbai",
+      destinationLatitude: 19.018,
+      destinationLongitude: 72.816,
+      routeDistanceMeters: 13500,
+      routeDurationSeconds: 1680,
+      routeSummary: "Sea Link",
+      routePolyline: null,
+      seatCount: 1,
+      luggageCount: 1,
+      luggageSize: "MEDIUM",
+      pickupReadinessMinutes: 30,
+      maxWaitingMinutes: 45,
+      maxAdditionalTravelMinutes: 30,
+      pickupWindowStart: start,
+      pickupWindowEnd: new Date(start.getTime() + 45 * 60_000),
+      matchingPreference: "SAME_OR_DIFFERENT_FLIGHT",
+      optInPooling: true,
+      allowCrossTerminal: false,
+      maxCoPassengers: 3,
+      travelProofStatus: "NOT_SUBMITTED",
+      travelProofConsentAt: null,
+      travelProofMethod: null,
+      travelProofFlightHash: null,
+    });
+
+    const createBooking = await fetch(`${baseUrl}/passenger/bookings`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${p1.token}` },
+      body: JSON.stringify({ tripId: t1.id, candidateTripIds: [t2.id], departureMode: "DEPART_IMMEDIATELY" }),
+    });
+    const { booking } = (await createBooking.json()) as { booking: RideBookingDto };
+    await fetch(`${baseUrl}/passenger/bookings/${booking.id}/respond`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${p1.token}` },
+      body: JSON.stringify({ action: "ACCEPT", expectedQuoteVersion: 1 }),
+    });
+    await fetch(`${baseUrl}/passenger/bookings/${booking.id}/respond`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${p2.token}` },
+      body: JSON.stringify({ action: "ACCEPT", expectedQuoteVersion: 1 }),
+    });
+
+    // 1. Create order -> calls api.razorpay.com/v1/orders with Basic Auth and exposes UPI/Card/NetBanking
+    const o1Res = await fetch(`${baseUrl}/payments/orders`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${p1.token}` },
+      body: JSON.stringify({ bookingId: booking.id }),
+    });
+    assert.equal(o1Res.status, 201);
+    const o1 = (await o1Res.json()) as CreatePaymentOrderResponseDto;
+    assert.equal(o1.checkoutConfig.providerMode, "sandbox");
+    assert.equal(o1.checkoutConfig.keyId, testKeyId);
+    assert.deepEqual(o1.checkoutConfig.enabledMethods, ["upi", "card", "netbanking"]);
+    assert.ok(recordedCalls[0]!.auth.startsWith("Basic "));
+    assert.equal((recordedCalls[0]!.body as { currency: string }).currency, "INR");
+
+    // 2. Dismiss/cancel checkout -> marks CANCELLED, then retry creates a fresh order
+    const cancelRes = await fetch(`${baseUrl}/payments/orders/${o1.payment.razorpayOrderId}/cancel`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${p1.token}` },
+      body: JSON.stringify({ reason: "User dismissed checkout modal" }),
+    });
+    assert.equal(cancelRes.status, 200);
+    assert.equal(((await cancelRes.json()) as { payment: { status: string } }).payment.status, "CANCELLED");
+
+    const retryOrderRes = await fetch(`${baseUrl}/payments/orders`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${p1.token}` },
+      body: JSON.stringify({ bookingId: booking.id }),
+    });
+    assert.equal(retryOrderRes.status, 201);
+    const retryOrder = (await retryOrderRes.json()) as CreatePaymentOrderResponseDto;
+    assert.notEqual(retryOrder.payment.razorpayOrderId, o1.payment.razorpayOrderId);
+
+    // 3. Pending (authorized) card payment -> sync sees AUTHORIZED with masked card hint -> captured via sync
+    gwPayments.set("pay_sb_card_1", {
+      id: "pay_sb_card_1",
+      order_id: retryOrder.payment.razorpayOrderId,
+      amount: retryOrder.payment.amountPaise,
+      currency: "INR",
+      status: "authorized",
+      method: "card",
+      card: { network: "Visa", last4: "1111" },
+      created_at: Math.floor(Date.now() / 1000),
+    });
+    const authSig = computeRazorpayCheckoutSignature(
+      retryOrder.payment.razorpayOrderId,
+      "pay_sb_card_1",
+      testSecret,
+    );
+    const verifyAuth = await fetch(`${baseUrl}/payments/verify`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${p1.token}` },
+      body: JSON.stringify({
+        razorpayOrderId: retryOrder.payment.razorpayOrderId,
+        razorpayPaymentId: "pay_sb_card_1",
+        razorpaySignature: authSig,
+      }),
+    });
+    assert.equal(verifyAuth.status, 200);
+    const authBody = (await verifyAuth.json()) as {
+      payment: { status: string; paymentMethodHint: string };
+      bookingConfirmed: boolean;
+    };
+    assert.equal(authBody.payment.status, "AUTHORIZED");
+    assert.equal(authBody.payment.paymentMethodHint, "Visa •••• 1111");
+    assert.equal(authBody.bookingConfirmed, false);
+
+    gwPayments.get("pay_sb_card_1")!.status = "captured";
+    const syncCap = await fetch(`${baseUrl}/payments/${retryOrder.payment.id}/sync`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${p1.token}` },
+      body: JSON.stringify({}),
+    });
+    assert.equal(syncCap.status, 200);
+    assert.equal(((await syncCap.json()) as { payment: { status: string } }).payment.status, "CAPTURED");
+
+    // 4. P2 fails first via sync, then netbanking payment captures via signed webhook -> CONFIRMED
+    const p2OrderRes = await fetch(`${baseUrl}/payments/orders`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${p2.token}` },
+      body: JSON.stringify({ bookingId: booking.id }),
+    });
+    const p2Order = (await p2OrderRes.json()) as CreatePaymentOrderResponseDto;
+
+    gwPayments.set("pay_sb_nb_fail", {
+      id: "pay_sb_nb_fail",
+      order_id: p2Order.payment.razorpayOrderId,
+      amount: p2Order.payment.amountPaise,
+      currency: "INR",
+      status: "failed",
+      method: "netbanking",
+      bank: "HDFC",
+      error_code: "BAD_REQUEST_ERROR",
+      error_description: "Bank authentication timed out",
+      created_at: Math.floor(Date.now() / 1000),
+    });
+    const syncFail = await fetch(`${baseUrl}/payments/${p2Order.payment.id}/sync`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${p2.token}` },
+      body: JSON.stringify({ razorpayPaymentId: "pay_sb_nb_fail" }),
+    });
+    assert.equal(syncFail.status, 200);
+    const syncFailBody = (await syncFail.json()) as {
+      payment: { status: string; failureCode: string };
+    };
+    assert.equal(syncFailBody.payment.status, "FAILED");
+    assert.equal(bookingsRepo.bookings.get(booking.id)?.status, "AWAITING_PAYMENT");
+
+    // Successful Net Banking capture arrives via signed webhook
+    gwPayments.set("pay_sb_nb_ok", {
+      id: "pay_sb_nb_ok",
+      order_id: p2Order.payment.razorpayOrderId,
+      amount: p2Order.payment.amountPaise,
+      currency: "INR",
+      status: "captured",
+      method: "netbanking",
+      bank: "HDFC",
+      created_at: Math.floor(Date.now() / 1000),
+    });
+    const whBody = JSON.stringify({
+      event: "payment.captured",
+      created_at: Math.floor(Date.now() / 1000),
+      payload: {
+        payment: {
+          entity: {
+            id: "pay_sb_nb_ok",
+            order_id: p2Order.payment.razorpayOrderId,
+          },
+        },
+      },
+    });
+    const whSig = computeRazorpayWebhookSignature(whBody, testWebhookSecret);
+    const whRes = await fetch(`${baseUrl}/payments/webhooks/razorpay`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-razorpay-signature": whSig,
+        "x-razorpay-event-id": "evt_sb_cap_001",
+      },
+      body: whBody,
+    });
+    assert.equal(whRes.status, 200);
+    assert.equal(bookingsRepo.bookings.get(booking.id)?.status, "CONFIRMED");
+    assert.equal(paymentsRepo.payments.get(p2Order.payment.id)?.paymentMethodHint, "HDFC");
+
+    // Duplicate webhook event rejected idempotently
+    const whDup = await fetch(`${baseUrl}/payments/webhooks/razorpay`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-razorpay-signature": whSig,
+        "x-razorpay-event-id": "evt_sb_cap_001",
+      },
+      body: whBody,
+    });
+    assert.equal(whDup.status, 200);
+    assert.equal(((await whDup.json()) as { duplicate?: boolean }).duplicate, true);
   });
 });

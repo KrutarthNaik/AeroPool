@@ -166,6 +166,7 @@ export interface PaymentsRepository {
     failureReason: string | null,
     razorpayPaymentId?: string | null,
   ): Promise<PassengerPaymentDto>;
+  markPaymentCancelled(paymentId: string, reason: string): Promise<PassengerPaymentDto>;
   markPaymentCapturedAndMaybeConfirmBooking(
     input: CapturePaymentInput,
   ): Promise<{ payment: PassengerPaymentDto; bookingConfirmed: boolean }>;
@@ -648,6 +649,31 @@ export class PrismaPaymentsRepository implements PaymentsRepository {
         failureCode,
         failureReason,
         ...(razorpayPaymentId ? { razorpayPaymentId } : {}),
+      },
+      include: { refunds: { orderBy: { createdAt: "desc" } } },
+    });
+    return mapPaymentDto(row);
+  }
+
+  public async markPaymentCancelled(
+    paymentId: string,
+    reason: string,
+  ): Promise<PassengerPaymentDto> {
+    const existing = await this.prisma.passengerPayment.findUnique({
+      where: { id: paymentId },
+      include: { refunds: { orderBy: { createdAt: "desc" } } },
+    });
+    if (!existing) throw new AppError("Payment not found.", 404, "PAYMENT_NOT_FOUND");
+    if (existing.status !== "CREATED") {
+      return mapPaymentDto(existing);
+    }
+
+    const row = await this.prisma.passengerPayment.update({
+      where: { id: paymentId },
+      data: {
+        status: "CANCELLED",
+        failureCode: "CHECKOUT_CANCELLED",
+        failureReason: reason,
       },
       include: { refunds: { orderBy: { createdAt: "desc" } } },
     });
@@ -1314,6 +1340,20 @@ export class InMemoryPaymentsRepository implements PaymentsRepository {
     p.failureCode = failureCode;
     p.failureReason = failureReason;
     if (razorpayPaymentId) p.razorpayPaymentId = razorpayPaymentId;
+    p.updatedAt = new Date();
+    return this.toDto(p);
+  }
+
+  public async markPaymentCancelled(
+    paymentId: string,
+    reason: string,
+  ): Promise<PassengerPaymentDto> {
+    const p = this.payments.get(paymentId);
+    if (!p) throw new AppError("Payment not found.", 404, "PAYMENT_NOT_FOUND");
+    if (p.status !== "CREATED") return this.toDto(p);
+    p.status = "CANCELLED";
+    p.failureCode = "CHECKOUT_CANCELLED";
+    p.failureReason = reason;
     p.updatedAt = new Date();
     return this.toDto(p);
   }

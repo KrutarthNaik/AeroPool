@@ -27,9 +27,20 @@ interface RazorpayCheckoutResponse {
   razorpay_signature: string;
 }
 
+interface RazorpayFailedEvent {
+  error?: {
+    code?: string;
+    description?: string;
+    metadata?: {
+      order_id?: string;
+      payment_id?: string;
+    };
+  };
+}
+
 interface RazorpayCheckoutInstance {
   open: () => void;
-  on: (event: string, handler: (resp: { error?: { description?: string } }) => void) => void;
+  on: (event: string, handler: (resp: RazorpayFailedEvent) => void) => void;
 }
 
 declare global {
@@ -186,7 +197,7 @@ export function PassengerBookingsPanel({
 
       if (orderRes.checkoutConfig.providerMode === "mock") {
         setNotice(
-          `Order ${orderRes.payment.razorpayOrderId} created in mock mode (${formatPaiseToInr(orderRes.payment.amountPaise)}). Set PAYMENT_PROVIDER_MODE=sandbox with Razorpay test keys to open live/test UPI Checkout.`,
+          `Order ${orderRes.payment.razorpayOrderId} created in mock mode (${formatPaiseToInr(orderRes.payment.amountPaise)}). Set PAYMENT_PROVIDER_MODE=sandbox with Razorpay test keys in apps/api/.env to launch Standard Checkout (UPI / Cards / Net Banking).`,
         );
         return;
       }
@@ -198,6 +209,9 @@ export function PassengerBookingsPanel({
       }
 
       const cfg = orderRes.checkoutConfig;
+      const paymentRecordId = orderRes.payment.id;
+      let checkoutTerminalEvent = false;
+
       const rzp = new window.Razorpay({
         key: cfg.keyId,
         order_id: cfg.orderId,
@@ -206,9 +220,52 @@ export function PassengerBookingsPanel({
         name: cfg.name,
         description: cfg.description,
         prefill: cfg.prefill,
+        method: cfg.method,
         config: cfg.config,
         theme: { color: "#0f172a" },
+        modal: {
+          escape: true,
+          confirm_close: true,
+          ondismiss: async () => {
+            if (checkoutTerminalEvent) return;
+            try {
+              const cancelToken = await getToken();
+              const cancelRes = await apiFetch<{
+                success: true;
+                payment: PassengerPaymentDto;
+                bookingConfirmed: boolean;
+              }>(`/payments/orders/${encodeURIComponent(cfg.orderId)}/cancel`, {
+                method: "POST",
+                body: JSON.stringify({
+                  reason: "Checkout closed by passenger before completion.",
+                }),
+                token: cancelToken,
+              });
+              if (cancelRes.payment.status === "CAPTURED") {
+                setNotice(
+                  cancelRes.bookingConfirmed
+                    ? "Payment verified via Razorpay and shared ride is now CONFIRMED!"
+                    : "Payment verified! Waiting for co-passenger payments to confirm the ride.",
+                );
+              } else if (cancelRes.payment.status === "AUTHORIZED") {
+                setNotice(
+                  "Payment is authorized and pending gateway capture. Use 'Check Payment Status' shortly.",
+                );
+              } else {
+                setNotice(
+                  "Payment cancelled before completion. You can retry anytime before the reservation expires.",
+                );
+              }
+              void loadPayments();
+              onBookingsChanged();
+            } catch {
+              setNotice("Payment window closed. Use 'Check Payment Status' if amount was debited.");
+              void loadPayments();
+            }
+          },
+        },
         handler: async (resp: RazorpayCheckoutResponse) => {
+          checkoutTerminalEvent = true;
           try {
             const verifyToken = await getToken();
             const verified = await apiFetch<{
@@ -224,11 +281,17 @@ export function PassengerBookingsPanel({
               }),
               token: verifyToken,
             });
-            setNotice(
-              verified.bookingConfirmed
-                ? "Payment verified via Razorpay and shared ride is now CONFIRMED!"
-                : "Your payment is verified! Waiting for co-passenger payments to confirm the ride.",
-            );
+            if (verified.payment.status === "AUTHORIZED") {
+              setNotice(
+                "Payment authorized and pending capture from Razorpay. Click 'Check Payment Status' shortly to confirm.",
+              );
+            } else if (verified.bookingConfirmed) {
+              setNotice("Payment verified via Razorpay and shared ride is now CONFIRMED!");
+            } else {
+              setNotice(
+                "Your payment is verified! Waiting for co-passenger payments to confirm the ride.",
+              );
+            }
             void loadPayments();
             onBookingsChanged();
           } catch (verifyErr) {
@@ -241,12 +304,65 @@ export function PassengerBookingsPanel({
         },
       });
       rzp.on("payment.failed", (resp) => {
-        setError(resp.error?.description ?? "UPI payment failed or was cancelled.");
-        void loadPayments();
+        checkoutTerminalEvent = true;
+        const failedPaymentId = resp.error?.metadata?.payment_id;
+        setError(
+          resp.error?.description ?? "Payment failed at gateway. Please retry with another method.",
+        );
+        void (async () => {
+          if (failedPaymentId) {
+            try {
+              const syncToken = await getToken();
+              await apiFetch(`/payments/${encodeURIComponent(paymentRecordId)}/sync`, {
+                method: "POST",
+                body: JSON.stringify({ razorpayPaymentId: failedPaymentId }),
+                token: syncToken,
+              });
+            } catch {
+              // Non-fatal: webhook or manual sync can reconcile.
+            }
+          }
+          void loadPayments();
+        })();
       });
       rzp.open();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Unable to initiate Razorpay payment.");
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function syncPaymentStatus(paymentId: string) {
+    setBusyId(paymentId);
+    setError(null);
+    setNotice(null);
+    try {
+      const token = await getToken();
+      const res = await apiFetch<{
+        success: true;
+        payment: PassengerPaymentDto;
+        bookingConfirmed: boolean;
+      }>(`/payments/${encodeURIComponent(paymentId)}/sync`, {
+        method: "POST",
+        body: JSON.stringify({}),
+        token,
+      });
+      if (res.bookingConfirmed) {
+        setNotice("Payment confirmed via Razorpay and shared ride is now CONFIRMED!");
+      } else if (res.payment.status === "CAPTURED") {
+        setNotice("Payment is captured! Waiting for co-passenger payments to confirm the ride.");
+      } else if (res.payment.status === "AUTHORIZED") {
+        setNotice("Payment is still pending capture at Razorpay.");
+      } else if (res.payment.status === "FAILED") {
+        setError(res.payment.failureReason ?? "Payment failed. Please retry.");
+      } else {
+        setNotice(`Payment status is ${res.payment.status}.`);
+      }
+      void loadPayments();
+      onBookingsChanged();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Unable to check payment status.");
     } finally {
       setBusyId(null);
     }
@@ -380,8 +496,20 @@ export function PassengerBookingsPanel({
                     <Badge variant="outline">Quote v{booking.quoteVersion}</Badge>
                   </div>
                   {bookingPayment && (
-                    <Badge variant={hasCapturedPayment ? "default" : "outline"}>
+                    <Badge
+                      variant={
+                        hasCapturedPayment
+                          ? "default"
+                          : bookingPayment.status === "FAILED" ||
+                              bookingPayment.status === "CANCELLED"
+                            ? "secondary"
+                            : "outline"
+                      }
+                    >
                       Payment: {bookingPayment.status}
+                      {bookingPayment.paymentMethodHint
+                        ? ` (${bookingPayment.paymentMethod ?? "method"} • ${bookingPayment.paymentMethodHint})`
+                        : ""}
                     </Badge>
                   )}
                   <span className="font-semibold text-emerald-700">
@@ -582,9 +710,26 @@ export function PassengerBookingsPanel({
                       onClick={() => void startUpiPayment(booking.id)}
                     >
                       <CreditCard className="mr-1 h-3.5 w-3.5" />
-                      Pay via UPI (Razorpay) • {formatPaiseToInr(fb.totalFarePaise)}
+                      {bookingPayment &&
+                      (bookingPayment.status === "FAILED" ||
+                        bookingPayment.status === "CANCELLED" ||
+                        bookingPayment.status === "EXPIRED")
+                        ? `Retry Payment • ${formatPaiseToInr(fb.totalFarePaise)}`
+                        : `Pay with Razorpay (UPI / Card / NetBanking) • ${formatPaiseToInr(fb.totalFarePaise)}`}
                     </Button>
                   )}
+                  {bookingPayment &&
+                    (bookingPayment.status === "CREATED" ||
+                      bookingPayment.status === "AUTHORIZED") && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={busyId === bookingPayment.id}
+                        onClick={() => void syncPaymentStatus(bookingPayment.id)}
+                      >
+                        Check Payment Status
+                      </Button>
+                    )}
                   {bookingPayment && hasCapturedPayment && (
                     <Button
                       size="sm"

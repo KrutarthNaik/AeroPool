@@ -46,6 +46,7 @@ export interface PaymentGateway {
     notes: Record<string, string>;
   }): Promise<GatewayOrderResult>;
   fetchPayment(paymentId: string): Promise<GatewayPaymentResult>;
+  fetchOrderPayments(orderId: string): Promise<GatewayPaymentResult[]>;
   createRefund(input: {
     paymentId: string;
     amountPaise: number;
@@ -111,6 +112,61 @@ function maskVpaHint(rawVpa: unknown): string | null {
   const [local = "", domain = ""] = rawVpa.split("@");
   const prefix = local.slice(0, 2);
   return `${prefix}***@${domain}`.slice(0, 64);
+}
+
+interface RazorpayPaymentJson {
+  id: string;
+  order_id: string;
+  amount: number;
+  currency: string;
+  status: GatewayPaymentResult["status"];
+  method?: string | null;
+  vpa?: string | null;
+  bank?: string | null;
+  card?: {
+    network?: string | null;
+    last4?: string | null;
+  } | null;
+  error_code?: string | null;
+  error_description?: string | null;
+  created_at?: number | null;
+}
+
+function extractSafeMethodHint(data: RazorpayPaymentJson): string | null {
+  // Store only non-sensitive masked labels; never store card PAN, CVV, expiry, UPI PIN, or raw bank numbers.
+  if (data.method === "upi") {
+    return maskVpaHint(data.vpa);
+  }
+  if (data.method === "card") {
+    const network = typeof data.card?.network === "string" && data.card.network.trim()
+      ? data.card.network.trim()
+      : "Card";
+    const last4 = typeof data.card?.last4 === "string" && /^\d{4}$/.test(data.card.last4)
+      ? data.card.last4
+      : null;
+    return last4 ? `${network} •••• ${last4}`.slice(0, 64) : network.slice(0, 64);
+  }
+  if (data.method === "netbanking") {
+    return typeof data.bank === "string" && data.bank.trim()
+      ? data.bank.trim().toUpperCase().slice(0, 32)
+      : "NetBanking";
+  }
+  return data.method ?? null;
+}
+
+function mapGatewayPayment(data: RazorpayPaymentJson): GatewayPaymentResult {
+  return {
+    paymentId: data.id,
+    orderId: data.order_id,
+    amountPaise: data.amount,
+    currency: data.currency,
+    status: data.status,
+    method: data.method ?? null,
+    methodHint: extractSafeMethodHint(data),
+    errorCode: data.error_code ?? null,
+    errorDescription: data.error_description ?? null,
+    createdAtUnix: data.created_at ?? null,
+  };
 }
 
 /**
@@ -210,35 +266,19 @@ export class RazorpayHttpGateway implements PaymentGateway {
   }
 
   public async fetchPayment(paymentId: string): Promise<GatewayPaymentResult> {
-    const data = await this.requestJson<{
-      id: string;
-      order_id: string;
-      amount: number;
-      currency: string;
-      status: GatewayPaymentResult["status"];
-      method?: string | null;
-      vpa?: string | null;
-      error_code?: string | null;
-      error_description?: string | null;
-      created_at?: number | null;
-    }>(`/payments/${encodeURIComponent(paymentId)}`, { method: "GET" });
+    const data = await this.requestJson<RazorpayPaymentJson>(
+      `/payments/${encodeURIComponent(paymentId)}`,
+      { method: "GET" },
+    );
+    return mapGatewayPayment(data);
+  }
 
-    // Store only non-sensitive method label and masked UPI handle hint; never card/bank details.
-    const methodHint =
-      data.method === "upi" ? maskVpaHint(data.vpa) : data.method ?? null;
-
-    return {
-      paymentId: data.id,
-      orderId: data.order_id,
-      amountPaise: data.amount,
-      currency: data.currency,
-      status: data.status,
-      method: data.method ?? null,
-      methodHint,
-      errorCode: data.error_code ?? null,
-      errorDescription: data.error_description ?? null,
-      createdAtUnix: data.created_at ?? null,
-    };
+  public async fetchOrderPayments(orderId: string): Promise<GatewayPaymentResult[]> {
+    const data = await this.requestJson<{ items?: RazorpayPaymentJson[] }>(
+      `/orders/${encodeURIComponent(orderId)}/payments`,
+      { method: "GET" },
+    );
+    return Array.isArray(data.items) ? data.items.map(mapGatewayPayment) : [];
   }
 
   public async createRefund(input: {
@@ -366,6 +406,12 @@ export class MockPaymentGateway implements PaymentGateway {
       throw new AppError(`Payment ${paymentId} not found in mock gateway.`, 404, "PAYMENT_NOT_FOUND");
     }
     return found;
+  }
+
+  public async fetchOrderPayments(orderId: string): Promise<GatewayPaymentResult[]> {
+    return [...this.payments.values()]
+      .filter((p) => p.orderId === orderId)
+      .sort((a, b) => (b.createdAtUnix ?? 0) - (a.createdAtUnix ?? 0));
   }
 
   public async createRefund(input: {

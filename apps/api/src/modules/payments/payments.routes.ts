@@ -1,6 +1,8 @@
 import {
   CancelBookingWithRefundSchema,
+  CancelCheckoutOrderSchema,
   CreatePaymentOrderSchema,
+  SyncPaymentStatusSchema,
   VerifyPaymentSignatureSchema,
 } from "@aeropool/shared";
 import { Router, type Request } from "express";
@@ -81,6 +83,50 @@ export function createPaymentsRouter(
       const body = parseBody(VerifyPaymentSignatureSchema, req.body);
       const profileId = await requirePassengerProfileId(req.aeroAuth!.user.id);
       const result = await paymentsService.verifyPassengerCheckoutPayment(profileId, body);
+      res.status(200).json({ success: true, ...result });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.post(
+    "/orders/:orderId/cancel",
+    requireAuth,
+    requireRole("PASSENGER"),
+    async (req, res, next) => {
+      try {
+        const orderId = req.params.orderId;
+        if (typeof orderId !== "string" || !orderId) {
+          throw new AppError("Order ID is required.", 400, "VALIDATION_ERROR");
+        }
+        const body = parseBody(CancelCheckoutOrderSchema, req.body ?? {});
+        const profileId = await requirePassengerProfileId(req.aeroAuth!.user.id);
+        const result = await paymentsService.cancelCheckoutOrder(profileId, orderId, body.reason);
+        res.status(200).json({ success: true, ...result });
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
+
+  router.post("/:paymentId/sync", requireAuth, async (req, res, next) => {
+    try {
+      const paymentId = req.params.paymentId;
+      if (typeof paymentId !== "string" || !paymentId) {
+        throw new AppError("Payment ID is required.", 400, "VALIDATION_ERROR");
+      }
+      const body = parseBody(SyncPaymentStatusSchema, req.body ?? {});
+      const user = req.aeroAuth!.user;
+      const profileId =
+        user.role === "PASSENGER"
+          ? await tripsRepository.getPassengerProfileIdByUserId(user.id)
+          : null;
+      const result = await paymentsService.syncPaymentStatus(
+        user,
+        profileId,
+        paymentId,
+        body.razorpayPaymentId,
+      );
       res.status(200).json({ success: true, ...result });
     } catch (error) {
       next(error);

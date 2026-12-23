@@ -8,6 +8,8 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { getDashboardPathForRole } from "@/lib/route-guard";
 import { getServerSession } from "@/lib/server-auth";
 
+export const dynamic = "force-dynamic";
+
 const VALID_ROLES = new Set<string>(["PASSENGER", "DRIVER", "ADMIN"]);
 
 async function UnauthorizedContent({ requiredRaw }: { requiredRaw?: string }) {
@@ -19,7 +21,7 @@ async function UnauthorizedContent({ requiredRaw }: { requiredRaw?: string }) {
 
   const homeHref = session.user ? getDashboardPathForRole(session.user.role) : "/sign-in";
   const targetPortal = requiredRole ? getDashboardPathForRole(requiredRole) : "/register";
-  const switchSignInUrl = `/sign-in?redirect_url=${encodeURIComponent(targetPortal)}`;
+  const switchSignInUrl = `/sign-in?next=${encodeURIComponent(targetPortal)}`;
 
   return (
     <Card className="border-slate-200 bg-white shadow-aero-md">
@@ -75,7 +77,7 @@ async function UnauthorizedContent({ requiredRaw }: { requiredRaw?: string }) {
 
           {requiredRole === "DRIVER" && (
             <AccountSwitchButton
-              redirectUrl="/sign-up?redirect_url=%2Fregister%3Frole%3Ddriver"
+              redirectUrl="/sign-up?next=%2Fregister%3Frole%3Ddriver"
               label="Sign Out & Register as Partner Driver"
               variant="outline"
               className="w-full"

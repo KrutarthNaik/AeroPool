@@ -18,6 +18,8 @@ import {
 } from "@/components/ui/card";
 import { fetchProtectedJson, requireServerRole } from "@/lib/server-auth";
 
+export const dynamic = "force-dynamic";
+
 export default async function DriverDashboardPage() {
   const { user, token } = await requireServerRole("DRIVER");
   const [data, consoleData] = await Promise.all([

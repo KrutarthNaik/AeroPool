@@ -12,8 +12,17 @@ import type { Request } from "express";
 import { createApp } from "../../app.js";
 import { loadEnv } from "../../config/env.js";
 import { AppError } from "../../shared/errors/app-error.js";
-import { resolveAndLinkUser } from "../../shared/middleware/auth.middleware.js";
+import {
+  isDevelopmentTestAccountEmail,
+  resolveAndLinkUser,
+} from "../../shared/middleware/auth.middleware.js";
 import { provisionAdminByClerkUserId } from "./admin-provisioning.js";
+import {
+  assertSafeDevSeedingEnvironment,
+  generateSecureRandomPassword,
+  seedDevelopmentTestAccounts,
+  type SeedDevAccountsDeps,
+} from "./dev-accounts-seeder.js";
 import { InMemoryAuthRepository } from "./auth.repository.js";
 import {
   LiveClerkIdentityResolver,
@@ -695,5 +704,280 @@ describe("@aeropool/api Clerk authentication, RBAC & verification", () => {
       headers: { Authorization: "Bearer live-clerk:user_google_driver:gdrive@aeropool.in" },
     });
     assert.equal(driverHitsAdmin.status, 403);
+  });
+
+  it("handles all 6 account-switching combinations cleanly and blocks dev test accounts in production", async () => {
+    const { baseUrl, repo } = await startTestServer({}, true);
+
+    await repo.createPassengerUser({
+      clerkUserId: "user_sw_pass",
+      email: "passenger+clerk_test@example.com",
+      fullName: "Switch Passenger",
+      documentType: "PASSPORT",
+      documentReference: "SW-PASS-01",
+    });
+    await repo.createDriverUser({
+      clerkUserId: "user_sw_drv",
+      email: "driver+clerk_test@example.com",
+      fullName: "Switch Driver",
+      vehicleMakeModel: "Toyota Innova",
+      vehiclePlateNumber: "MH02SW1002",
+      seatCapacity: 4,
+      luggageCapacity: 4,
+      licenseNumber: "MH02-SW-1002",
+      licenseExpiryDate: new Date("2030-12-31"),
+      rcNumber: "RC-SW-1002",
+    });
+    await repo.createAdminUser({
+      clerkUserId: "user_sw_adm",
+      email: "admin+clerk_test@example.com",
+      fullName: "Switch Admin",
+    });
+
+    const accounts = [
+      {
+        role: "PASSENGER",
+        token: "live-clerk:user_sw_pass:passenger+clerk_test@example.com",
+        allowed: "/passenger/dashboard",
+        forbidden: ["/driver/dashboard", "/admin/dashboard"],
+      },
+      {
+        role: "DRIVER",
+        token: "live-clerk:user_sw_drv:driver+clerk_test@example.com",
+        allowed: "/driver/dashboard",
+        forbidden: ["/passenger/dashboard", "/admin/dashboard"],
+      },
+      {
+        role: "ADMIN",
+        token: "live-clerk:user_sw_adm:admin+clerk_test@example.com",
+        allowed: "/admin/dashboard",
+        forbidden: ["/passenger/dashboard", "/driver/dashboard"],
+      },
+    ] as const;
+
+    // Exercise all 6 directed transitions: P->D, P->A, D->P, D->A, A->P, A->D
+    for (const from of accounts) {
+      for (const to of accounts) {
+        if (from.role === to.role) continue;
+        const meFrom = await fetch(`${baseUrl}/auth/me`, {
+          headers: { Authorization: `Bearer ${from.token}` },
+        });
+        assert.equal(meFrom.status, 200);
+        assert.equal(meFrom.headers.get("cache-control"), "no-store, private");
+        assert.equal(((await meFrom.json()) as SessionResponseDto).user?.role, from.role);
+
+        const meTo = await fetch(`${baseUrl}/auth/me`, {
+          headers: { Authorization: `Bearer ${to.token}` },
+        });
+        assert.equal(meTo.status, 200);
+        assert.equal(meTo.headers.get("cache-control"), "no-store, private");
+        assert.equal(((await meTo.json()) as SessionResponseDto).user?.role, to.role);
+
+        const okDash = await fetch(`${baseUrl}${to.allowed}`, {
+          headers: { Authorization: `Bearer ${to.token}` },
+        });
+        assert.equal(okDash.status, 200, `${to.role} should access ${to.allowed}`);
+
+        for (const denied of to.forbidden) {
+          const deniedRes = await fetch(`${baseUrl}${denied}`, {
+            headers: { Authorization: `Bearer ${to.token}` },
+          });
+          assert.equal(deniedRes.status, 403, `${to.role} must be blocked from ${denied}`);
+        }
+      }
+    }
+
+    // Production guard blocks +clerk_test@example.com and @aeropool.local accounts
+    assert.equal(isDevelopmentTestAccountEmail("passenger+clerk_test@example.com"), true);
+    assert.equal(isDevelopmentTestAccountEmail("driver.dev@aeropool.local"), true);
+    assert.equal(isDevelopmentTestAccountEmail("real.user@gmail.com"), false);
+
+    const prevNodeEnv = process.env.NODE_ENV;
+    process.env.NODE_ENV = "production";
+    try {
+      const blockedRes = await fetch(`${baseUrl}/auth/me`, {
+        headers: { Authorization: "Bearer live-clerk:user_sw_pass:passenger+clerk_test@example.com" },
+      });
+      assert.equal(blockedRes.status, 403);
+      const blockedBody = (await blockedRes.json()) as { error: { code: string } };
+      assert.equal(blockedBody.error.code, "DEV_TEST_ACCOUNT_FORBIDDEN");
+    } finally {
+      process.env.NODE_ENV = prevNodeEnv;
+    }
+  });
+
+  it("refuses unsafe dev seeding environments and seeds all 3 dev accounts idempotently", async () => {
+    const safeEnv = {
+      NODE_ENV: "development",
+      CLERK_PUBLISHABLE_KEY: "pk_test_example",
+      CLERK_SECRET_KEY: "sk_test_example",
+      DATABASE_URL: "postgresql://user:pass@ep-cool-dev.us-east-1.aws.neon.tech/neondb",
+    };
+
+    assert.doesNotThrow(() => assertSafeDevSeedingEnvironment(safeEnv, { confirmDev: true }));
+    assert.throws(
+      () => assertSafeDevSeedingEnvironment(safeEnv, { confirmDev: false }),
+      /confirm-dev/i,
+    );
+    assert.throws(
+      () =>
+        assertSafeDevSeedingEnvironment(
+          { ...safeEnv, NODE_ENV: "production" },
+          { confirmDev: true },
+        ),
+      /production/i,
+    );
+    assert.throws(
+      () =>
+        assertSafeDevSeedingEnvironment(
+          { ...safeEnv, CLERK_SECRET_KEY: "sk_live_danger" },
+          { confirmDev: true },
+        ),
+      /test-mode/i,
+    );
+    assert.throws(
+      () =>
+        assertSafeDevSeedingEnvironment(
+          { ...safeEnv, DATABASE_URL: "postgresql://user:pass@ep-prod-db.neon.tech/aeropool" },
+          { confirmDev: true },
+        ),
+      /production database/i,
+    );
+
+    const pw = generateSecureRandomPassword();
+    assert.ok(pw.length >= 18);
+
+    const repo = new InMemoryAuthRepository();
+    const clerkUsers = new Map<string, { id: string; email: string; firstName: string; lastName: string }>();
+    const passwordUpdates: string[] = [];
+    let nextId = 1;
+
+    // Seed an existing real user that must remain untouched
+    const realUser = await repo.createAdminUser({
+      clerkUserId: "user_real_owner",
+      email: "owner@real-domain.com",
+      fullName: "Real Owner",
+    });
+
+    const deps: SeedDevAccountsDeps = {
+      findClerkUserByEmail: async (email) => {
+        const found = clerkUsers.get(email.toLowerCase());
+        if (!found) return null;
+        return {
+          id: found.id,
+          primaryEmailAddressId: `e_${found.id}`,
+          emailAddresses: [
+            { id: `e_${found.id}`, emailAddress: found.email, verification: { status: "verified" } },
+          ],
+          primaryPhoneNumberId: null,
+          phoneNumbers: [],
+          firstName: found.firstName,
+          lastName: found.lastName,
+        };
+      },
+      createClerkUser: async (input) => {
+        const id = `user_dev_${nextId++}`;
+        const rec = { id, email: input.email.toLowerCase(), firstName: input.firstName, lastName: input.lastName };
+        clerkUsers.set(rec.email, rec);
+        return {
+          id,
+          primaryEmailAddressId: `e_${id}`,
+          emailAddresses: [{ id: `e_${id}`, emailAddress: rec.email, verification: { status: "verified" } }],
+          primaryPhoneNumberId: null,
+          phoneNumbers: [],
+          firstName: rec.firstName,
+          lastName: rec.lastName,
+        };
+      },
+      updateClerkUserPassword: async (id) => {
+        passwordUpdates.push(id);
+      },
+      adminProvisioning: {
+        getClerkUser: async (id) => {
+          const found = [...clerkUsers.values()].find((u) => u.id === id)!;
+          return {
+            id: found.id,
+            primaryEmailAddressId: `e_${found.id}`,
+            emailAddresses: [{ id: `e_${found.id}`, emailAddress: found.email, verification: { status: "verified" } }],
+            primaryPhoneNumberId: null,
+            phoneNumbers: [],
+            firstName: found.firstName,
+            lastName: found.lastName,
+          };
+        },
+        findUserByClerkUserId: async (id) => {
+          const u = [...repo.users.values()].find((x) => x.clerkUserId === id);
+          return u ? { id: u.id, clerkUserId: u.clerkUserId, email: u.email, role: u.role, isActive: u.isActive } : null;
+        },
+        findUserByEmail: async (email) => {
+          const u = [...repo.users.values()].find((x) => x.email === email.toLowerCase());
+          return u ? { id: u.id, clerkUserId: u.clerkUserId, email: u.email, role: u.role, isActive: u.isActive } : null;
+        },
+        createAdminUser: (input) => repo.createAdminUser(input),
+        updateUserRoleAndStatus: async (userId, data) => {
+          const u = repo.users.get(userId)!;
+          u.role = data.role;
+          u.isActive = data.isActive;
+          if (data.clerkUserId) u.clerkUserId = data.clerkUserId;
+          return { id: u.id, clerkUserId: u.clerkUserId, email: u.email, role: u.role, isActive: u.isActive };
+        },
+      },
+      upsertVerifiedPassenger: async (input) => {
+        const existing = await repo.findUserByClerkUserId(input.clerkUserId);
+        if (existing) return { userId: existing.id, verificationStatus: "VERIFIED" };
+        const created = await repo.createPassengerUser({
+          clerkUserId: input.clerkUserId,
+          email: input.email,
+          fullName: input.fullName,
+          preferredTerminal: input.preferredTerminal,
+          documentType: input.documentType,
+          documentReference: input.documentReference,
+        });
+        return { userId: created.id, verificationStatus: "VERIFIED" };
+      },
+      upsertApprovedDriver: async (input) => {
+        const existing = await repo.findUserByClerkUserId(input.clerkUserId);
+        if (existing) {
+          return {
+            userId: existing.id,
+            verificationStatus: "VERIFIED",
+            vehiclePlateNumber: input.vehiclePlateNumber,
+          };
+        }
+        const created = await repo.createDriverUser({
+          clerkUserId: input.clerkUserId,
+          email: input.email,
+          fullName: input.fullName,
+          vehicleMakeModel: input.vehicleMakeModel,
+          vehiclePlateNumber: input.vehiclePlateNumber,
+          seatCapacity: input.seatCapacity,
+          luggageCapacity: input.luggageCapacity,
+          licenseNumber: input.licenseNumber,
+          licenseExpiryDate: input.licenseExpiryDate,
+          rcNumber: input.rcNumber,
+          commercialPermitRef: input.commercialPermitRef,
+        });
+        return {
+          userId: created.id,
+          verificationStatus: "VERIFIED",
+          vehiclePlateNumber: input.vehiclePlateNumber,
+        };
+      },
+    };
+
+    const run1 = await seedDevelopmentTestAccounts(deps);
+    assert.equal(run1.summaries.length, 3);
+    assert.equal(run1.summaries.every((s) => s.clerkAction === "created"), true);
+    assert.equal(passwordUpdates.length, 0);
+
+    // Repeat run is fully idempotent — preserves passwords, creates zero duplicates, preserves real user
+    const run2 = await seedDevelopmentTestAccounts(deps, {
+      existingCredentials: run1.credentialsFile,
+    });
+    assert.equal(run2.summaries.every((s) => s.clerkAction === "existing"), true);
+    assert.equal(run2.summaries.every((s) => s.passwordStatus === "preserved"), true);
+    assert.equal(clerkUsers.size, 3);
+    assert.equal(repo.users.size, 4);
+    assert.equal(repo.users.get(realUser.id)?.role, "ADMIN");
   });
 });

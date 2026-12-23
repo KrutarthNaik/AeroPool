@@ -28,6 +28,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { apiFetch } from "@/lib/api-client";
+import { registerAuthenticatedSocket } from "@/lib/auth-session-cleanup";
 import { webEnv } from "@/lib/env";
 
 export function LiveRideSafetyPanel({
@@ -39,7 +40,7 @@ export function LiveRideSafetyPanel({
   bookingStatus: string;
   onStatusEvent?: () => void;
 }) {
-  const { getToken } = useAuth();
+  const { getToken, userId } = useAuth();
   const [tracking, setTracking] = useState<LiveRideTrackingDto | null>(null);
   const [connectionState, setConnectionState] = useState<
     "connecting" | "connected" | "reconnecting" | "disconnected"
@@ -97,6 +98,7 @@ export function LiveRideSafetyPanel({
   useEffect(() => {
     let active = true;
     let socket: Socket | null = null;
+    let unregisterSocket: (() => void) | null = null;
 
     async function connectSocket() {
       const token = await getToken();
@@ -110,6 +112,7 @@ export function LiveRideSafetyPanel({
         reconnectionAttempts: 10,
         reconnectionDelay: 1500,
       });
+      unregisterSocket = registerAuthenticatedSocket(socket);
 
       const joinRide = () => {
         socket?.emit(
@@ -162,12 +165,13 @@ export function LiveRideSafetyPanel({
     void connectSocket();
     return () => {
       active = false;
+      unregisterSocket?.();
       if (socket) {
         socket.emit("ride:leave", { bookingId });
         socket.disconnect();
       }
     };
-  }, [bookingId, getToken, loadSnapshot, onStatusEvent]);
+  }, [bookingId, userId, getToken, loadSnapshot, onStatusEvent]);
 
   async function requestNotificationPermission() {
     if (typeof window === "undefined" || !("Notification" in window)) {

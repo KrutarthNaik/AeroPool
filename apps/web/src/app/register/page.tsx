@@ -199,7 +199,7 @@ function RegisterPageContent() {
           </CardHeader>
           <CardContent className="flex flex-col gap-2.5">
             <AccountSwitchButton
-              redirectUrl="/sign-up?redirect_url=%2Fregister%3Frole%3Ddriver"
+              redirectUrl="/sign-up?next=%2Fregister%3Frole%3Ddriver"
               label="Sign Out & Register Driver Account"
               variant="teal"
               size="lg"
@@ -218,7 +218,7 @@ function RegisterPageContent() {
   }
 
   if (!isSignedIn) {
-    const returnTarget = requestedDriver ? "?redirect_url=%2Fregister%3Frole%3Ddriver" : "";
+    const returnTarget = requestedDriver ? "?next=%2Fregister%3Frole%3Ddriver" : "";
     return (
       <main className="mx-auto max-w-md px-4 py-12">
         <Card>

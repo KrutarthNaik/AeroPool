@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { apiFetch } from "@/lib/api-client";
+import { AUTH_RESET_EVENT } from "@/lib/auth-session-cleanup";
 
 export function DriverLiveGpsControl({
   bookingId,
@@ -32,7 +33,10 @@ export function DriverLiveGpsControl({
     if (bookingStatus === "COMPLETED" || bookingStatus === "CANCELLED") {
       stopWatch();
     }
+    const handleAuthReset = () => stopWatch();
+    window.addEventListener(AUTH_RESET_EVENT, handleAuthReset);
     return () => {
+      window.removeEventListener(AUTH_RESET_EVENT, handleAuthReset);
       stopWatch();
     };
   }, [bookingStatus]);

@@ -19,6 +19,8 @@ import {
 } from "@/components/ui/card";
 import { fetchProtectedJson, requireServerRole } from "@/lib/server-auth";
 
+export const dynamic = "force-dynamic";
+
 export default async function PassengerDashboardPage({
   searchParams,
 }: {

@@ -6,6 +6,7 @@ import { Bell, BellOff, X } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { apiFetch } from "@/lib/api-client";
+import { AUTH_RESET_EVENT } from "@/lib/auth-session-cleanup";
 import { webEnv } from "@/lib/env";
 
 interface OneSignalNotificationsApi {
@@ -200,8 +201,24 @@ export function OneSignalManager() {
 
     void syncIdentity();
 
+    const handleAuthReset = () => {
+      void (async () => {
+        if (oneSignalInitPromise && lastLoggedInKey) {
+          const os = await oneSignalInitPromise;
+          await os?.logout().catch(() => undefined);
+          lastLoggedInKey = null;
+        }
+        if (!cancelled) {
+          setOneSignalRef(null);
+          setPromptState("hidden");
+        }
+      })();
+    };
+    window.addEventListener(AUTH_RESET_EVENT, handleAuthReset);
+
     return () => {
       cancelled = true;
+      window.removeEventListener(AUTH_RESET_EVENT, handleAuthReset);
     };
   }, [isLoaded, isSignedIn, userId, getToken]);
 

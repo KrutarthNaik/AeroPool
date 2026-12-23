@@ -16,6 +16,7 @@ out/
 .env.*
 !.env.example
 !**/.env.example
+.dev-credentials.local.json
 *.pem
 *.key
 *service-account*.json

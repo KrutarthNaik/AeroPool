@@ -22,6 +22,22 @@ declare global {
   }
 }
 
+export function isDevelopmentTestAccountEmail(email: string | null | undefined): boolean {
+  const normalized = email?.trim().toLowerCase();
+  if (!normalized) return false;
+  return normalized.endsWith("+clerk_test@example.com") || normalized.endsWith("@aeropool.local");
+}
+
+function assertTestAccountAllowedInEnv(email: string | null | undefined): void {
+  if (process.env.NODE_ENV === "production" && isDevelopmentTestAccountEmail(email)) {
+    throw new AppError(
+      "Development test accounts are disabled in production environments.",
+      403,
+      "DEV_TEST_ACCOUNT_FORBIDDEN",
+    );
+  }
+}
+
 export async function resolveAndLinkUser(
   repository: AuthRepository,
   identity: ClerkIdentity,
@@ -60,6 +76,7 @@ export function createAuthMiddleware(
       if (!identity) {
         throw new AppError("Authentication required.", 401, "AUTH_REQUIRED");
       }
+      assertTestAccountAllowedInEnv(identity.email);
       req.clerkIdentity = identity;
       next();
     } catch (error) {
@@ -76,6 +93,7 @@ export function createAuthMiddleware(
       if (!identity) {
         throw new AppError("Authentication required.", 401, "AUTH_REQUIRED");
       }
+      assertTestAccountAllowedInEnv(identity.email);
       req.clerkIdentity = identity;
 
       const user = await resolveAndLinkUser(repository, identity);

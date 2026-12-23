@@ -4,10 +4,12 @@ import { useClerk } from "@clerk/nextjs";
 import { LogOut } from "lucide-react";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
+import { resetClientAuthState } from "@/lib/auth-session-cleanup";
 
 /**
- * Explicitly signs out the active Clerk session and redirects cleanly so
- * stale Passenger sessions cannot be silently reused for Driver or Admin logins.
+ * Explicitly clears client state & sockets, signs out the active Clerk session,
+ * and forces a hard navigation so stale sessions and Next.js RSC caches cannot
+ * be reused when switching between Passenger, Driver, and Admin accounts.
  */
 export function AccountSwitchButton({
   redirectUrl,
@@ -28,7 +30,9 @@ export function AccountSwitchButton({
   async function handleSwitch() {
     setBusy(true);
     try {
-      await signOut({ redirectUrl });
+      resetClientAuthState();
+      await signOut().catch(() => undefined);
+      window.location.assign(redirectUrl);
     } finally {
       setBusy(false);
     }

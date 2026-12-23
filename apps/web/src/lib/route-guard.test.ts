@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
   getDashboardPathForRole,
+  resolvePostAuthRedirect,
   resolveRoleAccess,
   sanitizeInternalRedirect,
 } from "./route-guard.js";
@@ -75,5 +76,77 @@ describe("@aeropool/web route protection helpers", () => {
     assert.equal(sanitizeInternalRedirect("//evil.example"), "/register");
     assert.equal(sanitizeInternalRedirect("javascript:alert(1)"), "/register");
     assert.equal(sanitizeInternalRedirect(undefined, "/admin"), "/admin");
+  });
+
+  it("routes post-auth redirects strictly to the server-verified role dashboard across all 6 transitions", () => {
+    const roles = ["PASSENGER", "DRIVER", "ADMIN"] as const;
+    for (const activeRole of roles) {
+      for (const requestedRole of roles) {
+        if (activeRole === requestedRole) continue;
+        const requestedPath = getDashboardPathForRole(requestedRole);
+        const expectedHome = getDashboardPathForRole(activeRole);
+        assert.equal(
+          resolvePostAuthRedirect({
+            isSignedIn: true,
+            meStatusCode: 200,
+            needsRegistration: false,
+            userRole: activeRole,
+            requestedNext: requestedPath,
+          }),
+          expectedHome,
+          `${activeRole} requesting ${requestedPath} must land on ${expectedHome}, not /unauthorized`,
+        );
+      }
+    }
+
+    // Preserves intended path when it matches the authenticated role or /track/
+    assert.equal(
+      resolvePostAuthRedirect({
+        isSignedIn: true,
+        meStatusCode: 200,
+        userRole: "DRIVER",
+        requestedNext: "/driver?tab=offers",
+      }),
+      "/driver?tab=offers",
+    );
+    assert.equal(
+      resolvePostAuthRedirect({
+        isSignedIn: true,
+        meStatusCode: 200,
+        userRole: "PASSENGER",
+        requestedNext: "/track/abc123",
+      }),
+      "/track/abc123",
+    );
+
+    // Unregistered users go to /register (preserving /register?role=driver)
+    assert.equal(
+      resolvePostAuthRedirect({
+        isSignedIn: true,
+        meStatusCode: 200,
+        needsRegistration: true,
+        requestedNext: "/register?role=driver",
+      }),
+      "/register?role=driver",
+    );
+    assert.equal(
+      resolvePostAuthRedirect({
+        isSignedIn: true,
+        meStatusCode: 200,
+        needsRegistration: true,
+        requestedNext: "/driver",
+      }),
+      "/register",
+    );
+
+    // Unauthenticated or expired session redirects to /sign-in
+    assert.equal(
+      resolvePostAuthRedirect({
+        isSignedIn: false,
+        meStatusCode: 401,
+        requestedNext: "/admin",
+      }),
+      "/sign-in",
+    );
   });
 });

@@ -4,6 +4,8 @@ import { PageHeroHeader, StateBanner } from "@/components/ui/aero-primitives";
 import { Badge } from "@/components/ui/badge";
 import { fetchProtectedJson, requireServerRole } from "@/lib/server-auth";
 
+export const dynamic = "force-dynamic";
+
 export default async function AdminDashboardPage() {
   const { user, token } = await requireServerRole("ADMIN");
   const data = await fetchProtectedJson<AdminDashboardDto>("/admin/dashboard", token);

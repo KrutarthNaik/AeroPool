@@ -69,3 +69,47 @@ export function getDashboardPathForRole(role: AccountRole): string {
       return "/admin";
   }
 }
+
+function pathMatchesPrefix(path: string, prefix: string): boolean {
+  return path === prefix || path.startsWith(`${prefix}/`) || path.startsWith(`${prefix}?`);
+}
+
+/**
+ * Resolves the post-authentication destination strictly from the server-verified
+ * AeroPool role. Prevents newly signed-in users from bouncing into a mismatched
+ * portal (e.g. ADMIN redirected to /driver -> /unauthorized) while preserving
+ * intended destinations that match the authenticated role.
+ */
+export function resolvePostAuthRedirect(params: {
+  isSignedIn: boolean;
+  meStatusCode?: number;
+  needsRegistration?: boolean;
+  userRole?: AccountRole | null;
+  requestedNext?: string | null;
+}): string {
+  if (!params.isSignedIn || params.meStatusCode === 401) {
+    return "/sign-in";
+  }
+
+  const safeNext = sanitizeInternalRedirect(params.requestedNext, "");
+
+  if (params.needsRegistration) {
+    if (safeNext && pathMatchesPrefix(safeNext, "/register")) {
+      return safeNext;
+    }
+    return "/register";
+  }
+
+  if (params.userRole) {
+    const homePath = getDashboardPathForRole(params.userRole);
+    if (
+      safeNext &&
+      (pathMatchesPrefix(safeNext, homePath) || pathMatchesPrefix(safeNext, "/track"))
+    ) {
+      return safeNext;
+    }
+    return homePath;
+  }
+
+  return "/sign-in";
+}

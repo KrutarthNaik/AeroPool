@@ -1,5 +1,6 @@
 import { ClerkProvider } from "@clerk/nextjs";
 import type { Metadata, Viewport } from "next";
+import { AuthSessionWatcher } from "@/components/auth/auth-session-watcher";
 import { Navbar } from "@/components/layout/navbar";
 import { OneSignalManager } from "@/components/pwa/onesignal-manager";
 import { PwaManager } from "@/components/pwa/pwa-manager";
@@ -47,7 +48,8 @@ export default function RootLayout({
         >
           Skip to main content
         </a>
-        <ClerkProvider appearance={clerkAppearance}>
+        <ClerkProvider appearance={clerkAppearance} afterSignOutUrl="/sign-in">
+          <AuthSessionWatcher />
           <Navbar />
           <PwaManager />
           <OneSignalManager />

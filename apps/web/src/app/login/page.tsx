@@ -4,12 +4,15 @@ import { sanitizeInternalRedirect } from "@/lib/route-guard";
 export default async function LoginRedirectPage({
   searchParams,
 }: {
-  searchParams: Promise<{ redirect_url?: string }>;
+  searchParams: Promise<{ next?: string; redirect_url?: string }>;
 }) {
   const params = await searchParams;
-  if (params.redirect_url) {
-    const safeRedirect = sanitizeInternalRedirect(params.redirect_url, "/register");
-    redirect(`/sign-in?redirect_url=${encodeURIComponent(safeRedirect)}`);
+  const target = params.next ?? params.redirect_url;
+  if (target) {
+    const safeNext = sanitizeInternalRedirect(target, "");
+    if (safeNext) {
+      redirect(`/sign-in?next=${encodeURIComponent(safeNext)}`);
+    }
   }
   redirect("/sign-in");
 }

@@ -28,6 +28,8 @@ import {
 import { webEnv } from "@/lib/env";
 import { getServerSession } from "@/lib/server-auth";
 
+export const dynamic = "force-dynamic";
+
 async function RolePortalsGrid() {
   const session = await getServerSession();
   const activeRole = session.user?.role ?? null;
@@ -59,7 +61,7 @@ async function RolePortalsGrid() {
                     Switch accounts to access this portal.
                   </p>
                   <AccountSwitchButton
-                    redirectUrl={`/sign-in?redirect_url=${encodeURIComponent(portal.href)}`}
+                    redirectUrl={`/sign-in?next=${encodeURIComponent(portal.href)}`}
                     label={`Switch Account for ${portal.title}`}
                     variant="outline"
                     size="sm"

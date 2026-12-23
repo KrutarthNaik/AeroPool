@@ -8,13 +8,23 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { getDashboardPathForRole, sanitizeInternalRedirect } from "@/lib/route-guard";
 import { getServerSession } from "@/lib/server-auth";
 
-async function SignInCardContent({ redirectUrl }: { redirectUrl: string }) {
+export const dynamic = "force-dynamic";
+
+async function SignInCardContent({
+  safeNext,
+  postAuthUrl,
+}: {
+  safeNext: string;
+  postAuthUrl: string;
+}) {
   const session = await getServerSession();
 
   if (session.isSignedIn) {
     const activeRole = session.user?.role ?? null;
     const dashboardHref = activeRole ? getDashboardPathForRole(activeRole) : "/register";
-    const switchTarget = `/sign-in?redirect_url=${encodeURIComponent(redirectUrl)}`;
+    const switchTarget = safeNext
+      ? `/sign-in?next=${encodeURIComponent(safeNext)}`
+      : "/sign-in";
 
     return (
       <Card className="w-full max-w-md border-slate-200 bg-white shadow-aero-md">
@@ -59,16 +69,19 @@ async function SignInCardContent({ redirectUrl }: { redirectUrl: string }) {
     );
   }
 
-  return <SignIn fallbackRedirectUrl={redirectUrl} />;
+  return <SignIn forceRedirectUrl={postAuthUrl} fallbackRedirectUrl={postAuthUrl} />;
 }
 
 export default async function SignInPage({
   searchParams,
 }: {
-  searchParams: Promise<{ redirect_url?: string }>;
+  searchParams: Promise<{ next?: string; redirect_url?: string }>;
 }) {
   const params = await searchParams;
-  const safeRedirect = sanitizeInternalRedirect(params.redirect_url, "/register");
+  const safeNext = sanitizeInternalRedirect(params.next ?? params.redirect_url, "");
+  const postAuthUrl = safeNext
+    ? `/auth/redirect?next=${encodeURIComponent(safeNext)}`
+    : "/auth/redirect";
 
   return (
     <main className="mx-auto grid min-h-[calc(100vh-65px)] max-w-5xl items-center gap-8 px-4 py-10 sm:px-6 lg:grid-cols-2 lg:px-8">
@@ -99,7 +112,7 @@ export default async function SignInPage({
       </section>
       <div className="flex justify-center">
         <Suspense fallback={<p className="text-sm text-muted-foreground">Loading sign-in...</p>}>
-          <SignInCardContent redirectUrl={safeRedirect} />
+          <SignInCardContent safeNext={safeNext} postAuthUrl={postAuthUrl} />
         </Suspense>
       </div>
     </main>

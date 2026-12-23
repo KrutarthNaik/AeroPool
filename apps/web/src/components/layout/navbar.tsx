@@ -14,7 +14,7 @@ async function NavbarAuthControls() {
   return (
     <nav aria-label="Primary navigation" className="flex flex-wrap items-center gap-2 text-sm">
       <Show when="signed-out">
-        <SignInButton mode="modal">
+        <SignInButton mode="modal" forceRedirectUrl="/auth/redirect">
           <button
             type="button"
             className="min-h-[38px] rounded-lg px-3.5 py-1.5 font-medium text-slate-200 transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#38BDF8]"
@@ -22,7 +22,7 @@ async function NavbarAuthControls() {
             Sign In
           </button>
         </SignInButton>
-        <SignUpButton mode="modal">
+        <SignUpButton mode="modal" forceRedirectUrl="/auth/redirect">
           <button
             type="button"
             className="min-h-[38px] rounded-lg bg-[#00BFA6] px-4 py-1.5 font-semibold text-[#0B1426] shadow-sm transition-colors hover:bg-[#00A892] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#38BDF8]"

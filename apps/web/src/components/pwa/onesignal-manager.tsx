@@ -3,7 +3,7 @@
 import { useAuth } from "@clerk/nextjs";
 import type { OneSignalIdentityDto } from "@aeropool/shared";
 import { Bell, BellOff, X } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { apiFetch } from "@/lib/api-client";
 import { AUTH_RESET_EVENT } from "@/lib/auth-session-cleanup";
@@ -25,7 +25,7 @@ interface OneSignalUserApi {
   };
 }
 
-interface OneSignalGlobal {
+export interface OneSignalGlobal {
   init: (options: Record<string, unknown>) => Promise<void>;
   login: (externalId: string, jwtToken?: string) => Promise<void>;
   logout: () => Promise<void>;
@@ -53,7 +53,16 @@ function isValidAppId(value: string | null | undefined): value is string {
   return !trimmed.includes("REPLACE_WITH") && !trimmed.includes("PASTE_YOUR");
 }
 
-function loadAndInitOneSignalOnce(appId: string): Promise<OneSignalGlobal | null> {
+/**
+ * Test-only reset for module-level singleton guards.
+ */
+export function __resetOneSignalStateForTests(): void {
+  oneSignalInitPromise = null;
+  initializedAppId = null;
+  lastLoggedInKey = null;
+}
+
+export function loadAndInitOneSignalOnce(appId: string): Promise<OneSignalGlobal | null> {
   if (typeof window === "undefined") return Promise.resolve(null);
   if (oneSignalInitPromise && initializedAppId === appId) {
     return oneSignalInitPromise;
@@ -100,12 +109,47 @@ function loadAndInitOneSignalOnce(appId: string): Promise<OneSignalGlobal | null
   return oneSignalInitPromise;
 }
 
-type PromptState = "hidden" | "ready" | "denied" | "requesting";
+export type PromptState = "hidden" | "ready" | "denied" | "requesting";
+
+/**
+ * Safely prompts for push permission and opts in the subscription using the
+ * initialized OneSignal SDK object/class without allowing notification errors
+ * to crash the React tree.
+ */
+export async function requestOneSignalPushPermission(
+  os: OneSignalGlobal | null,
+): Promise<Exclude<PromptState, "requesting">> {
+  if (!os) return "ready";
+  try {
+    if (os.Notifications?.requestPermission) {
+      await os.Notifications.requestPermission();
+    }
+    if (
+      typeof Notification !== "undefined" &&
+      Notification.permission === "granted" &&
+      os.User?.PushSubscription?.optIn
+    ) {
+      await os.User.PushSubscription.optIn().catch(() => undefined);
+      return "hidden";
+    }
+    if (typeof Notification !== "undefined" && Notification.permission === "denied") {
+      return "denied";
+    }
+    return "ready";
+  } catch {
+    return typeof Notification !== "undefined" && Notification.permission === "denied"
+      ? "denied"
+      : "ready";
+  }
+}
 
 export function OneSignalManager() {
   const { isLoaded, isSignedIn, userId, getToken } = useAuth();
   const [promptState, setPromptState] = useState<PromptState>("hidden");
-  const [oneSignalRef, setOneSignalRef] = useState<OneSignalGlobal | null>(null);
+  // Store OneSignal SDK in a ref (not useState): OneSignal Web SDK v16 exposes a class
+  // constructor (typeof === "function"), which React's useState setter would invoke as a
+  // functional updater without `new` ("Class constructor t cannot be invoked without 'new'").
+  const oneSignalRef = useRef<OneSignalGlobal | null>(null);
 
   useEffect(() => {
     if (!isLoaded || typeof window === "undefined") return;
@@ -121,7 +165,7 @@ export function OneSignalManager() {
           }
         }
         if (!cancelled) {
-          setOneSignalRef(null);
+          oneSignalRef.current = null;
           setPromptState("hidden");
         }
         return;
@@ -170,7 +214,7 @@ export function OneSignalManager() {
         }
 
         if (cancelled) return;
-        setOneSignalRef(os);
+        oneSignalRef.current = os;
 
         const pushSupported = os.Notifications?.isPushSupported
           ? os.Notifications.isPushSupported()
@@ -209,7 +253,7 @@ export function OneSignalManager() {
           lastLoggedInKey = null;
         }
         if (!cancelled) {
-          setOneSignalRef(null);
+          oneSignalRef.current = null;
           setPromptState("hidden");
         }
       })();
@@ -223,34 +267,12 @@ export function OneSignalManager() {
   }, [isLoaded, isSignedIn, userId, getToken]);
 
   const handleEnablePush = useCallback(async () => {
-    if (!oneSignalRef) return;
+    const os = oneSignalRef.current;
+    if (!os) return;
     setPromptState("requesting");
-    try {
-      if (oneSignalRef.Notifications?.requestPermission) {
-        await oneSignalRef.Notifications.requestPermission();
-      }
-      if (
-        typeof Notification !== "undefined" &&
-        Notification.permission === "granted" &&
-        oneSignalRef.User?.PushSubscription?.optIn
-      ) {
-        await oneSignalRef.User.PushSubscription.optIn().catch(() => undefined);
-        setPromptState("hidden");
-        return;
-      }
-      if (typeof Notification !== "undefined" && Notification.permission === "denied") {
-        setPromptState("denied");
-      } else {
-        setPromptState("ready");
-      }
-    } catch {
-      setPromptState(
-        typeof Notification !== "undefined" && Notification.permission === "denied"
-          ? "denied"
-          : "ready",
-      );
-    }
-  }, [oneSignalRef]);
+    const nextState = await requestOneSignalPushPermission(os);
+    setPromptState(nextState);
+  }, []);
 
   const handleDismiss = useCallback(() => {
     try {

@@ -7,9 +7,10 @@ import {
 } from "@aeropool/shared";
 import { useAuth, useUser } from "@clerk/nextjs";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { useEffect, useState, type FormEvent } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { Suspense, useEffect, useState, type FormEvent } from "react";
 import { CarFront, Users } from "lucide-react";
+import { AccountSwitchButton } from "@/components/auth/account-switch-button";
 import { StateBanner } from "@/components/ui/aero-primitives";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -26,13 +27,19 @@ import { getDashboardPathForRole } from "@/lib/route-guard";
 
 type RegisterRole = "PASSENGER" | "DRIVER";
 
-export default function RegisterPage() {
+function RegisterPageContent() {
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const requestedDriver = searchParams.get("role")?.toLowerCase() === "driver";
   const { isLoaded, isSignedIn, getToken } = useAuth();
   const { user: clerkUser } = useUser();
 
-  const [role, setRole] = useState<RegisterRole>("PASSENGER");
+  const [role, setRole] = useState<RegisterRole>(requestedDriver ? "DRIVER" : "PASSENGER");
   const [checkingExisting, setCheckingExisting] = useState(true);
+  const [existingMismatch, setExistingMismatch] = useState<{
+    role: "PASSENGER" | "DRIVER" | "ADMIN";
+    email: string | null;
+  } | null>(null);
 
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
@@ -82,6 +89,10 @@ export default function RegisterPage() {
         }
         const me = await apiFetch<SessionResponseDto>("/auth/me", { token });
         if (me.user && active) {
+          if (requestedDriver && me.user.role !== "DRIVER") {
+            setExistingMismatch({ role: me.user.role, email: me.user.email });
+            return;
+          }
           router.replace(getDashboardPathForRole(me.user.role));
           return;
         }
@@ -102,7 +113,7 @@ export default function RegisterPage() {
     return () => {
       active = false;
     };
-  }, [isLoaded, isSignedIn, getToken, router]);
+  }, [isLoaded, isSignedIn, getToken, router, requestedDriver]);
 
   async function handleSubmitRegistration(e: FormEvent) {
     e.preventDefault();
@@ -168,26 +179,67 @@ export default function RegisterPage() {
     );
   }
 
+  if (existingMismatch) {
+    return (
+      <main className="mx-auto max-w-md px-4 py-12">
+        <Card className="border-slate-200 bg-white shadow-aero-md">
+          <CardHeader className="space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <CardTitle>Existing Account Active</CardTitle>
+              <Badge variant="sky">{existingMismatch.role}</Badge>
+            </div>
+            <CardDescription>
+              You are signed in as{" "}
+              <strong className="text-[#0B192C]">
+                {existingMismatch.email ?? "your active account"}
+              </strong>{" "}
+              ({existingMismatch.role}). Sign out first to register a separate Partner Driver
+              account.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="flex flex-col gap-2.5">
+            <AccountSwitchButton
+              redirectUrl="/sign-up?redirect_url=%2Fregister%3Frole%3Ddriver"
+              label="Sign Out & Register Driver Account"
+              variant="teal"
+              size="lg"
+              className="w-full"
+            />
+            <Link
+              href={getDashboardPathForRole(existingMismatch.role)}
+              className="inline-flex min-h-[42px] items-center justify-center rounded-lg bg-[#0B192C] px-5 text-xs font-semibold text-white hover:bg-[#142B47]"
+            >
+              Go to {existingMismatch.role} Dashboard
+            </Link>
+          </CardContent>
+        </Card>
+      </main>
+    );
+  }
+
   if (!isSignedIn) {
+    const returnTarget = requestedDriver ? "?redirect_url=%2Fregister%3Frole%3Ddriver" : "";
     return (
       <main className="mx-auto max-w-md px-4 py-12">
         <Card>
           <CardHeader>
-            <CardTitle>Sign In First</CardTitle>
+            <CardTitle>
+              {requestedDriver ? "Partner Driver Registration" : "Sign In First"}
+            </CardTitle>
             <CardDescription>
-              Authenticate with Email or Google via Clerk before completing your AeroPool
-              Passenger or Driver profile.
+              Authenticate with Email or Google via Clerk before completing your AeroPool{" "}
+              {requestedDriver ? "Partner Driver" : "Passenger or Driver"} profile.
             </CardDescription>
           </CardHeader>
           <CardContent className="flex flex-wrap gap-3">
             <Link
-              href="/sign-in"
+              href={`/sign-in${returnTarget}`}
               className="inline-flex min-h-[42px] items-center rounded-lg bg-[#0B192C] px-5 text-sm font-semibold text-white hover:bg-[#142B47]"
             >
               Sign In
             </Link>
             <Link
-              href="/sign-up"
+              href={`/sign-up${returnTarget}`}
               className="inline-flex min-h-[42px] items-center rounded-lg border border-slate-300 bg-white px-5 text-sm font-semibold text-[#0B192C] hover:bg-slate-50"
             >
               Sign Up
@@ -467,5 +519,19 @@ export default function RegisterPage() {
         </CardContent>
       </Card>
     </main>
+  );
+}
+
+export default function RegisterPage() {
+  return (
+    <Suspense
+      fallback={
+        <main className="mx-auto max-w-2xl px-4 py-10 sm:px-6">
+          <StateBanner kind="loading" message="Loading AeroPool onboarding..." />
+        </main>
+      }
+    >
+      <RegisterPageContent />
+    </Suspense>
   );
 }

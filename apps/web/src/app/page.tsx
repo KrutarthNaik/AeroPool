@@ -11,6 +11,8 @@ import {
   Users,
 } from "lucide-react";
 import Link from "next/link";
+import { Suspense } from "react";
+import { AccountSwitchButton } from "@/components/auth/account-switch-button";
 import { RouteTimeline, VehicleIllustration } from "@/components/ui/aero-primitives";
 import { Badge } from "@/components/ui/badge";
 import {
@@ -21,6 +23,72 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { webEnv } from "@/lib/env";
+import { getServerSession } from "@/lib/server-auth";
+
+async function RolePortalsGrid() {
+  const session = await getServerSession();
+  const activeRole = session.user?.role ?? null;
+
+  return (
+    <div className="grid gap-4 md:grid-cols-3">
+      {ACCOUNT_PORTALS.map((portal) => {
+        const Icon = portal.icon;
+        const mismatch = Boolean(activeRole && activeRole !== portal.role);
+        return (
+          <Card key={portal.role} className="aero-card-hover flex flex-col justify-between">
+            <CardHeader>
+              <div className="mb-2 flex items-center justify-between">
+                <span
+                  className={`flex h-10 w-10 items-center justify-center rounded-xl ${portal.accent}`}
+                >
+                  <Icon className="h-5 w-5" aria-hidden="true" />
+                </span>
+                <Badge variant="outline">{portal.role}</Badge>
+              </div>
+              <CardTitle className="text-base">{portal.title}</CardTitle>
+              <CardDescription>{portal.description}</CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-2">
+              {mismatch ? (
+                <>
+                  <p className="text-[11px] text-slate-500">
+                    Currently signed in as <strong className="text-[#0B192C]">{activeRole}</strong>.
+                    Switch accounts to access this portal.
+                  </p>
+                  <AccountSwitchButton
+                    redirectUrl={`/sign-in?redirect_url=${encodeURIComponent(portal.href)}`}
+                    label={`Switch Account for ${portal.title}`}
+                    variant="outline"
+                    size="sm"
+                    className="w-full"
+                  />
+                </>
+              ) : (
+                <div className="flex flex-col gap-1.5">
+                  <Link
+                    href={portal.href}
+                    className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#0D9488] hover:text-[#0F766E] hover:underline"
+                  >
+                    Open {portal.title}
+                    <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                  </Link>
+                  {!activeRole && portal.role === "DRIVER" && (
+                    <Link
+                      href="/register/driver"
+                      className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-600 hover:text-[#0B192C] hover:underline"
+                    >
+                      Register as Partner Driver
+                    </Link>
+                  )}
+                </div>
+              )}
+            </CardContent>
+          </Card>
+        );
+      })}
+    </div>
+  );
+}
 
 const ACCOUNT_PORTALS = [
   {
@@ -312,36 +380,20 @@ export default function HomePage() {
         <h2 className="font-display text-xl font-bold tracking-tight text-[#0B192C]">
           Role-Protected Portals
         </h2>
-        <div className="grid gap-4 md:grid-cols-3">
-          {ACCOUNT_PORTALS.map((portal) => {
-            const Icon = portal.icon;
-            return (
-              <Card key={portal.role} className="aero-card-hover flex flex-col justify-between">
-                <CardHeader>
-                  <div className="mb-2 flex items-center justify-between">
-                    <span
-                      className={`flex h-10 w-10 items-center justify-center rounded-xl ${portal.accent}`}
-                    >
-                      <Icon className="h-5 w-5" aria-hidden="true" />
-                    </span>
-                    <Badge variant="outline">{portal.role}</Badge>
-                  </div>
-                  <CardTitle className="text-base">{portal.title}</CardTitle>
-                  <CardDescription>{portal.description}</CardDescription>
-                </CardHeader>
-                <CardContent>
-                  <Link
-                    href={portal.href}
-                    className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#0D9488] hover:text-[#0F766E] hover:underline"
-                  >
-                    Open {portal.title}
-                    <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
-                  </Link>
-                </CardContent>
-              </Card>
-            );
-          })}
-        </div>
+        <Suspense
+          fallback={
+            <div className="grid gap-4 md:grid-cols-3">
+              {ACCOUNT_PORTALS.map((portal) => (
+                <div
+                  key={portal.role}
+                  className="h-44 rounded-2xl border border-slate-200 bg-slate-50/70"
+                />
+              ))}
+            </div>
+          }
+        >
+          <RolePortalsGrid />
+        </Suspense>
       </section>
 
       <footer className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 pt-6 text-xs text-muted-foreground">

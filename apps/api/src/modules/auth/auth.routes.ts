@@ -102,6 +102,7 @@ export function createAuthRouter(
 
   router.get("/me", requireClerkIdentity, async (req, res, next) => {
     try {
+      res.setHeader("Cache-Control", "no-store, private");
       const identity = req.clerkIdentity!;
       let user = await resolveAndLinkUser(repository, identity);
 
@@ -132,6 +133,7 @@ export function createAuthRouter(
 
   router.post("/register/passenger", authRateLimiter, requireClerkIdentity, async (req, res, next) => {
     try {
+      res.setHeader("Cache-Control", "no-store, private");
       const data = parseBody(RegisterPassengerSchema, req.body);
       const identity = req.clerkIdentity!;
 
@@ -165,6 +167,7 @@ export function createAuthRouter(
 
   router.post("/register/driver", authRateLimiter, requireClerkIdentity, async (req, res, next) => {
     try {
+      res.setHeader("Cache-Control", "no-store, private");
       const data = parseBody(RegisterDriverSchema, req.body);
       const identity = req.clerkIdentity!;
 
@@ -213,6 +216,7 @@ export function createAuthRouter(
   // Restricted administrator provisioning requiring server-configured secret header
   router.post("/admin/provision", authRateLimiter, requireClerkIdentity, async (req, res, next) => {
     try {
+      res.setHeader("Cache-Control", "no-store, private");
       const providedSecret = req.header("x-admin-provision-secret");
       if (!timingSafeSecretEquals(providedSecret, env.ADMIN_PROVISIONING_SECRET)) {
         throw new AppError(

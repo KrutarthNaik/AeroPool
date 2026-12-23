@@ -13,6 +13,7 @@ import { createApp } from "../../app.js";
 import { loadEnv } from "../../config/env.js";
 import { AppError } from "../../shared/errors/app-error.js";
 import { resolveAndLinkUser } from "../../shared/middleware/auth.middleware.js";
+import { provisionAdminByClerkUserId } from "./admin-provisioning.js";
 import { InMemoryAuthRepository } from "./auth.repository.js";
 import {
   LiveClerkIdentityResolver,
@@ -92,6 +93,7 @@ describe("@aeropool/api Clerk authentication, RBAC & verification", () => {
       headers: { Authorization: `Bearer ${token}` },
     });
     assert.equal(meRes.status, 200);
+    assert.equal(meRes.headers.get("cache-control"), "no-store, private");
     const meBody = (await meRes.json()) as SessionResponseDto;
     assert.equal(meBody.authenticated, true);
     assert.equal(meBody.needsRegistration, true);
@@ -262,6 +264,7 @@ describe("@aeropool/api Clerk authentication, RBAC & verification", () => {
       headers: { Authorization: `Bearer ${liveToken}` },
     });
     assert.equal(meRes.status, 200);
+    assert.equal(meRes.headers.get("cache-control"), "no-store, private");
     const meBody = (await meRes.json()) as SessionResponseDto;
     assert.equal(meBody.needsRegistration, false);
     assert.equal(meBody.user?.id, legacyId);
@@ -567,5 +570,130 @@ describe("@aeropool/api Clerk authentication, RBAC & verification", () => {
     } finally {
       process.env.NODE_ENV = prevNodeEnv;
     }
+  });
+
+  it("provisions admins idempotently by Clerk user ID, protects existing roles, and preserves roles on repeat login", async () => {
+    const repo = new InMemoryAuthRepository();
+    const deps = {
+      getClerkUser: async (id: string) => ({
+        id,
+        primaryEmailAddressId: "e1",
+        emailAddresses: [
+          {
+            id: "e1",
+            emailAddress: id === "user_new_admin" ? "boss@aeropool.in" : "existing@aeropool.in",
+            verification: { status: "verified" },
+          },
+        ],
+        primaryPhoneNumberId: null,
+        phoneNumbers: [],
+        firstName: "Ops",
+        lastName: "Admin",
+      }),
+      findUserByClerkUserId: async (id: string) => {
+        const u = [...repo.users.values()].find((x) => x.clerkUserId === id);
+        return u
+          ? { id: u.id, clerkUserId: u.clerkUserId, email: u.email, role: u.role, isActive: u.isActive }
+          : null;
+      },
+      findUserByEmail: async (email: string) => {
+        const u = [...repo.users.values()].find((x) => x.email === email.toLowerCase());
+        return u
+          ? { id: u.id, clerkUserId: u.clerkUserId, email: u.email, role: u.role, isActive: u.isActive }
+          : null;
+      },
+      createAdminUser: (input: { clerkUserId: string; email?: string; phone?: string; fullName: string }) =>
+        repo.createAdminUser(input),
+      updateUserRoleAndStatus: async (
+        userId: string,
+        data: { role: "PASSENGER" | "DRIVER" | "ADMIN"; isActive: boolean; clerkUserId?: string },
+      ) => {
+        const u = repo.users.get(userId)!;
+        u.role = data.role;
+        u.isActive = data.isActive;
+        if (data.clerkUserId) u.clerkUserId = data.clerkUserId;
+        return { id: u.id, clerkUserId: u.clerkUserId, email: u.email, role: u.role, isActive: u.isActive };
+      },
+    };
+
+    // Rejects mock or malformed Clerk IDs
+    await assert.rejects(
+      () => provisionAdminByClerkUserId(deps, { clerkUserId: "mock:admin_1" }),
+      (err: unknown) => err instanceof AppError && err.code === "INVALID_CLERK_USER_ID",
+    );
+
+    // Creates new ADMIN
+    const created = await provisionAdminByClerkUserId(deps, { clerkUserId: "user_new_admin" });
+    assert.equal(created.action, "created");
+    assert.equal(created.role, "ADMIN");
+
+    // Idempotent repeat call
+    const repeat = await provisionAdminByClerkUserId(deps, { clerkUserId: "user_new_admin" });
+    assert.equal(repeat.action, "already_admin");
+    assert.equal(repeat.userId, created.userId);
+
+    // Refuses to silently overwrite existing PASSENGER role
+    const existingPassenger = await repo.createPassengerUser({
+      clerkUserId: "user_existing_pass",
+      email: "existing@aeropool.in",
+      fullName: "Existing Passenger",
+      documentType: "PASSPORT",
+      documentReference: "EX123456",
+    });
+    await assert.rejects(
+      () => provisionAdminByClerkUserId(deps, { clerkUserId: "user_existing_pass" }),
+      (err: unknown) => err instanceof AppError && err.statusCode === 409 && err.code === "ROLE_CONFLICT",
+    );
+
+    // Explicit promoteExisting preserves user ID & updates role to ADMIN
+    const promoted = await provisionAdminByClerkUserId(deps, {
+      clerkUserId: "user_existing_pass",
+      promoteExisting: true,
+    });
+    assert.equal(promoted.action, "promoted");
+    assert.equal(promoted.userId, existingPassenger.id);
+    assert.equal(promoted.role, "ADMIN");
+
+    // Repeated /auth/me preserves ADMIN and DRIVER roles without overwriting & emits no-store header
+    const { baseUrl, repo: serverRepo } = await startTestServer({}, true);
+    await serverRepo.createAdminUser({
+      clerkUserId: "user_google_admin",
+      email: "gadmin@aeropool.in",
+      fullName: "Google Admin",
+    });
+    await serverRepo.createDriverUser({
+      clerkUserId: "user_google_driver",
+      email: "gdrive@aeropool.in",
+      fullName: "Google Driver",
+      vehicleMakeModel: "Innova",
+      vehiclePlateNumber: "MH02GD0001",
+      seatCapacity: 4,
+      luggageCapacity: 4,
+      licenseNumber: "MH02-GD-0001",
+      licenseExpiryDate: new Date("2031-01-01"),
+      rcNumber: "RC-GD-0001",
+    });
+
+    const adminMe1 = await fetch(`${baseUrl}/auth/me`, {
+      headers: { Authorization: "Bearer live-clerk:user_google_admin:gadmin@aeropool.in" },
+    });
+    assert.equal(adminMe1.headers.get("cache-control"), "no-store, private");
+    assert.equal(((await adminMe1.json()) as SessionResponseDto).user?.role, "ADMIN");
+
+    const adminMe2 = await fetch(`${baseUrl}/auth/me`, {
+      headers: { Authorization: "Bearer live-clerk:user_google_admin:gadmin@aeropool.in" },
+    });
+    assert.equal(((await adminMe2.json()) as SessionResponseDto).user?.role, "ADMIN");
+
+    const driverMe = await fetch(`${baseUrl}/auth/me`, {
+      headers: { Authorization: "Bearer live-clerk:user_google_driver:gdrive@aeropool.in" },
+    });
+    assert.equal(((await driverMe.json()) as SessionResponseDto).user?.role, "DRIVER");
+
+    // Cross-role access blocked (403)
+    const driverHitsAdmin = await fetch(`${baseUrl}/admin/dashboard`, {
+      headers: { Authorization: "Bearer live-clerk:user_google_driver:gdrive@aeropool.in" },
+    });
+    assert.equal(driverHitsAdmin.status, 403);
   });
 });

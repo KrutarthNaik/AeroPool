@@ -1,17 +1,24 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { getDashboardPathForRole, resolveRoleAccess } from "./route-guard.js";
+import {
+  getDashboardPathForRole,
+  resolveRoleAccess,
+  sanitizeInternalRedirect,
+} from "./route-guard.js";
 
 describe("@aeropool/web route protection helpers", () => {
-  it("redirects unauthenticated users to Clerk sign-in", () => {
+  it("redirects unauthenticated users to Clerk sign-in preserving target portal", () => {
     const res = resolveRoleAccess({
       isSignedIn: false,
       requiredRole: "PASSENGER",
     });
-    assert.deepEqual(res, { allow: false, redirectTo: "/sign-in" });
+    assert.deepEqual(res, {
+      allow: false,
+      redirectTo: "/sign-in?redirect_url=%2Fpassenger",
+    });
   });
 
-  it("redirects invalid/expired Clerk tokens to sign-in and unregistered users to /register", () => {
+  it("redirects invalid/expired Clerk tokens to sign-in with portal redirect and unregistered users to /register", () => {
     assert.deepEqual(
       resolveRoleAccess({
         isSignedIn: true,
@@ -19,7 +26,7 @@ describe("@aeropool/web route protection helpers", () => {
         meErrorCode: "INVALID_SESSION",
         requiredRole: "DRIVER",
       }),
-      { allow: false, redirectTo: "/sign-in" },
+      { allow: false, redirectTo: "/sign-in?redirect_url=%2Fdriver" },
     );
 
     assert.deepEqual(
@@ -33,7 +40,7 @@ describe("@aeropool/web route protection helpers", () => {
     );
   });
 
-  it("blocks cross-role access with /unauthorized and allows matching role", () => {
+  it("blocks cross-role access with /unauthorized?required=... and allows matching role", () => {
     assert.deepEqual(
       resolveRoleAccess({
         isSignedIn: true,
@@ -42,7 +49,7 @@ describe("@aeropool/web route protection helpers", () => {
         userRole: "PASSENGER",
         requiredRole: "ADMIN",
       }),
-      { allow: false, redirectTo: "/unauthorized" },
+      { allow: false, redirectTo: "/unauthorized?required=ADMIN" },
     );
 
     assert.deepEqual(
@@ -59,5 +66,14 @@ describe("@aeropool/web route protection helpers", () => {
     assert.equal(getDashboardPathForRole("PASSENGER"), "/passenger");
     assert.equal(getDashboardPathForRole("DRIVER"), "/driver");
     assert.equal(getDashboardPathForRole("ADMIN"), "/admin");
+  });
+
+  it("sanitizes internal redirects and blocks open redirects", () => {
+    assert.equal(sanitizeInternalRedirect("/driver"), "/driver");
+    assert.equal(sanitizeInternalRedirect("/register?role=driver"), "/register?role=driver");
+    assert.equal(sanitizeInternalRedirect("https://evil.example"), "/register");
+    assert.equal(sanitizeInternalRedirect("//evil.example"), "/register");
+    assert.equal(sanitizeInternalRedirect("javascript:alert(1)"), "/register");
+    assert.equal(sanitizeInternalRedirect(undefined, "/admin"), "/admin");
   });
 });

@@ -19,7 +19,8 @@
     "db:generate": "npm run db:generate -w @aeropool/api",
     "db:migrate": "npm run db:migrate -w @aeropool/api",
     "db:migrate:dev": "npm run db:migrate:dev -w @aeropool/api",
-    "db:seed": "npm run db:seed -w @aeropool/api"
+    "db:seed": "npm run db:seed -w @aeropool/api",
+    "admin:provision": "npm run admin:provision -w @aeropool/api --"
   },
   "devDependencies": {
     "typescript": "^5.7.3"

@@ -2,6 +2,7 @@ import { Show, SignInButton, SignUpButton, UserButton } from "@clerk/nextjs";
 import { Plane } from "lucide-react";
 import Link from "next/link";
 import { Suspense } from "react";
+import { AccountSwitchButton } from "@/components/auth/account-switch-button";
 import { webEnv } from "@/lib/env";
 import { getDashboardPathForRole } from "@/lib/route-guard";
 import { getServerSession } from "@/lib/server-auth";
@@ -43,6 +44,14 @@ async function NavbarAuthControls() {
             <span className="hidden rounded-full border border-[#38BDF8]/35 bg-[#38BDF8]/15 px-2.5 py-0.5 text-[11px] font-semibold tracking-wide text-[#38BDF8] sm:inline-flex">
               {user.role}
             </span>
+            {user.email && (
+              <span
+                className="hidden max-w-[180px] truncate text-xs text-slate-300 md:inline"
+                title={user.email}
+              >
+                {user.email}
+              </span>
+            )}
           </>
         ) : (
           <Link
@@ -52,6 +61,13 @@ async function NavbarAuthControls() {
             Complete Profile
           </Link>
         )}
+        <AccountSwitchButton
+          redirectUrl="/sign-in"
+          label="Switch Account"
+          variant="ghost"
+          size="sm"
+          className="text-slate-200 hover:bg-white/10 hover:text-white"
+        />
         <UserButton />
       </Show>
     </nav>

@@ -1,8 +1,74 @@
 import { SignUp } from "@clerk/nextjs";
 import { CheckCircle2, PlaneLanding, ShieldCheck } from "lucide-react";
+import Link from "next/link";
 import { Suspense } from "react";
+import { AccountSwitchButton } from "@/components/auth/account-switch-button";
+import { Badge } from "@/components/ui/badge";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { getDashboardPathForRole, sanitizeInternalRedirect } from "@/lib/route-guard";
+import { getServerSession } from "@/lib/server-auth";
 
-export default function SignUpPage() {
+async function SignUpCardContent({ redirectUrl }: { redirectUrl: string }) {
+  const session = await getServerSession();
+
+  if (session.isSignedIn) {
+    const activeRole = session.user?.role ?? null;
+    const dashboardHref = activeRole ? getDashboardPathForRole(activeRole) : "/register";
+    const switchTarget = `/sign-up?redirect_url=${encodeURIComponent(redirectUrl)}`;
+
+    return (
+      <Card className="w-full max-w-md border-slate-200 bg-white shadow-aero-md">
+        <CardHeader className="space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <CardTitle>Active Session Detected</CardTitle>
+            <Badge variant={activeRole ? "sky" : "warning"}>
+              {activeRole ?? "ONBOARDING PENDING"}
+            </Badge>
+          </div>
+          <CardDescription>
+            You are currently signed in as{" "}
+            <strong className="text-[#0B192C]">
+              {session.user?.email ?? session.user?.phone ?? "your active Clerk account"}
+            </strong>
+            . Sign out before creating a separate Passenger or Partner Driver account.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="flex flex-col gap-2.5">
+          <Link
+            href={dashboardHref}
+            className="inline-flex min-h-[42px] items-center justify-center rounded-lg bg-[#0B192C] px-4 text-sm font-semibold text-white hover:bg-[#142B47]"
+          >
+            {activeRole ? `Continue to ${activeRole} Dashboard` : "Complete Onboarding"}
+          </Link>
+          <AccountSwitchButton
+            redirectUrl={switchTarget}
+            label="Sign Out & Create New Account"
+            variant="teal"
+            size="lg"
+            className="w-full"
+          />
+          <AccountSwitchButton
+            redirectUrl="/"
+            label="Sign Out"
+            variant="outline"
+            className="w-full"
+          />
+        </CardContent>
+      </Card>
+    );
+  }
+
+  return <SignUp fallbackRedirectUrl={redirectUrl} />;
+}
+
+export default async function SignUpPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ redirect_url?: string }>;
+}) {
+  const params = await searchParams;
+  const safeRedirect = sanitizeInternalRedirect(params.redirect_url, "/register");
+
   return (
     <main className="mx-auto grid min-h-[calc(100vh-65px)] max-w-5xl items-center gap-8 px-4 py-10 sm:px-6 lg:grid-cols-2 lg:px-8">
       <section className="aero-hero-bg hidden flex-col justify-between rounded-3xl border border-slate-800 p-8 text-white shadow-aero-md lg:flex">
@@ -32,7 +98,7 @@ export default function SignUpPage() {
       </section>
       <div className="flex justify-center">
         <Suspense fallback={<p className="text-sm text-muted-foreground">Loading sign-up...</p>}>
-          <SignUp />
+          <SignUpCardContent redirectUrl={safeRedirect} />
         </Suspense>
       </div>
     </main>

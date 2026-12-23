@@ -5,6 +5,21 @@ export type RouteAccessDecision =
   | { allow: false; redirectTo: string };
 
 /**
+ * Allows only safe relative internal application paths (prevents open redirects).
+ */
+export function sanitizeInternalRedirect(
+  raw: string | undefined | null,
+  fallback = "/register",
+): string {
+  const trimmed = raw?.trim();
+  if (!trimmed) return fallback;
+  if (!trimmed.startsWith("/") || trimmed.startsWith("//") || trimmed.includes("\\")) {
+    return fallback;
+  }
+  return trimmed;
+}
+
+/**
  * Pure route-protection decision helper for server-side dashboard pages.
  */
 export function resolveRoleAccess(params: {
@@ -15,12 +30,15 @@ export function resolveRoleAccess(params: {
   userRole?: AccountRole;
   requiredRole: AccountRole;
 }): RouteAccessDecision {
+  const intendedPath = getDashboardPathForRole(params.requiredRole);
+  const signInWithRedirect = `/sign-in?redirect_url=${encodeURIComponent(intendedPath)}`;
+
   if (!params.isSignedIn) {
-    return { allow: false, redirectTo: "/sign-in" };
+    return { allow: false, redirectTo: signInWithRedirect };
   }
 
   if (params.meStatusCode === 401) {
-    return { allow: false, redirectTo: "/sign-in" };
+    return { allow: false, redirectTo: signInWithRedirect };
   }
 
   if (params.needsRegistration) {
@@ -28,11 +46,14 @@ export function resolveRoleAccess(params: {
   }
 
   if (!params.userRole || params.meStatusCode !== 200) {
-    return { allow: false, redirectTo: "/sign-in" };
+    return { allow: false, redirectTo: signInWithRedirect };
   }
 
   if (params.userRole !== params.requiredRole) {
-    return { allow: false, redirectTo: "/unauthorized" };
+    return {
+      allow: false,
+      redirectTo: `/unauthorized?required=${encodeURIComponent(params.requiredRole)}`,
+    };
   }
 
   return { allow: true };

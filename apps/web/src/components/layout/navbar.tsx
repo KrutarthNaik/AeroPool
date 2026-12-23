@@ -25,7 +25,7 @@ async function NavbarAuthControls() {
         <SignUpButton mode="modal">
           <button
             type="button"
-            className="min-h-[38px] rounded-lg bg-[#0D9488] px-4 py-1.5 font-semibold text-white shadow-sm transition-colors hover:bg-[#0F766E] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#38BDF8]"
+            className="min-h-[38px] rounded-lg bg-[#00BFA6] px-4 py-1.5 font-semibold text-[#0B1426] shadow-sm transition-colors hover:bg-[#00A892] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#38BDF8]"
           >
             Get Started
           </button>
@@ -56,7 +56,7 @@ async function NavbarAuthControls() {
         ) : (
           <Link
             href="/register"
-            className="min-h-[38px] inline-flex items-center rounded-lg bg-[#0D9488] px-4 py-1.5 font-semibold text-white transition-colors hover:bg-[#0F766E] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#38BDF8]"
+            className="min-h-[38px] inline-flex items-center rounded-lg bg-[#00BFA6] px-4 py-1.5 font-semibold text-[#0B1426] transition-colors hover:bg-[#00A892] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#38BDF8]"
           >
             Complete Profile
           </Link>
@@ -76,20 +76,20 @@ async function NavbarAuthControls() {
 
 export function Navbar() {
   return (
-    <header className="sticky top-0 z-40 border-b border-white/10 bg-[#0B192C]/95 text-white backdrop-blur-md">
+    <header className="sticky top-0 z-40 border-b border-white/10 bg-[#0B1426]/95 text-white backdrop-blur-md">
       <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6 lg:px-8">
         <div className="flex items-center gap-3">
           <Link
             href="/"
             className="flex items-center gap-2.5 rounded-lg font-display text-lg font-extrabold tracking-tight text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#38BDF8]"
           >
-            <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-gradient-to-br from-[#0D9488] to-[#38BDF8] text-[#0B192C] shadow-sm">
+            <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-gradient-to-br from-[#00BFA6] to-[#38BDF8] text-[#0B1426] shadow-sm">
               <Plane className="h-4 w-4 -rotate-45" aria-hidden="true" />
             </span>
             <span>AeroPool</span>
           </Link>
           <span className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/5 px-2.5 py-0.5 text-[11px] font-semibold text-[#38BDF8]">
-            <span className="h-1.5 w-1.5 rounded-full bg-[#0D9488]" aria-hidden="true" />
+            <span className="h-1.5 w-1.5 rounded-full bg-[#00BFA6]" aria-hidden="true" />
             {webEnv.defaultAirportCode}
           </span>
         </div>

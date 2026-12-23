@@ -39,7 +39,7 @@ async function UnauthorizedContent({ requiredRaw }: { requiredRaw?: string }) {
           <div className="space-y-1.5 rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-xs">
             <p className="flex flex-wrap items-center justify-center gap-2">
               <span>Signed in as</span>
-              <strong className="text-[#0B192C]">
+              <strong className="text-[#0B1426]">
                 {session.user.email ?? session.user.phone ?? session.user.id}
               </strong>
               <Badge variant="sky">{session.user.role}</Badge>
@@ -66,7 +66,7 @@ async function UnauthorizedContent({ requiredRaw }: { requiredRaw?: string }) {
 
           <Link
             href={homeHref}
-            className="inline-flex min-h-[42px] items-center justify-center rounded-lg bg-[#0B192C] px-5 text-xs font-semibold text-white hover:bg-[#142B47]"
+            className="inline-flex min-h-[42px] items-center justify-center rounded-lg bg-[#0B1426] px-5 text-xs font-semibold text-white hover:bg-[#14233F]"
           >
             {session.user
               ? `Go to ${session.user.role} Dashboard`
@@ -88,7 +88,7 @@ async function UnauthorizedContent({ requiredRaw }: { requiredRaw?: string }) {
             )}
             <Link
               href="/"
-              className="inline-flex min-h-[36px] items-center rounded-lg px-3.5 text-xs font-medium text-slate-600 hover:bg-slate-100 hover:text-[#0B192C]"
+              className="inline-flex min-h-[36px] items-center rounded-lg px-3.5 text-xs font-medium text-slate-600 hover:bg-slate-100 hover:text-[#0B1426]"
             >
               Home
             </Link>

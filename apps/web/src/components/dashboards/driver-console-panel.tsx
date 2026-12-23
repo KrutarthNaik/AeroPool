@@ -175,7 +175,7 @@ export function DriverConsolePanel({
         <MetricTile
           label="Total Earned"
           value={formatPaiseToInr(state.earnings.totalEarnedPaise)}
-          icon={<Wallet className="h-4 w-4 text-[#0D9488]" aria-hidden="true" />}
+          icon={<Wallet className="h-4 w-4 text-[#00BFA6]" aria-hidden="true" />}
           tone="navy"
         />
         <MetricTile
@@ -187,7 +187,7 @@ export function DriverConsolePanel({
           label="Scheduled Payout"
           value={formatPaiseToInr(state.earnings.scheduledPayoutPaise)}
           sublabel="Pending settlement"
-          tone="teal"
+          tone="emerald"
         />
         <MetricTile
           label="Settled Payout"
@@ -201,8 +201,8 @@ export function DriverConsolePanel({
       <Card className="overflow-hidden border-slate-200/90 shadow-aero">
         <CardHeader className="border-b border-slate-100 bg-slate-50/70">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <CardTitle className="flex items-center gap-2 text-[#0B192C]">
-              <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#0B192C] text-[#38BDF8]">
+            <CardTitle className="flex items-center gap-2 text-[#0B1426]">
+              <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#0B1426] text-[#38BDF8]">
                 <Power className="h-4 w-4" aria-hidden="true" />
               </span>
               BOM Pickup Availability
@@ -250,7 +250,7 @@ export function DriverConsolePanel({
             <div className="space-y-1">
               <label className="text-xs font-medium text-slate-700">Designated BOM Terminal</label>
               <select
-                className="h-[42px] rounded-lg border border-slate-300 bg-white px-3 text-sm text-[#0B192C] focus:border-[#0D9488] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/40"
+                className="h-[44px] rounded-lg border border-slate-300 bg-white px-3 text-sm text-[#0B1426] focus:border-[#00BFA6] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/40"
                 value={terminal}
                 onChange={(e) => setTerminal(e.target.value as "T1" | "T2")}
               >
@@ -259,7 +259,7 @@ export function DriverConsolePanel({
               </select>
             </div>
             <Button
-              size="lg"
+              size="xl"
               disabled={busy !== null || state.availabilityStatus === "ON_TRIP"}
               variant={state.availabilityStatus === "ONLINE" ? "outline" : "teal"}
               onClick={() =>
@@ -276,14 +276,14 @@ export function DriverConsolePanel({
 
       {/* Incoming Offer */}
       {offer && (
-        <Card className="overflow-hidden border-2 border-[#0D9488] bg-[#F0FDFA]/40 shadow-aero-md">
-          <CardHeader className="border-b border-[#0D9488]/20 bg-[#0B192C] text-white">
+        <Card className="overflow-hidden border-2 border-[#00BFA6] bg-[#E6F9F6]/40 shadow-aero-md">
+          <CardHeader className="border-b border-[#00BFA6]/25 bg-[#0B1426] text-white">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <CardTitle className="flex items-center gap-2 text-white">
                 <CarFront className="h-5 w-5 text-[#38BDF8]" aria-hidden="true" />
                 Incoming Shared Ride Offer
               </CardTitle>
-              <Badge variant="teal" className="text-xs font-bold tabular-nums">
+              <Badge variant="emerald" className="text-xs font-bold tabular-nums">
                 Guaranteed Payout: {formatPaiseToInr(offer.guaranteedPayoutPaise)}
               </Badge>
             </div>
@@ -293,37 +293,37 @@ export function DriverConsolePanel({
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-4 pt-5 text-xs">
-            <div className="grid gap-2 rounded-xl border border-[#0D9488]/20 bg-white p-3 sm:grid-cols-4">
+            <div className="grid gap-2 rounded-xl border border-[#00BFA6]/25 bg-white p-3 sm:grid-cols-4">
               <div>
                 <p className="text-[11px] text-slate-500">Terminal</p>
-                <p className="font-semibold text-[#0B192C]">BOM {offer.pickupTerminal}</p>
+                <p className="font-semibold text-[#0B1426]">BOM {offer.pickupTerminal}</p>
               </div>
               <div>
                 <p className="text-[11px] text-slate-500">Vehicle Tier</p>
-                <p className="font-semibold text-[#0B192C]">{offer.vehicleLabel}</p>
+                <p className="font-semibold text-[#0B1426]">{offer.vehicleLabel}</p>
               </div>
               <div>
                 <p className="text-[11px] text-slate-500">Load</p>
-                <p className="font-semibold tabular-nums text-[#0B192C]">
+                <p className="font-semibold tabular-nums text-[#0B1426]">
                   {offer.passengerCount} pax ({offer.totalSeatsUsed} seats) •{" "}
                   {offer.totalLuggageUnits} bags
                 </p>
               </div>
               <div>
                 <p className="text-[11px] text-slate-500">Consolidated Route</p>
-                <p className="font-semibold tabular-nums text-[#0B192C]">
+                <p className="font-semibold tabular-nums text-[#0B1426]">
                   {(offer.totalDistanceMeters / 1000).toFixed(1)} km (~
                   {Math.round(offer.totalDurationSeconds / 60)} min)
                 </p>
               </div>
             </div>
-            <p className="font-medium text-[#0B192C]">
+            <p className="font-medium text-[#0B1426]">
               Drop-Off Areas: {offer.consolidatedAreas.join(" → ")}
             </p>
             <div className="flex flex-wrap gap-2">
               <Button
                 variant="teal"
-                size="lg"
+                size="xl"
                 disabled={busy !== null}
                 onClick={() =>
                   void runAssignmentAction(
@@ -338,7 +338,7 @@ export function DriverConsolePanel({
               </Button>
               <Button
                 variant="outline"
-                size="lg"
+                size="xl"
                 disabled={busy !== null}
                 onClick={() =>
                   void runAssignmentAction(
@@ -359,14 +359,14 @@ export function DriverConsolePanel({
       {/* Active Assignment Execution */}
       {active && (
         <Card className="overflow-hidden border-slate-200/90 shadow-aero-md">
-          <CardHeader className="border-b border-slate-100 bg-[#0B192C] text-white">
+          <CardHeader className="border-b border-slate-100 bg-[#0B1426] text-white">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <CardTitle className="flex items-center gap-2 text-white">
                 <Navigation className="h-5 w-5 text-[#38BDF8]" aria-hidden="true" />
                 Active Shared Ride
                 <Badge variant="sky">{active.bookingStatus}</Badge>
               </CardTitle>
-              <Badge variant="teal" className="tabular-nums">
+              <Badge variant="emerald" className="tabular-nums">
                 Guaranteed: {formatPaiseToInr(active.guaranteedPayoutPaise)}
               </Badge>
             </div>
@@ -380,7 +380,7 @@ export function DriverConsolePanel({
             <div className="flex flex-wrap gap-2">
               {active.bookingStatus === "DRIVER_ASSIGNED" && (
                 <Button
-                  size="sm"
+                  size="xl"
                   variant="teal"
                   disabled={busy !== null}
                   onClick={() =>
@@ -392,13 +392,13 @@ export function DriverConsolePanel({
                     )
                   }
                 >
-                  <MapPin className="mr-1 h-3.5 w-3.5" aria-hidden="true" />
+                  <MapPin className="mr-1.5 h-4 w-4" aria-hidden="true" />
                   Arrived at Pickup Zone
                 </Button>
               )}
               {active.bookingStatus === "PICKUP" && (
                 <Button
-                  size="sm"
+                  size="xl"
                   variant="teal"
                   disabled={busy !== null}
                   onClick={() =>
@@ -416,7 +416,7 @@ export function DriverConsolePanel({
             </div>
 
             <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5">
-              <p className="font-display font-bold text-[#0B192C]">
+              <p className="font-display font-bold text-[#0B1426]">
                 Optimized Drop-Off Sequence & Passenger Boarding OTP
               </p>
               <RouteTimeline
@@ -436,7 +436,7 @@ export function DriverConsolePanel({
                     className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-3"
                   >
                     <div className="space-y-0.5">
-                      <p className="font-semibold text-[#0B192C]">
+                      <p className="font-semibold text-[#0B1426]">
                         Stop #{stop.dropOffOrder}: {stop.generalArea}
                       </p>
                       <p className="text-slate-500">
@@ -497,7 +497,7 @@ export function DriverConsolePanel({
                       ) : (
                         active.bookingStatus === "IN_PROGRESS" && (
                           <Button
-                            size="sm"
+                            size="xl"
                             variant="teal"
                             disabled={busy !== null}
                             onClick={() =>
@@ -552,7 +552,7 @@ export function DriverConsolePanel({
       {/* Partner Operator Vehicle Profile */}
       <Card className="overflow-hidden border-slate-200/90 shadow-aero">
         <CardHeader className="border-b border-slate-100 bg-slate-50/70">
-          <CardTitle className="text-[#0B192C]">Partner Operator & Vehicle Capacity</CardTitle>
+          <CardTitle className="text-[#0B1426]">Partner Operator & Vehicle Capacity</CardTitle>
           <CardDescription>
             Keep your commercial vehicle category and capacity accurate for automated matching.
           </CardDescription>
@@ -572,7 +572,7 @@ export function DriverConsolePanel({
             <div className="space-y-1">
               <label className="font-medium text-slate-700">Vehicle Category</label>
               <select
-                className="h-[42px] w-full rounded-lg border border-slate-300 bg-white px-3 text-sm text-[#0B192C] focus:border-[#0D9488] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/40"
+                className="h-[42px] w-full rounded-lg border border-slate-300 bg-white px-3 text-sm text-[#0B1426] focus:border-[#00BFA6] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/40"
                 value={vehicleCategory}
                 onChange={(e) => setVehicleCategory(e.target.value as VehicleCategory)}
               >
@@ -625,7 +625,7 @@ export function DriverConsolePanel({
       {/* Trip History */}
       <Card className="overflow-hidden border-slate-200/90 shadow-aero">
         <CardHeader className="border-b border-slate-100 bg-slate-50/70">
-          <CardTitle className="text-[#0B192C]">Trip History & Payout Status</CardTitle>
+          <CardTitle className="text-[#0B1426]">Trip History & Payout Status</CardTitle>
         </CardHeader>
         <CardContent className="space-y-2.5 pt-5 text-xs">
           {state.tripHistory.length === 0 ? (
@@ -640,15 +640,15 @@ export function DriverConsolePanel({
                 className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white p-3.5 shadow-sm"
               >
                 <div className="flex flex-wrap items-center gap-2">
-                  <Badge variant={item.status === "COMPLETED" ? "teal" : "secondary"}>
+                  <Badge variant={item.status === "COMPLETED" ? "emerald" : "secondary"}>
                     {item.status}
                   </Badge>
                   <Badge variant="sky">Payout: {item.payoutStatus}</Badge>
-                  <span className="font-medium text-[#0B192C]">
+                  <span className="font-medium text-[#0B1426]">
                     BOM {item.pickupTerminal} → {item.consolidatedAreas.join(" → ")}
                   </span>
                 </div>
-                <span className="font-display text-sm font-bold tabular-nums text-[#0B192C]">
+                <span className="font-display text-sm font-bold tabular-nums text-[#0B1426]">
                   {formatPaiseToInr(item.guaranteedPayoutPaise)}
                 </span>
               </div>

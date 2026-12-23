@@ -30,7 +30,7 @@ import {
 import { useCallback, useEffect, useState } from "react";
 import { VerificationBadge } from "@/components/auth/verification-badge";
 import { AdminReconciliationPanel } from "@/components/dashboards/admin-reconciliation-panel";
-import { MetricTile, StateBanner } from "@/components/ui/aero-primitives";
+import { HorizontalBarChart, MetricTile, StateBanner } from "@/components/ui/aero-primitives";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -100,7 +100,7 @@ function Pager({
 }
 
 const selectCls =
-  "h-9 rounded-lg border border-slate-300 bg-white px-2.5 text-xs text-[#0B192C] focus:border-[#0D9488] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/40";
+  "h-9 rounded-lg border border-slate-300 bg-white px-2.5 text-xs text-[#0B1426] focus:border-[#00BFA6] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/40";
 
 export function AdminOperationsConsole({
   initialPassengerCounts,
@@ -557,8 +557,59 @@ export function AdminOperationsConsole({
                     />
                   </div>
 
+                  <div className="grid gap-4 lg:grid-cols-2">
+                    <HorizontalBarChart
+                      title="Top Demand Routes (Live Volume)"
+                      subtitle="Trip requests grouped by BOM terminal and general destination area."
+                      emptyMessage="No trip requests recorded yet."
+                      items={analytics.topDemandRoutes.slice(0, 6).map((r) => ({
+                        key: `${r.airportCode}:${r.terminalCode}:${r.generalArea}`,
+                        label: `${r.airportCode} ${r.terminalCode} → ${r.generalArea}`,
+                        value: r.tripCount,
+                        displayValue: `${r.tripCount} trip${r.tripCount === 1 ? "" : "s"} (${r.completedCount} done)`,
+                        color: r.completedCount > 0 ? "teal" : "sky",
+                      }))}
+                    />
+
+                    <HorizontalBarChart
+                      title="Marketplace Revenue Split"
+                      subtitle="Integer-paise ledger breakdown from PostgreSQL payment records."
+                      emptyMessage="No captured payment volume recorded yet."
+                      items={[
+                        {
+                          key: "gbv",
+                          label: "Gross Booking Value",
+                          value: analytics.grossBookingValuePaise,
+                          displayValue: formatPaiseToInr(analytics.grossBookingValuePaise),
+                          color: "navy",
+                        },
+                        {
+                          key: "payouts",
+                          label: "Driver Payouts",
+                          value: analytics.driverPayouts.totalPaise,
+                          displayValue: formatPaiseToInr(analytics.driverPayouts.totalPaise),
+                          color: "emerald",
+                        },
+                        {
+                          key: "commission",
+                          label: "Platform Commission",
+                          value: analytics.platformGrossCommissionPaise,
+                          displayValue: formatPaiseToInr(analytics.platformGrossCommissionPaise),
+                          color: "teal",
+                        },
+                        {
+                          key: "refunds",
+                          label: "Refunded Total",
+                          value: analytics.refundedTotalPaise,
+                          displayValue: formatPaiseToInr(analytics.refundedTotalPaise),
+                          color: "slate",
+                        },
+                      ]}
+                    />
+                  </div>
+
                   <div>
-                    <h3 className="mb-2 font-display text-sm font-bold text-[#0B192C]">
+                    <h3 className="mb-2 font-display text-sm font-bold text-[#0B1426]">
                       Highest-Demand Routes
                     </h3>
                     {analytics.topDemandRoutes.length === 0 ? (
@@ -581,14 +632,14 @@ export function AdminOperationsConsole({
                                 key={`${r.airportCode}:${r.terminalCode}:${r.generalArea}`}
                                 className="hover:bg-slate-50/80"
                               >
-                                <td className="px-3 py-2.5 font-semibold text-[#0B192C]">
+                                <td className="px-3 py-2.5 font-semibold text-[#0B1426]">
                                   {r.airportCode} {r.terminalCode}
                                 </td>
                                 <td className="px-3 py-2.5 text-slate-700">{r.generalArea}</td>
-                                <td className="px-3 py-2.5 text-right font-medium text-[#0B192C]">
+                                <td className="px-3 py-2.5 text-right font-medium text-[#0B1426]">
                                   {r.tripCount}
                                 </td>
-                                <td className="px-3 py-2.5 text-right text-[#0F766E]">
+                                <td className="px-3 py-2.5 text-right text-[#15803D]">
                                   {r.completedCount}
                                 </td>
                                 <td className="px-3 py-2.5 text-right text-slate-500">

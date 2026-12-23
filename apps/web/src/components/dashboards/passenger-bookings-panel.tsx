@@ -426,8 +426,8 @@ export function PassengerBookingsPanel({
     <Card className="overflow-hidden border-slate-200/90 shadow-aero">
       <CardHeader className="border-b border-slate-100 bg-slate-50/70">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <CardTitle className="flex items-center gap-2 text-[#0B192C]">
-            <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#0B192C] text-[#38BDF8]">
+          <CardTitle className="flex items-center gap-2 text-[#0B1426]">
+            <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#0B1426] text-[#38BDF8]">
               <Receipt className="h-4 w-4" aria-hidden="true" />
             </span>
             Shared Ride Bookings & Fare Breakdown
@@ -506,7 +506,7 @@ export function PassengerBookingsPanel({
                         <Badge
                           variant={
                             hasCapturedPayment
-                              ? "teal"
+                              ? "emerald"
                               : bookingPayment.status === "FAILED" ||
                                   bookingPayment.status === "CANCELLED"
                                 ? "danger"
@@ -522,10 +522,10 @@ export function PassengerBookingsPanel({
                     </div>
                   </div>
                   <div className="flex flex-col items-start gap-1 tabular-nums sm:items-end">
-                    <Badge variant="teal" className="font-bold">
+                    <Badge variant="emerald" className="font-bold">
                       Save {formatPaiseToInr(fb.savingsPaise)} ({fb.savingsPercent}%)
                     </Badge>
-                    <span className="font-display text-lg font-extrabold text-[#0B192C]">
+                    <span className="font-display text-lg font-extrabold text-[#0B1426]">
                       {formatPaiseToInr(fb.totalFarePaise)}
                     </span>
                   </div>
@@ -541,8 +541,8 @@ export function PassengerBookingsPanel({
 
                 <div className="flex flex-wrap gap-x-4 gap-y-1 rounded-xl bg-slate-50 px-3 py-2 text-slate-600 tabular-nums">
                   <span className="flex items-center gap-1">
-                    <Clock className="h-3.5 w-3.5 text-[#0D9488]" aria-hidden="true" />
-                    Pickup: <strong className="text-[#0B192C]">{formatIst(booking.plannedPickupAt)}</strong> (BOM {booking.pickupTerminal})
+                    <Clock className="h-3.5 w-3.5 text-[#00897B]" aria-hidden="true" />
+                    Pickup: <strong className="text-[#0B1426]">{formatIst(booking.plannedPickupAt)}</strong> (BOM {booking.pickupTerminal})
                   </span>
                   <span>
                     Seats: {booking.totalSeatsUsed}/{booking.maxSeats} • Luggage:{" "}
@@ -556,30 +556,30 @@ export function PassengerBookingsPanel({
 
                 <div className="grid gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 sm:grid-cols-2">
                   <div className="space-y-1.5">
-                    <p className="font-display text-xs font-bold uppercase tracking-wider text-[#0B192C]">
+                    <p className="font-display text-xs font-bold uppercase tracking-wider text-[#0B1426]">
                       Your Fare Breakdown
                     </p>
                     <p className="flex justify-between gap-2 text-slate-600 tabular-nums">
                       <span>Base & Airport Pickup Share</span>
-                      <strong className="text-[#0B192C]">
+                      <strong className="text-[#0B1426]">
                         {formatPaiseToInr(fb.baseAndPickupSharePaise)}
                       </strong>
                     </p>
                     <p className="flex justify-between gap-2 text-slate-600 tabular-nums">
                       <span>Shared Route Segments</span>
-                      <strong className="text-[#0B192C]">
+                      <strong className="text-[#0B1426]">
                         {formatPaiseToInr(fb.sharedSegmentsPaise)}
                       </strong>
                     </p>
                     <p className="flex justify-between gap-2 text-slate-600 tabular-nums">
                       <span>Exclusive Detour / Solo Leg</span>
-                      <strong className="text-[#0B192C]">
+                      <strong className="text-[#0B1426]">
                         {formatPaiseToInr(fb.exclusiveDetourPaise)}
                       </strong>
                     </p>
                     <p className="flex justify-between gap-2 text-slate-600 tabular-nums">
                       <span>Toll Share</span>
-                      <strong className="text-[#0B192C]">
+                      <strong className="text-[#0B1426]">
                         {formatPaiseToInr(fb.tollSharePaise)}
                       </strong>
                     </p>
@@ -589,39 +589,44 @@ export function PassengerBookingsPanel({
                     </p>
                   </div>
                   <div className="space-y-1.5">
-                    <p className="font-display text-xs font-bold uppercase tracking-wider text-[#0B192C]">
+                    <p className="font-display text-xs font-bold uppercase tracking-wider text-[#0B1426]">
                       Group Quote Transparency
                     </p>
                     <p className="flex justify-between gap-2 text-slate-600 tabular-nums">
                       <span>Total Quoted Group Fare</span>
-                      <strong className="text-[#0B192C]">
+                      <strong className="text-[#0B1426]">
                         {formatPaiseToInr(booking.quotedGroupFarePaise)}
                       </strong>
                     </p>
                     <p className="flex justify-between gap-2 text-slate-600 tabular-nums">
                       <span>Platform Commission ({(booking.platformCommissionBps / 100).toFixed(2)}%)</span>
-                      <strong className="text-[#0B192C]">
+                      <strong className="text-[#0B1426]">
                         {formatPaiseToInr(booking.platformCommissionPaise)}
                       </strong>
                     </p>
                     <p className="flex justify-between gap-2 text-slate-600 tabular-nums">
                       <span>Driver Payout</span>
-                      <strong className="text-[#0B192C]">
+                      <strong className="text-[#0B1426]">
                         {formatPaiseToInr(booking.driverPayoutPaise)}
                       </strong>
                     </p>
                     {booking.currentUserSummary.quoteLockedAt && (
-                      <p className="flex items-center gap-1 pt-0.5 font-semibold text-[#0F766E]">
+                      <p className="flex items-center gap-1 pt-0.5 font-semibold text-[#15803D]">
                         <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
                         Quote v{booking.currentUserSummary.acceptedQuoteVersion} locked
                       </p>
                     )}
                     {booking.currentUserSummary.boardingOtp && (
-                      <div className="mt-1.5 inline-flex items-center gap-3 rounded-xl bg-[#0B192C] px-3.5 py-2 text-white shadow-sm">
-                        <span className="text-[10px] font-semibold uppercase tracking-wider text-[#38BDF8]">
-                          Boarding OTP
-                        </span>
-                        <span className="font-mono text-base font-bold tracking-[0.22em] tabular-nums">
+                      <div className="mt-2 flex items-center justify-between gap-3 rounded-xl border border-[#38BDF8]/30 bg-[#0B1426] px-4 py-2.5 text-white shadow-sm">
+                        <div className="flex flex-col">
+                          <span className="text-[10px] font-bold uppercase tracking-[0.18em] text-[#38BDF8]">
+                            Boarding OTP
+                          </span>
+                          <span className="text-[10px] text-slate-300">
+                            Share only with verified driver
+                          </span>
+                        </div>
+                        <span className="border-l border-dashed border-white/30 pl-4 font-mono text-lg font-extrabold tracking-[0.26em] text-[#00BFA6] tabular-nums">
                           {booking.currentUserSummary.boardingOtp}
                         </span>
                       </div>
@@ -642,7 +647,7 @@ export function PassengerBookingsPanel({
                         {seg.isExclusiveDetour
                           ? "exclusive leg"
                           : `shared by ${seg.ridersSharingCount}`}
-                        ): <strong className="text-[#0B192C]">{formatPaiseToInr(seg.allocatedPaise)}</strong>
+                        ): <strong className="text-[#0B1426]">{formatPaiseToInr(seg.allocatedPaise)}</strong>
                       </li>
                     ))}
                   </ul>
@@ -782,20 +787,20 @@ export function PassengerBookingsPanel({
                 </div>
 
                 {receipt && (
-                  <div className="space-y-1.5 rounded-xl border border-[#0D9488]/30 bg-[#F0FDFA] p-3.5 text-[11px] text-[#0B192C] tabular-nums">
-                    <div className="flex flex-wrap items-center justify-between gap-2 font-display font-bold text-[#0F766E]">
+                  <div className="space-y-1.5 rounded-xl border border-[#00BFA6]/30 bg-[#E6F9F6] p-3.5 text-[11px] text-[#0B1426] tabular-nums">
+                    <div className="flex flex-wrap items-center justify-between gap-2 font-display font-bold text-[#007A6A]">
                       <span>Receipt {receipt.receiptNumber}</span>
-                      <Badge variant="teal">
+                      <Badge variant="emerald">
                         {receipt.providerMode.toUpperCase()} • {receipt.paymentStatus}
                       </Badge>
                     </div>
                     <p className="text-slate-600">
-                      Order: <code className="text-[#0B192C]">{receipt.razorpayOrderId}</code>
+                      Order: <code className="text-[#0B1426]">{receipt.razorpayOrderId}</code>
                       {receipt.razorpayPaymentId && (
                         <>
                           {" "}
                           • Payment:{" "}
-                          <code className="text-[#0B192C]">{receipt.razorpayPaymentId}</code>
+                          <code className="text-[#0B1426]">{receipt.razorpayPaymentId}</code>
                         </>
                       )}
                     </p>
@@ -808,11 +813,11 @@ export function PassengerBookingsPanel({
                     </p>
                     <p className="text-slate-600">
                       Platform Gross Commission:{" "}
-                      <strong className="text-[#0B192C]">
+                      <strong className="text-[#0B1426]">
                         {formatPaiseToInr(receipt.marketplaceSplit.platformGrossCommissionPaise)}
                       </strong>{" "}
                       • Driver Earnings Share:{" "}
-                      <strong className="text-[#0B192C]">
+                      <strong className="text-[#0B1426]">
                         {formatPaiseToInr(receipt.marketplaceSplit.driverEarningsSharePaise)}
                       </strong>
                     </p>

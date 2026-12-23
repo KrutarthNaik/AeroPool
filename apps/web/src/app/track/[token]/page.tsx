@@ -111,16 +111,16 @@ export default function PublicSharedTripPage() {
                 <Badge variant="sky">
                   BOM {trip.pickupTerminal} • {trip.vehicleLabel}
                 </Badge>
-                {trip.driverVerified && <Badge variant="teal">Verified Driver</Badge>}
+                {trip.driverVerified && <Badge variant="emerald">Verified Driver</Badge>}
                 {trip.isGpsStale && trip.trackingActive && <Badge variant="warning">Stale GPS</Badge>}
               </div>
 
               <div className="grid gap-1.5 rounded-xl bg-slate-50 p-3.5 text-xs text-slate-600">
                 <p>
                   Driver:{" "}
-                  <strong className="text-[#0B192C]">{trip.driverDisplayName ?? "Pending"}</strong>{" "}
+                  <strong className="text-[#0B1426]">{trip.driverDisplayName ?? "Pending"}</strong>{" "}
                   • Plate:{" "}
-                  <strong className="text-[#0B192C]">{trip.vehiclePlateNumber ?? "Pending"}</strong>
+                  <strong className="text-[#0B1426]">{trip.vehiclePlateNumber ?? "Pending"}</strong>
                 </p>
                 <p>Link expires: {new Date(trip.expiresAt).toLocaleString("en-IN")}</p>
               </div>

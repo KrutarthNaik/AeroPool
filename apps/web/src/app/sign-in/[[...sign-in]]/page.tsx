@@ -27,7 +27,7 @@ async function SignInCardContent({ redirectUrl }: { redirectUrl: string }) {
           </div>
           <CardDescription>
             You are already signed in as{" "}
-            <strong className="text-[#0B192C]">
+            <strong className="text-[#0B1426]">
               {session.user?.email ?? session.user?.phone ?? "your active Clerk account"}
             </strong>
             . To log in to a Driver or Administrator account, sign out first so your current
@@ -37,7 +37,7 @@ async function SignInCardContent({ redirectUrl }: { redirectUrl: string }) {
         <CardContent className="flex flex-col gap-2.5">
           <Link
             href={dashboardHref}
-            className="inline-flex min-h-[42px] items-center justify-center rounded-lg bg-[#0B192C] px-4 text-sm font-semibold text-white hover:bg-[#142B47]"
+            className="inline-flex min-h-[42px] items-center justify-center rounded-lg bg-[#0B1426] px-4 text-sm font-semibold text-white hover:bg-[#14233F]"
           >
             {activeRole ? `Continue to ${activeRole} Dashboard` : "Complete Onboarding"}
           </Link>
@@ -88,7 +88,7 @@ export default async function SignInPage({
         </div>
         <ul className="mt-8 space-y-3 text-xs text-slate-200">
           <li className="flex items-center gap-2">
-            <CheckCircle2 className="h-4 w-4 text-[#0D9488]" aria-hidden="true" />
+            <CheckCircle2 className="h-4 w-4 text-[#00BFA6]" aria-hidden="true" />
             Server-side Clerk authentication with role-based access
           </li>
           <li className="flex items-center gap-2">

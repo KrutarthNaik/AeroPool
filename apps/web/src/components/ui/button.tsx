@@ -7,18 +7,20 @@ const buttonVariants = cva(
   {
     variants: {
       variant: {
-        default: "bg-[#0B192C] text-white shadow-sm hover:bg-[#142B47]",
-        teal: "bg-[#0D9488] text-white shadow-sm hover:bg-[#0F766E]",
-        secondary: "bg-slate-100 text-[#0B192C] hover:bg-slate-200/80",
+        default: "bg-[#0B1426] text-white shadow-sm hover:bg-[#162642]",
+        teal: "bg-[#00BFA6] text-[#0B1426] shadow-sm hover:bg-[#00A892]",
+        emerald: "bg-[#16A34A] text-white shadow-sm hover:bg-[#15803D]",
+        secondary: "bg-slate-100 text-[#0B1426] hover:bg-slate-200/80",
         outline:
-          "border border-slate-300 bg-white text-[#0B192C] hover:border-slate-400 hover:bg-slate-50",
-        ghost: "text-[#0B192C] hover:bg-slate-100",
+          "border border-slate-300 bg-white text-[#0B1426] hover:border-slate-400 hover:bg-slate-50",
+        ghost: "text-[#0B1426] hover:bg-slate-100",
         destructive: "bg-rose-600 text-white shadow-sm hover:bg-rose-700",
       },
       size: {
         default: "min-h-[42px] px-4 py-2",
         sm: "min-h-[36px] px-3 py-1.5 text-xs",
         lg: "min-h-[46px] px-6 py-2.5 text-sm",
+        xl: "min-h-[52px] px-6 py-3 text-base",
       },
     },
     defaultVariants: {

@@ -190,7 +190,7 @@ function RegisterPageContent() {
             </div>
             <CardDescription>
               You are signed in as{" "}
-              <strong className="text-[#0B192C]">
+              <strong className="text-[#0B1426]">
                 {existingMismatch.email ?? "your active account"}
               </strong>{" "}
               ({existingMismatch.role}). Sign out first to register a separate Partner Driver
@@ -207,7 +207,7 @@ function RegisterPageContent() {
             />
             <Link
               href={getDashboardPathForRole(existingMismatch.role)}
-              className="inline-flex min-h-[42px] items-center justify-center rounded-lg bg-[#0B192C] px-5 text-xs font-semibold text-white hover:bg-[#142B47]"
+              className="inline-flex min-h-[42px] items-center justify-center rounded-lg bg-[#0B1426] px-5 text-xs font-semibold text-white hover:bg-[#14233F]"
             >
               Go to {existingMismatch.role} Dashboard
             </Link>
@@ -234,13 +234,13 @@ function RegisterPageContent() {
           <CardContent className="flex flex-wrap gap-3">
             <Link
               href={`/sign-in${returnTarget}`}
-              className="inline-flex min-h-[42px] items-center rounded-lg bg-[#0B192C] px-5 text-sm font-semibold text-white hover:bg-[#142B47]"
+              className="inline-flex min-h-[42px] items-center rounded-lg bg-[#0B1426] px-5 text-sm font-semibold text-white hover:bg-[#14233F]"
             >
               Sign In
             </Link>
             <Link
               href={`/sign-up${returnTarget}`}
-              className="inline-flex min-h-[42px] items-center rounded-lg border border-slate-300 bg-white px-5 text-sm font-semibold text-[#0B192C] hover:bg-slate-50"
+              className="inline-flex min-h-[42px] items-center rounded-lg border border-slate-300 bg-white px-5 text-sm font-semibold text-[#0B1426] hover:bg-slate-50"
             >
               Sign Up
             </Link>
@@ -277,21 +277,21 @@ function RegisterPageContent() {
                 onClick={() => setRole("PASSENGER")}
                 className={`flex min-h-[68px] items-center gap-3 rounded-xl border p-3.5 text-left transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#38BDF8] ${
                   role === "PASSENGER"
-                    ? "border-[#0D9488] bg-[#F0FDFA] shadow-xs"
+                    ? "border-[#00BFA6] bg-[#E6F9F6] shadow-xs"
                     : "border-slate-200 bg-white hover:border-slate-300"
                 }`}
               >
                 <span
                   className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-lg ${
                     role === "PASSENGER"
-                      ? "bg-[#0D9488] text-white"
-                      : "bg-slate-100 text-[#0B192C]"
+                      ? "bg-[#00BFA6] text-[#0B1426]"
+                      : "bg-slate-100 text-[#0B1426]"
                   }`}
                 >
                   <Users className="h-5 w-5" aria-hidden="true" />
                 </span>
                 <div>
-                  <p className="font-display text-sm font-bold text-[#0B192C]">Passenger</p>
+                  <p className="font-display text-sm font-bold text-[#0B1426]">Passenger</p>
                   <p className="text-xs text-slate-600">Share cabs & split BOM airport fares</p>
                 </div>
               </button>
@@ -302,21 +302,21 @@ function RegisterPageContent() {
                 onClick={() => setRole("DRIVER")}
                 className={`flex min-h-[68px] items-center gap-3 rounded-xl border p-3.5 text-left transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#38BDF8] ${
                   role === "DRIVER"
-                    ? "border-[#0B192C] bg-[#F0F9FF] shadow-xs"
+                    ? "border-[#0B1426] bg-[#F0F9FF] shadow-xs"
                     : "border-slate-200 bg-white hover:border-slate-300"
                 }`}
               >
                 <span
                   className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-lg ${
                     role === "DRIVER"
-                      ? "bg-[#0B192C] text-[#38BDF8]"
-                      : "bg-slate-100 text-[#0B192C]"
+                      ? "bg-[#0B1426] text-[#38BDF8]"
+                      : "bg-slate-100 text-[#0B1426]"
                   }`}
                 >
                   <CarFront className="h-5 w-5" aria-hidden="true" />
                 </span>
                 <div>
-                  <p className="font-display text-sm font-bold text-[#0B192C]">Partner Driver</p>
+                  <p className="font-display text-sm font-bold text-[#0B1426]">Partner Driver</p>
                   <p className="text-xs text-slate-600">Guaranteed payouts & BOM terminal pickups</p>
                 </div>
               </button>

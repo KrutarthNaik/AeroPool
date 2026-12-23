@@ -4,9 +4,9 @@ import { Badge } from "@/components/ui/badge";
 
 const STATUS_META: Record<
   VerificationStatus,
-  { variant: "teal" | "warning" | "danger"; icon: React.ComponentType<{ className?: string }> }
+  { variant: "emerald" | "warning" | "danger"; icon: React.ComponentType<{ className?: string }> }
 > = {
-  VERIFIED: { variant: "teal", icon: CheckCircle2 },
+  VERIFIED: { variant: "emerald", icon: CheckCircle2 },
   PENDING: { variant: "warning", icon: Clock },
   REJECTED: { variant: "danger", icon: XCircle },
 };

@@ -201,8 +201,8 @@ export function PassengerMatchesPanel({
     <Card className="overflow-hidden border-slate-200/90 shadow-aero">
       <CardHeader className="border-b border-slate-100 bg-slate-50/70">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <CardTitle className="flex items-center gap-2 text-[#0B192C]">
-            <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#0B192C] text-[#38BDF8]">
+          <CardTitle className="flex items-center gap-2 text-[#0B1426]">
+            <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#0B1426] text-[#38BDF8]">
               <Users className="h-4 w-4" aria-hidden="true" />
             </span>
             Shared Cab Matching
@@ -210,7 +210,7 @@ export function PassengerMatchesPanel({
           <Badge
             variant={
               verificationStatus === "VERIFIED"
-                ? "teal"
+                ? "emerald"
                 : verificationStatus === "REJECTED"
                   ? "danger"
                   : "warning"
@@ -240,7 +240,7 @@ export function PassengerMatchesPanel({
         {selectedTripId && (
           <div className="space-y-3 rounded-2xl border border-slate-200 bg-slate-50/70 p-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h3 className="font-display text-sm font-bold text-[#0B192C]">
+              <h3 className="font-display text-sm font-bold text-[#0B1426]">
                 Compatible Shared Pools
               </h3>
               {candidatesResult && (
@@ -279,10 +279,10 @@ export function PassengerMatchesPanel({
                       </div>
                       <div className="space-y-1.5">
                         <div className="flex flex-wrap items-center gap-2">
-                          <span className="font-display text-sm font-bold text-[#0B192C]">
+                          <span className="font-display text-sm font-bold text-[#0B1426]">
                             {match.compatiblePassengerCount} Compatible Co-Passenger(s)
                           </span>
-                          <Badge variant="teal" className="gap-1">
+                          <Badge variant="emerald" className="gap-1">
                             <ShieldCheck className="h-3 w-3" aria-hidden="true" />
                             All Verified
                           </Badge>
@@ -303,15 +303,15 @@ export function PassengerMatchesPanel({
                     </div>
 
                     <div className="flex flex-col items-start gap-1 sm:items-end">
-                      <Badge variant="teal" className="text-xs font-bold tabular-nums">
+                      <Badge variant="emerald" className="text-xs font-bold tabular-nums">
                         Save ₹{match.currentUserSummary.estimatedSavingsInr} (
                         {match.currentUserSummary.savingsPercent}%)
                       </Badge>
                       <div className="flex items-baseline gap-1.5 tabular-nums">
-                        <span className="font-display text-lg font-extrabold text-[#0B192C]">
+                        <span className="font-display text-lg font-extrabold text-[#0B1426]">
                           ₹{match.currentUserSummary.sharedFareInr}
                         </span>
-                        <span className="text-[11px] text-slate-400 line-through">
+                        <span className="text-[11px] text-[#64748B] line-through">
                           ₹{match.currentUserSummary.soloFareInr} solo
                         </span>
                       </div>
@@ -321,20 +321,20 @@ export function PassengerMatchesPanel({
                   <div className="grid gap-2 rounded-xl border border-slate-100 bg-slate-50/80 p-3 sm:grid-cols-3">
                     <div>
                       <p className="text-[11px] text-slate-500">Planned Pickup</p>
-                      <p className="flex items-center gap-1 font-semibold tabular-nums text-[#0B192C]">
-                        <Clock className="h-3.5 w-3.5 text-[#0D9488]" aria-hidden="true" />
+                      <p className="flex items-center gap-1 font-semibold tabular-nums text-[#0B1426]">
+                        <Clock className="h-3.5 w-3.5 text-[#00897B]" aria-hidden="true" />
                         {formatIst(match.plannedPickupAt)}
                       </p>
                     </div>
                     <div>
                       <p className="text-[11px] text-slate-500">Estimated Waiting</p>
-                      <p className="font-semibold tabular-nums text-[#0B192C]">
+                      <p className="font-semibold tabular-nums text-[#0B1426]">
                         ~{match.currentUserSummary.estimatedWaitingMinutes} min wait
                       </p>
                     </div>
                     <div>
                       <p className="text-[11px] text-slate-500">Additional Travel</p>
-                      <p className="font-semibold tabular-nums text-[#0B192C]">
+                      <p className="font-semibold tabular-nums text-[#0B1426]">
                         +{match.currentUserSummary.additionalTravelMinutes} min detour
                       </p>
                     </div>
@@ -357,11 +357,11 @@ export function PassengerMatchesPanel({
 
                   <div className="space-y-1 text-[11px] text-slate-500">
                     <p>
-                      Score weights — Route (45%): <strong className="tabular-nums text-[#0B192C]">{match.score.routeCompatibility}</strong> •
-                      Timing (25%): <strong className="tabular-nums text-[#0B192C]">{match.score.pickupTiming}</strong> •
-                      Detour (15%): <strong className="tabular-nums text-[#0B192C]">{match.score.additionalTravelTime}</strong> •
-                      Luggage (10%): <strong className="tabular-nums text-[#0B192C]">{match.score.luggageCompatibility}</strong> •
-                      Same-Flight (5%): <strong className="tabular-nums text-[#0B192C]">{match.score.sameFlightPreference}</strong>
+                      Score weights — Route (45%): <strong className="tabular-nums text-[#0B1426]">{match.score.routeCompatibility}</strong> •
+                      Timing (25%): <strong className="tabular-nums text-[#0B1426]">{match.score.pickupTiming}</strong> •
+                      Detour (15%): <strong className="tabular-nums text-[#0B1426]">{match.score.additionalTravelTime}</strong> •
+                      Luggage (10%): <strong className="tabular-nums text-[#0B1426]">{match.score.luggageCompatibility}</strong> •
+                      Same-Flight (5%): <strong className="tabular-nums text-[#0B1426]">{match.score.sameFlightPreference}</strong>
                     </p>
                     <p>{match.estimationNote}</p>
                   </div>
@@ -405,7 +405,7 @@ export function PassengerMatchesPanel({
         )}
 
         <div className="space-y-3">
-          <h3 className="font-display text-sm font-bold text-[#0B192C]">Your Match Groups</h3>
+          <h3 className="font-display text-sm font-bold text-[#0B1426]">Your Match Groups</h3>
           {matchGroups.length === 0 ? (
             <StateBanner
               kind="empty"
@@ -430,7 +430,7 @@ export function PassengerMatchesPanel({
                     >
                       {group.status}
                     </Badge>
-                    <strong className="font-display text-sm text-[#0B192C]">
+                    <strong className="font-display text-sm text-[#0B1426]">
                       {group.vehicleLabel} • {group.compatiblePassengerCount} co-passenger(s)
                     </strong>
                     <Badge variant="sky">BOM {group.pickupTerminal}</Badge>
@@ -438,14 +438,14 @@ export function PassengerMatchesPanel({
                       Score {group.matchScore}/100
                     </Badge>
                   </div>
-                  <Badge variant="teal" className="tabular-nums">
+                  <Badge variant="emerald" className="tabular-nums">
                     ₹{group.currentUserSummary.sharedFareInr} • Saved ₹
                     {group.currentUserSummary.estimatedSavingsInr}
                   </Badge>
                 </div>
 
                 <p className="text-slate-600 tabular-nums">
-                  Pickup: <strong className="text-[#0B192C]">{formatIst(group.plannedPickupAt)}</strong> •{" "}
+                  Pickup: <strong className="text-[#0B1426]">{formatIst(group.plannedPickupAt)}</strong> •{" "}
                   Areas: {group.generalAreas.join(" → ")} • Wait: ~
                   {group.currentUserSummary.estimatedWaitingMinutes}m • Extra travel: +
                   {group.currentUserSummary.additionalTravelMinutes}m

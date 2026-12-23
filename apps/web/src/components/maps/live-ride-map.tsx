@@ -3,6 +3,7 @@
 import "leaflet/dist/leaflet.css";
 import { MUMBAI_AIRPORT, type LiveLocationPointDto } from "@aeropool/shared";
 import { useEffect, useRef } from "react";
+import { MapHudOverlay } from "@/components/ui/aero-primitives";
 import { webEnv } from "@/lib/env";
 
 const DEFAULT_ATTRIBUTION =
@@ -85,10 +86,10 @@ export function LiveRideMap({
 
       L.circleMarker(terminalLatLng, {
         radius: 8,
-        color: "#0c4a6e",
-        weight: 2,
-        fillColor: "#0c4a6e",
-        fillOpacity: 0.9,
+        color: "#0B1426",
+        weight: 2.5,
+        fillColor: "#0B1426",
+        fillOpacity: 0.95,
       })
         .bindPopup(`BOM ${terminal.code} — ${terminal.name}`)
         .addTo(group);
@@ -97,9 +98,9 @@ export function LiveRideMap({
         const cabLatLng: [number, number] = [liveLocation.latitude, liveLocation.longitude];
         L.circleMarker(cabLatLng, {
           radius: 10,
-          color: isGpsStale ? "#b45309" : "#059669",
+          color: isGpsStale ? "#b45309" : "#15803D",
           weight: 3,
-          fillColor: isGpsStale ? "#f59e0b" : "#10b981",
+          fillColor: isGpsStale ? "#f59e0b" : "#16A34A",
           fillOpacity: 0.95,
         })
           .bindPopup(
@@ -120,12 +121,28 @@ export function LiveRideMap({
   }, [terminalCode, liveLocation, isGpsStale, trackingActive, estimatedEtaMinutes]);
 
   return (
-    <div className="space-y-1">
-      <div
-        ref={containerRef}
-        className="h-56 w-full overflow-hidden rounded-md border border-border bg-slate-100"
-      />
-      <p className="text-[10px] text-muted-foreground">
+    <div className="space-y-1.5">
+      <div className="relative">
+        <div
+          ref={containerRef}
+          className="relative z-0 h-56 w-full overflow-hidden rounded-xl border border-slate-200 bg-slate-100"
+        />
+        <div className="pointer-events-none absolute left-3 top-3 z-[400]">
+          <MapHudOverlay
+            tone={!trackingActive ? "navy" : isGpsStale ? "warning" : "teal"}
+            label={
+              !trackingActive
+                ? `BOM ${terminalCode} · Tracking idle`
+                : isGpsStale
+                  ? "Stale GPS signal"
+                  : estimatedEtaMinutes !== null
+                    ? `Live GPS · ETA ~${estimatedEtaMinutes} min`
+                    : "Live GPS active"
+            }
+          />
+        </div>
+      </div>
+      <p className="text-[10px] text-[#64748B]">
         Map data: Geoapify / OpenStreetMap contributors.
       </p>
     </div>

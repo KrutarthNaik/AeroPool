@@ -35,7 +35,7 @@ export default async function DriverDashboardPage() {
           <>
             <Badge variant="sky">DRIVER</Badge>
             {data && (
-              <Badge variant={data.dispatchEnabled ? "teal" : "warning"}>
+              <Badge variant={data.dispatchEnabled ? "emerald" : "warning"}>
                 {data.dispatchEnabled ? "Dispatch Eligible" : "Compliance Pending"}
               </Badge>
             )}
@@ -55,8 +55,8 @@ export default async function DriverDashboardPage() {
           <Card className="overflow-hidden border-slate-200/90 shadow-aero">
             <CardHeader className="border-b border-slate-100 bg-slate-50/70">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <CardTitle className="flex items-center gap-2 text-[#0B192C]">
-                  <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#0B192C] text-[#38BDF8]">
+                <CardTitle className="flex items-center gap-2 text-[#0B1426]">
+                  <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#0B1426] text-[#38BDF8]">
                     <ShieldCheck className="h-4 w-4" aria-hidden="true" />
                   </span>
                   Document Verification
@@ -71,13 +71,13 @@ export default async function DriverDashboardPage() {
               <div className="grid gap-2 rounded-xl border border-slate-100 bg-slate-50/80 p-3 text-xs sm:grid-cols-2">
                 <div>
                   <p className="text-slate-500">License Number</p>
-                  <p className="font-semibold tabular-nums text-[#0B192C]">
+                  <p className="font-semibold tabular-nums text-[#0B1426]">
                     {data.verification.licenseNumber}
                   </p>
                 </div>
                 <div>
                   <p className="text-slate-500">RC Number</p>
-                  <p className="font-semibold tabular-nums text-[#0B192C]">
+                  <p className="font-semibold tabular-nums text-[#0B1426]">
                     {data.verification.rcNumber}
                   </p>
                 </div>
@@ -86,7 +86,7 @@ export default async function DriverDashboardPage() {
                   <p
                     className={
                       data.dispatchEnabled
-                        ? "font-semibold text-[#0F766E]"
+                        ? "font-semibold text-[#15803D]"
                         : "font-semibold text-amber-700"
                     }
                   >
@@ -119,8 +119,8 @@ export default async function DriverDashboardPage() {
           <Card className="overflow-hidden border-slate-200/90 shadow-aero">
             <CardHeader className="border-b border-slate-100 bg-slate-50/70">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <CardTitle className="flex items-center gap-2 text-[#0B192C]">
-                  <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#0B192C] text-[#38BDF8]">
+                <CardTitle className="flex items-center gap-2 text-[#0B1426]">
+                  <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#0B1426] text-[#38BDF8]">
                     <CarFront className="h-4 w-4" aria-hidden="true" />
                   </span>
                   Vehicle & Capacity
@@ -134,10 +134,10 @@ export default async function DriverDashboardPage() {
             <CardContent className="space-y-4 pt-5 text-xs">
               <div className="flex items-center justify-between gap-3 rounded-xl border border-slate-100 bg-slate-50/80 p-3.5">
                 <div className="space-y-1">
-                  <p className="font-display text-base font-bold text-[#0B192C]">
+                  <p className="font-display text-base font-bold text-[#0B1426]">
                     {data.profile.vehicleMakeModel}
                   </p>
-                  <p className="font-mono text-xs font-semibold text-[#0F766E]">
+                  <p className="font-mono text-xs font-semibold text-[#00897B]">
                     {data.profile.vehiclePlateNumber}
                   </p>
                 </div>
@@ -155,13 +155,13 @@ export default async function DriverDashboardPage() {
               <div className="grid grid-cols-2 gap-3">
                 <div className="rounded-xl border border-slate-200 bg-white p-3">
                   <p className="text-slate-500">Passenger Seats</p>
-                  <p className="mt-0.5 font-display text-xl font-bold tabular-nums text-[#0B192C]">
+                  <p className="mt-0.5 font-display text-xl font-bold tabular-nums text-[#0B1426]">
                     {data.profile.seatCapacity}
                   </p>
                 </div>
                 <div className="rounded-xl border border-slate-200 bg-white p-3">
                   <p className="text-slate-500">Luggage Units</p>
-                  <p className="mt-0.5 font-display text-xl font-bold tabular-nums text-[#0B192C]">
+                  <p className="mt-0.5 font-display text-xl font-bold tabular-nums text-[#0B1426]">
                     {data.profile.luggageCapacity}
                   </p>
                 </div>

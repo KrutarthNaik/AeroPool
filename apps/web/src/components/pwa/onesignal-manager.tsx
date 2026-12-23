@@ -248,7 +248,7 @@ export function OneSignalManager() {
 
   return (
     <div className="mx-auto flex max-w-6xl items-center justify-between gap-2 px-4 pt-3 sm:px-6 lg:px-8">
-      <div className="flex flex-1 flex-wrap items-center justify-between gap-2 rounded-xl border border-[#38BDF8]/35 bg-[#F0F9FF] px-3.5 py-2.5 text-xs text-[#0B192C] shadow-xs">
+      <div className="flex flex-1 flex-wrap items-center justify-between gap-2 rounded-xl border border-[#38BDF8]/35 bg-[#F0F9FF] px-3.5 py-2.5 text-xs text-[#0B1426] shadow-xs">
         {promptState === "denied" ? (
           <div className="flex items-center gap-2">
             <BellOff className="h-4 w-4 shrink-0 text-amber-700" aria-hidden="true" />
@@ -259,7 +259,7 @@ export function OneSignalManager() {
           </div>
         ) : (
           <div className="flex items-center gap-2">
-            <Bell className="h-4 w-4 shrink-0 text-[#0D9488]" aria-hidden="true" />
+            <Bell className="h-4 w-4 shrink-0 text-[#00897B]" aria-hidden="true" />
             <span>
               Turn on ride alerts for cab matches, booking updates, flight delays, and verified
               payments.

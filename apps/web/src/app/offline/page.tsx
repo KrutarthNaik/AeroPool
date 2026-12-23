@@ -7,10 +7,10 @@ export default function OfflinePage() {
     <main className="mx-auto flex min-h-[75vh] max-w-md items-center justify-center px-4 py-12">
       <Card className="w-full text-center">
         <CardContent className="space-y-4 pt-8">
-          <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-[#0B192C] text-[#38BDF8]">
+          <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-[#0B1426] text-[#38BDF8]">
             <WifiOff className="h-7 w-7" aria-hidden="true" />
           </div>
-          <h1 className="font-display text-xl font-bold tracking-tight text-[#0B192C]">
+          <h1 className="font-display text-xl font-bold tracking-tight text-[#0B1426]">
             You appear to be offline
           </h1>
           <p className="text-sm text-muted-foreground">
@@ -20,7 +20,7 @@ export default function OfflinePage() {
           <div className="flex flex-wrap justify-center gap-2.5 pt-2">
             <Link
               href="/"
-              className="inline-flex min-h-[42px] items-center rounded-lg bg-[#0B192C] px-5 text-sm font-semibold text-white transition-colors hover:bg-[#142B47]"
+              className="inline-flex min-h-[42px] items-center rounded-lg bg-[#0B1426] px-5 text-sm font-semibold text-white transition-colors hover:bg-[#14233F]"
             >
               Retry Connection
             </Link>
@@ -34,11 +34,11 @@ export default function OfflinePage() {
           </div>
           <p className="pt-2 text-xs text-muted-foreground">
             Mumbai Police:{" "}
-            <a href="tel:100" className="font-semibold text-[#0B192C] underline">
+            <a href="tel:100" className="font-semibold text-[#0B1426] underline">
               100
             </a>{" "}
             • Women&apos;s Helpline:{" "}
-            <a href="tel:1091" className="font-semibold text-[#0B192C] underline">
+            <a href="tel:1091" className="font-semibold text-[#0B1426] underline">
               1091
             </a>
           </p>

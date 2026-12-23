@@ -3,6 +3,7 @@
 import "leaflet/dist/leaflet.css";
 import { MUMBAI_AIRPORT } from "@aeropool/shared";
 import { useEffect, useRef } from "react";
+import { MapHudOverlay } from "@/components/ui/aero-primitives";
 import { webEnv } from "@/lib/env";
 
 const DEFAULT_ATTRIBUTION =
@@ -107,10 +108,10 @@ export function TripRouteMap({
 
       L.circleMarker(originLatLng, {
         radius: 8,
-        color: "#0c4a6e",
-        weight: 2,
-        fillColor: "#0c4a6e",
-        fillOpacity: 0.9,
+        color: "#0B1426",
+        weight: 2.5,
+        fillColor: "#0B1426",
+        fillOpacity: 0.95,
       })
         .bindPopup(`BOM ${terminal.code} — ${terminal.name}`)
         .addTo(group);
@@ -119,9 +120,9 @@ export function TripRouteMap({
         const destLatLng: [number, number] = [destination.latitude, destination.longitude];
         L.circleMarker(destLatLng, {
           radius: 8,
-          color: "#0369a1",
-          weight: 2,
-          fillColor: "#0ea5e9",
+          color: "#00897B",
+          weight: 2.5,
+          fillColor: "#00BFA6",
           fillOpacity: 0.95,
         })
           .bindPopup(destination.label)
@@ -133,7 +134,7 @@ export function TripRouteMap({
             : [originLatLng, destLatLng];
 
         const line = L.polyline(polylinePoints, {
-          color: "#0c4a6e",
+          color: "#0B1426",
           weight: 4,
           opacity: 0.85,
         }).addTo(group);
@@ -152,13 +153,25 @@ export function TripRouteMap({
   }, [terminalCode, destination, routeCoordinates]);
 
   return (
-    <div className="space-y-1">
-      <div
-        ref={containerRef}
-        className="relative z-0 h-64 w-full overflow-hidden rounded-md border border-border bg-secondary/40"
-        aria-label="Interactive Mumbai Airport route map"
-      />
-      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground">
+    <div className="space-y-1.5">
+      <div className="relative">
+        <div
+          ref={containerRef}
+          className="relative z-0 h-64 w-full overflow-hidden rounded-xl border border-slate-200 bg-slate-100"
+          aria-label="Interactive Mumbai Airport route map"
+        />
+        <div className="pointer-events-none absolute left-3 top-3 z-[400]">
+          <MapHudOverlay
+            tone={destination ? "teal" : "navy"}
+            label={
+              destination
+                ? `BOM ${terminalCode} → ${destination.label.split(",")[0]}`
+                : `BOM ${terminalCode} · Tap map to drop pin`
+            }
+          />
+        </div>
+      </div>
+      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#64748B]">
         <span>Click anywhere on the map to set your Mumbai destination via reverse geocoding.</span>
         <span>{attribution ?? "Powered by Geoapify | © OpenStreetMap contributors"}</span>
       </div>

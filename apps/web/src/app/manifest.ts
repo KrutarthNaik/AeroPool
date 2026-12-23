@@ -8,8 +8,8 @@ export default function manifest(): MetadataRoute.Manifest {
       "Flight-aware shared premium airport cab platform starting at Mumbai Airport (BOM).",
     start_url: "/",
     display: "standalone",
-    background_color: "#f8fafc",
-    theme_color: "#0B192C",
+    background_color: "#F8FAFC",
+    theme_color: "#0B1426",
     orientation: "portrait-primary",
     icons: [
       {

@@ -65,7 +65,7 @@ export function AdminReconciliationPanel() {
       <CardHeader className="border-b border-slate-100 bg-slate-50/70">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <CardTitle className="text-[#0B192C]">
+            <CardTitle className="text-[#0B1426]">
               Razorpay Payments, Refunds & Reconciliation
             </CardTitle>
             <CardDescription>
@@ -161,7 +161,7 @@ export function AdminReconciliationPanel() {
             )}
 
             <div className="space-y-2">
-              <p className="font-display text-sm font-bold text-[#0B192C]">
+              <p className="font-display text-sm font-bold text-[#0B1426]">
                 Recent Passenger Payments
               </p>
               {data.payments.length === 0 ? (
@@ -183,7 +183,7 @@ export function AdminReconciliationPanel() {
                             <Badge
                               variant={
                                 p.status === "CAPTURED"
-                                  ? "teal"
+                                  ? "emerald"
                                   : p.status === "FAILED"
                                     ? "danger"
                                     : "sky"
@@ -191,7 +191,7 @@ export function AdminReconciliationPanel() {
                             >
                               {p.status}
                             </Badge>
-                            <span className="font-display font-bold tabular-nums text-[#0B192C]">
+                            <span className="font-display font-bold tabular-nums text-[#0B1426]">
                               {formatPaiseToInr(p.amountPaise)}
                             </span>
                             <span className="text-slate-500 tabular-nums">
@@ -238,7 +238,7 @@ export function AdminReconciliationPanel() {
             </div>
 
             <div className="space-y-2">
-              <p className="font-display text-sm font-bold text-[#0B192C]">
+              <p className="font-display text-sm font-bold text-[#0B1426]">
                 Driver Settlements (Razorpay Route)
               </p>
               {data.settlements.length === 0 ? (
@@ -255,7 +255,7 @@ export function AdminReconciliationPanel() {
                           <Badge
                             variant={
                               s.status === "SETTLED"
-                                ? "teal"
+                                ? "emerald"
                                 : s.status === "FAILED"
                                   ? "danger"
                                   : "warning"
@@ -263,7 +263,7 @@ export function AdminReconciliationPanel() {
                           >
                             {s.status}
                           </Badge>
-                          <span className="font-display font-bold tabular-nums text-[#0B192C]">
+                          <span className="font-display font-bold tabular-nums text-[#0B1426]">
                             Payout: {formatPaiseToInr(s.driverPayoutPaise)}
                           </span>
                           <span className="text-slate-500 tabular-nums">

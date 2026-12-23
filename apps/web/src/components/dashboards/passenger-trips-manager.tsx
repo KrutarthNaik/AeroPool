@@ -60,12 +60,19 @@ export function PassengerTripsManager({
   verificationStatus,
   initialMatchGroups,
   initialBookings,
+  initialSearch,
 }: {
   initialTrips: PassengerTripDto[];
   defaultTerminal: "T1" | "T2";
   verificationStatus: VerificationStatus;
   initialMatchGroups: MatchGroupDto[];
   initialBookings: RideBookingDto[];
+  initialSearch?: {
+    terminal?: "T1" | "T2";
+    destination?: string;
+    flight?: string;
+    seats?: string;
+  };
 }) {
   const { getToken } = useAuth();
   const [trips, setTrips] = useState<PassengerTripDto[]>(initialTrips);
@@ -75,8 +82,10 @@ export function PassengerTripsManager({
   const [editingTripId, setEditingTripId] = useState<string | null>(null);
 
   // Airport & Flight
-  const [terminalCode, setTerminalCode] = useState<"T1" | "T2">(defaultTerminal);
-  const [flightNumber, setFlightNumber] = useState("");
+  const [terminalCode, setTerminalCode] = useState<"T1" | "T2">(
+    initialSearch?.terminal ?? defaultTerminal,
+  );
+  const [flightNumber, setFlightNumber] = useState(initialSearch?.flight ?? "");
   const [arrivalDate, setArrivalDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [flightResult, setFlightResult] = useState<FlightLookupResultDto | null>(null);
   const [useManualTime, setUseManualTime] = useState(false);
@@ -84,7 +93,7 @@ export function PassengerTripsManager({
   const [lookingUpFlight, setLookingUpFlight] = useState(false);
 
   // Destination & Route
-  const [destQuery, setDestQuery] = useState("");
+  const [destQuery, setDestQuery] = useState(initialSearch?.destination ?? "");
   const [suggestions, setSuggestions] = useState<PlaceSuggestionDto[]>([]);
   const [placesMode, setPlacesMode] = useState<"mock" | "live" | null>(null);
   const [selectedDest, setSelectedDest] = useState<{
@@ -96,7 +105,7 @@ export function PassengerTripsManager({
   const [routeEstimate, setRouteEstimate] = useState<RouteEstimateDto | null>(null);
 
   // Preferences
-  const [seatCount, setSeatCount] = useState("1");
+  const [seatCount, setSeatCount] = useState(initialSearch?.seats ?? "1");
   const [luggageCount, setLuggageCount] = useState("1");
   const [luggageSize, setLuggageSize] = useState<LuggageSize>("MEDIUM");
   const [pickupReadinessMinutes, setPickupReadinessMinutes] = useState("30");
@@ -526,11 +535,11 @@ export function PassengerTripsManager({
 
   return (
     <div className="space-y-6">
-      <Card className="overflow-hidden border-slate-200/90 shadow-aero">
+      <Card id="plan-arrival" className="scroll-mt-32 overflow-hidden border-slate-200/90 shadow-aero">
         <CardHeader className="border-b border-slate-100 bg-slate-50/70">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <CardTitle className="flex items-center gap-2 text-[#0B192C]">
-              <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#0B192C] text-[#38BDF8]">
+            <CardTitle className="flex items-center gap-2 text-[#0B1426]">
+              <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#0B1426] text-[#38BDF8]">
                 <PlaneLanding className="h-4 w-4" aria-hidden="true" />
               </span>
               {editingTripId ? "Edit Unmatched Trip Request" : "Register Airport Arrival Trip"}
@@ -550,10 +559,10 @@ export function PassengerTripsManager({
             {/* Step 1: Flight & Terminal */}
             <div className="space-y-3">
               <div className="flex items-center gap-2">
-                <span className="flex h-5 w-5 items-center justify-center rounded-full bg-[#0B192C] text-[10px] font-bold text-[#38BDF8]">
+                <span className="flex h-5 w-5 items-center justify-center rounded-full bg-[#0B1426] text-[10px] font-bold text-[#38BDF8]">
                   1
                 </span>
-                <h3 className="font-display text-xs font-bold uppercase tracking-wider text-[#0B192C]">
+                <h3 className="font-display text-xs font-bold uppercase tracking-wider text-[#0B1426]">
                   Flight & Terminal
                 </h3>
               </div>
@@ -566,7 +575,7 @@ export function PassengerTripsManager({
                 <div className="space-y-1">
                   <label className="text-xs font-medium text-slate-700">Terminal</label>
                   <select
-                    className="h-[42px] w-full rounded-lg border border-slate-300 bg-white px-3 text-sm text-[#0B192C] focus:border-[#0D9488] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/40"
+                    className="h-[42px] w-full rounded-lg border border-slate-300 bg-white px-3 text-sm text-[#0B1426] focus:border-[#00BFA6] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/40"
                     value={terminalCode}
                     onChange={(e) => {
                       const next = e.target.value as "T1" | "T2";
@@ -620,7 +629,7 @@ export function PassengerTripsManager({
                     type="checkbox"
                     checked={useManualTime}
                     onChange={(e) => setUseManualTime(e.target.checked)}
-                    className="h-4 w-4 rounded border-slate-300 text-[#0D9488] focus:ring-[#38BDF8]"
+                    className="h-4 w-4 rounded border-slate-300 text-[#00897B] focus:ring-[#38BDF8]"
                   />
                   Enter arrival time manually
                 </label>
@@ -629,7 +638,7 @@ export function PassengerTripsManager({
               {flightResult && (
                 <div className="space-y-1.5 rounded-xl border border-slate-200 bg-slate-50/90 p-3.5 text-xs">
                   <div className="flex flex-wrap items-center gap-2">
-                    <strong className="font-display text-[#0B192C]">
+                    <strong className="font-display text-[#0B1426]">
                       {flightResult.flightNumber} ({flightResult.flightStatus})
                     </strong>
                     <Badge variant="sky">{flightResult.providerMode.toUpperCase()}</Badge>
@@ -676,7 +685,7 @@ export function PassengerTripsManager({
                         estMs + (readinessMin + waitMin) * 60_000,
                       ).toISOString();
                       return (
-                        <p className="text-[11px] font-semibold text-[#0F766E] tabular-nums">
+                        <p className="text-[11px] font-semibold text-[#007A6A] tabular-nums">
                           Recommended Pickup Window: {formatLocal(recStart)} – {formatLocal(recEnd)}
                         </p>
                       );
@@ -703,11 +712,11 @@ export function PassengerTripsManager({
             <div className="space-y-2.5 border-t border-slate-100 pt-5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
-                  <span className="flex h-5 w-5 items-center justify-center rounded-full bg-[#0B192C] text-[10px] font-bold text-[#38BDF8]">
+                  <span className="flex h-5 w-5 items-center justify-center rounded-full bg-[#0B1426] text-[10px] font-bold text-[#38BDF8]">
                     2
                   </span>
-                  <label className="font-display text-xs font-bold uppercase tracking-wider text-[#0B192C] flex items-center gap-1.5">
-                    <MapPin className="h-3.5 w-3.5 text-[#0D9488]" aria-hidden="true" />
+                  <label className="font-display text-xs font-bold uppercase tracking-wider text-[#0B1426] flex items-center gap-1.5">
+                    <MapPin className="h-3.5 w-3.5 text-[#00897B]" aria-hidden="true" />
                     Destination & Route Map
                   </label>
                 </div>
@@ -733,9 +742,9 @@ export function PassengerTripsManager({
                         <button
                           type="button"
                           onClick={() => void handleSelectSuggestion(s)}
-                          className="w-full px-3.5 py-2.5 text-left text-xs transition-colors hover:bg-[#F0FDFA]"
+                          className="w-full px-3.5 py-2.5 text-left text-xs transition-colors hover:bg-[#E6F9F6]"
                         >
-                          <p className="font-semibold text-[#0B192C]">{s.primaryText}</p>
+                          <p className="font-semibold text-[#0B1426]">{s.primaryText}</p>
                           <p className="text-slate-500">{s.secondaryText}</p>
                         </button>
                       </li>
@@ -745,21 +754,21 @@ export function PassengerTripsManager({
               </div>
 
               {selectedDest && routeEstimate && (
-                <div className="space-y-1.5 rounded-xl border border-[#0D9488]/25 bg-[#F0FDFA] p-3.5 text-xs">
+                <div className="space-y-1.5 rounded-xl border border-[#00BFA6]/25 bg-[#E6F9F6] p-3.5 text-xs">
                   <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-                    <span className="flex items-center gap-1.5 font-semibold text-[#0B192C]">
-                      <Route className="h-3.5 w-3.5 text-[#0D9488]" aria-hidden="true" />
+                    <span className="flex items-center gap-1.5 font-semibold text-[#0B1426]">
+                      <Route className="h-3.5 w-3.5 text-[#00897B]" aria-hidden="true" />
                       BOM {routeEstimate.originTerminal} → {selectedDest.address}
                     </span>
                     <span className="text-slate-600 tabular-nums">
                       Distance:{" "}
-                      <strong className="text-[#0B192C]">
+                      <strong className="text-[#0B1426]">
                         {(routeEstimate.distanceMeters / 1000).toFixed(1)} km
                       </strong>
                     </span>
                     <span className="text-slate-600 tabular-nums">
                       Est. Drive:{" "}
-                      <strong className="text-[#0B192C]">
+                      <strong className="text-[#0B1426]">
                         {Math.round(routeEstimate.durationSeconds / 60)} min
                       </strong>
                       {routeBusy ? " (updating...)" : ""}
@@ -794,10 +803,10 @@ export function PassengerTripsManager({
             {/* Step 3: Seats, Luggage & Pooling Limits */}
             <div className="space-y-4 border-t border-slate-100 pt-5">
               <div className="flex items-center gap-2">
-                <span className="flex h-5 w-5 items-center justify-center rounded-full bg-[#0B192C] text-[10px] font-bold text-[#38BDF8]">
+                <span className="flex h-5 w-5 items-center justify-center rounded-full bg-[#0B1426] text-[10px] font-bold text-[#38BDF8]">
                   3
                 </span>
-                <h3 className="font-display text-xs font-bold uppercase tracking-wider text-[#0B192C]">
+                <h3 className="font-display text-xs font-bold uppercase tracking-wider text-[#0B1426]">
                   Seats, Luggage & Pooling Limits
                 </h3>
               </div>
@@ -828,7 +837,7 @@ export function PassengerTripsManager({
                 <div className="space-y-1">
                   <label className="text-xs font-medium text-slate-700">Luggage Size</label>
                   <select
-                    className="h-[42px] w-full rounded-lg border border-slate-300 bg-white px-3 text-sm text-[#0B192C] focus:border-[#0D9488] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/40"
+                    className="h-[42px] w-full rounded-lg border border-slate-300 bg-white px-3 text-sm text-[#0B1426] focus:border-[#00BFA6] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/40"
                     value={luggageSize}
                     onChange={(e) => setLuggageSize(e.target.value as LuggageSize)}
                   >
@@ -886,7 +895,7 @@ export function PassengerTripsManager({
                     Passenger Matching Preference
                   </label>
                   <select
-                    className="h-[42px] w-full rounded-lg border border-slate-300 bg-white px-3 text-sm text-[#0B192C] focus:border-[#0D9488] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/40"
+                    className="h-[42px] w-full rounded-lg border border-slate-300 bg-white px-3 text-sm text-[#0B1426] focus:border-[#00BFA6] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/40"
                     value={matchingPreference}
                     onChange={(e) => setMatchingPreference(e.target.value as MatchingPreference)}
                   >
@@ -910,12 +919,12 @@ export function PassengerTripsManager({
                   />
                 </div>
                 <div className="flex flex-col gap-2 text-xs">
-                  <label className="flex items-center gap-2 font-medium text-[#0B192C]">
+                  <label className="flex items-center gap-2 font-medium text-[#0B1426]">
                     <input
                       type="checkbox"
                       checked={optInPooling}
                       onChange={(e) => setOptInPooling(e.target.checked)}
-                      className="h-4 w-4 rounded border-slate-300 text-[#0D9488] focus:ring-[#38BDF8]"
+                      className="h-4 w-4 rounded border-slate-300 text-[#00897B] focus:ring-[#38BDF8]"
                     />
                     Opt in to shared cab pooling
                   </label>
@@ -924,7 +933,7 @@ export function PassengerTripsManager({
                       type="checkbox"
                       checked={womenOnlyPreference}
                       onChange={(e) => setWomenOnlyPreference(e.target.checked)}
-                      className="h-4 w-4 rounded border-slate-300 text-[#0D9488] focus:ring-[#38BDF8]"
+                      className="h-4 w-4 rounded border-slate-300 text-[#00897B] focus:ring-[#38BDF8]"
                     />
                     Women-only sharing preference
                   </label>
@@ -933,7 +942,7 @@ export function PassengerTripsManager({
                       type="checkbox"
                       checked={allowCrossTerminal}
                       onChange={(e) => setAllowCrossTerminal(e.target.checked)}
-                      className="h-4 w-4 rounded border-slate-300 text-[#0D9488] focus:ring-[#38BDF8]"
+                      className="h-4 w-4 rounded border-slate-300 text-[#00897B] focus:ring-[#38BDF8]"
                     />
                     Allow cross-terminal (T1/T2) match
                   </label>
@@ -942,19 +951,19 @@ export function PassengerTripsManager({
             </div>
 
             <div className="space-y-2 rounded-xl border border-slate-200 bg-slate-50/80 p-3.5">
-              <p className="text-xs font-semibold text-[#0B192C]">
+              <p className="text-xs font-semibold text-[#0B1426]">
                 Optional Proof of Flight Travel (Boarding-Pass Consent)
               </p>
               <p className="text-[11px] text-slate-600">
                 Separate from Account Identity Verification. Your boarding-pass reference is
                 one-way SHA-256 hashed; raw barcode or PNR data is never stored.
               </p>
-              <label className="flex items-center gap-2 text-xs text-[#0B192C]">
+              <label className="flex items-center gap-2 text-xs text-[#0B1426]">
                 <input
                   type="checkbox"
                   checked={boardingPassConsent}
                   onChange={(e) => setBoardingPassConsent(e.target.checked)}
-                  className="h-4 w-4 rounded border-slate-300 text-[#0D9488] focus:ring-[#38BDF8]"
+                  className="h-4 w-4 rounded border-slate-300 text-[#00897B] focus:ring-[#38BDF8]"
                 />
                 I consent to submitting a hashed confirmation reference as proof of travel.
               </label>
@@ -988,7 +997,7 @@ export function PassengerTripsManager({
 
       <Card className="overflow-hidden border-slate-200/90 shadow-aero">
         <CardHeader className="border-b border-slate-100 bg-slate-50/70">
-          <CardTitle className="text-[#0B192C]">Your Airport Trip Requests</CardTitle>
+          <CardTitle className="text-[#0B1426]">Your Airport Trip Requests</CardTitle>
           <CardDescription>
             Edit, refresh flight delay windows, or cancel unmatched requests.
           </CardDescription>
@@ -1007,7 +1016,7 @@ export function PassengerTripsManager({
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="font-display text-sm font-bold text-[#0B192C]">
+                    <span className="font-display text-sm font-bold text-[#0B1426]">
                       {trip.flightNumber} → {trip.destinationAddress}
                     </span>
                     <Badge
@@ -1034,7 +1043,7 @@ export function PassengerTripsManager({
 
                 <div className="flex flex-wrap gap-x-4 gap-y-1 text-slate-600 tabular-nums">
                   <span className="flex items-center gap-1">
-                    <Clock className="h-3.5 w-3.5 text-[#0D9488]" aria-hidden="true" />
+                    <Clock className="h-3.5 w-3.5 text-[#00897B]" aria-hidden="true" />
                     Pickup: {formatLocal(trip.pickupWindowStart)} –{" "}
                     {formatLocal(trip.pickupWindowEnd)}
                   </span>
@@ -1112,7 +1121,8 @@ export function PassengerTripsManager({
         </CardContent>
       </Card>
 
-      <PassengerMatchesPanel
+      <div id="matches" className="scroll-mt-32">
+        <PassengerMatchesPanel
         verificationStatus={verificationStatus}
         selectedTripId={matchingTripId}
         initialMatchGroups={matchGroups}
@@ -1144,8 +1154,10 @@ export function PassengerTripsManager({
           })();
         }}
       />
+      </div>
 
-      <PassengerBookingsPanel
+      <div id="bookings" className="scroll-mt-32">
+        <PassengerBookingsPanel
         initialBookings={bookings}
         onBookingsChanged={() => {
           void (async () => {
@@ -1167,6 +1179,7 @@ export function PassengerTripsManager({
           })();
         }}
       />
+      </div>
     </div>
   );
 }

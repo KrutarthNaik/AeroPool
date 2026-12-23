@@ -17,10 +17,12 @@ const config: Config = {
       colors: {
         background: "hsl(var(--background))",
         foreground: "hsl(var(--foreground))",
-        navy: "#0B192C",
-        "aero-teal": "#0D9488",
+        navy: "#0B1426",
+        "aero-teal": "#00BFA6",
         "aero-sky": "#38BDF8",
         cloud: "#F8FAFC",
+        "slate-muted": "#64748B",
+        "emerald-brand": "#16A34A",
         card: {
           DEFAULT: "hsl(var(--card))",
           foreground: "hsl(var(--card-foreground))",

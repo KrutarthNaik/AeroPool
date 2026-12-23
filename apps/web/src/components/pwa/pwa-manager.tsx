@@ -61,7 +61,7 @@ export function PwaManager() {
             void installEvent.prompt().finally(() => setInstallEvent(null));
           }}
         >
-          <Download className="h-3.5 w-3.5 text-[#0D9488]" aria-hidden="true" />
+          <Download className="h-3.5 w-3.5 text-[#00897B]" aria-hidden="true" />
           Install AeroPool App
         </Button>
       )}

@@ -283,8 +283,8 @@ export function LiveRideSafetyPanel({
   return (
     <div className="space-y-3 rounded-2xl border border-slate-200 bg-slate-50/90 p-3.5 text-xs">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-2 font-semibold text-[#0B192C]">
-          <span className="flex h-6 w-6 items-center justify-center rounded-md bg-[#0B192C] text-[#38BDF8]">
+        <div className="flex flex-wrap items-center gap-2 font-semibold text-[#0B1426]">
+          <span className="flex h-6 w-6 items-center justify-center rounded-md bg-[#0B1426] text-[#38BDF8]">
             <Radio className="h-3.5 w-3.5" aria-hidden="true" />
           </span>
           <span className="font-display">Live Ride Tracking & Safety</span>
@@ -377,15 +377,15 @@ export function LiveRideSafetyPanel({
 
           <div className="grid gap-3 sm:grid-cols-2">
             <div className="space-y-1.5 rounded-xl border border-slate-200 bg-white p-3">
-              <p className="flex items-center gap-1.5 font-display font-bold text-[#0B192C]">
-                <ShieldCheck className="h-4 w-4 text-[#0D9488]" aria-hidden="true" />
+              <p className="flex items-center gap-1.5 font-display font-bold text-[#0B1426]">
+                <ShieldCheck className="h-4 w-4 text-[#16A34A]" aria-hidden="true" />
                 Driver & Vehicle Verification
               </p>
               {tracking.driverDisplayName ? (
                 <>
-                  <p className="flex flex-wrap items-center gap-2 text-[#0B192C]">
+                  <p className="flex flex-wrap items-center gap-2 text-[#0B1426]">
                     <span className="font-semibold">{tracking.driverDisplayName}</span>
-                    <Badge variant={tracking.driverVerified ? "teal" : "warning"}>
+                    <Badge variant={tracking.driverVerified ? "emerald" : "warning"}>
                       {tracking.driverVerified ? "VERIFIED" : "UNVERIFIED"}
                     </Badge>
                   </p>
@@ -401,7 +401,7 @@ export function LiveRideSafetyPanel({
             </div>
 
             <div className="space-y-2 rounded-xl border border-slate-200 bg-white p-3">
-              <p className="font-display font-bold text-[#0B192C]">
+              <p className="font-display font-bold text-[#0B1426]">
                 Passenger Boarding & Drop-Off Progress
               </p>
               <RouteTimeline
@@ -425,8 +425,8 @@ export function LiveRideSafetyPanel({
 
       <div className="space-y-2 rounded-xl border border-slate-200 bg-white p-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <p className="flex items-center gap-1.5 font-display font-bold text-[#0B192C]">
-            <Link2 className="h-3.5 w-3.5 text-[#0D9488]" aria-hidden="true" />
+          <p className="flex items-center gap-1.5 font-display font-bold text-[#0B1426]">
+            <Link2 className="h-3.5 w-3.5 text-[#00897B]" aria-hidden="true" />
             Time-Limited Live Trip Share Link
           </p>
           <div className="flex flex-wrap items-center gap-2">
@@ -447,7 +447,7 @@ export function LiveRideSafetyPanel({
           </div>
         </div>
         {latestShareUrl && (
-          <p className="break-all rounded-lg border border-[#0D9488]/25 bg-[#F0FDFA] p-2.5 text-[11px] text-[#0F766E]">
+          <p className="break-all rounded-lg border border-[#00BFA6]/25 bg-[#E6F9F6] p-2.5 text-[11px] text-[#007A6A]">
             Share URL:{" "}
             <a href={latestShareUrl} className="font-semibold underline">
               {latestShareUrl}
@@ -462,7 +462,7 @@ export function LiveRideSafetyPanel({
                 className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-slate-50 px-2.5 py-1.5 text-[11px] text-slate-600"
               >
                 <span>
-                  <strong className="text-[#0B192C]">
+                  <strong className="text-[#0B1426]">
                     {l.recipientLabel ?? "Trusted Contact"}
                   </strong>{" "}
                   • Expires{" "}
@@ -492,8 +492,8 @@ export function LiveRideSafetyPanel({
 
       <div className="space-y-1.5 rounded-xl border border-slate-200 bg-white p-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <p className="flex items-center gap-1.5 font-display font-bold text-[#0B192C]">
-            <Bell className="h-3.5 w-3.5 text-[#0D9488]" aria-hidden="true" />
+          <p className="flex items-center gap-1.5 font-display font-bold text-[#0B1426]">
+            <Bell className="h-3.5 w-3.5 text-[#00897B]" aria-hidden="true" />
             Notifications (
             {notifPermission === "unsupported" ? "Unavailable in browser" : notifPermission})
           </p>
@@ -515,7 +515,7 @@ export function LiveRideSafetyPanel({
                 className="flex justify-between gap-2 rounded-lg bg-slate-50 px-2.5 py-1.5"
               >
                 <span>
-                  <strong className="text-[#0B192C]">{n.title}:</strong> {n.body}
+                  <strong className="text-[#0B1426]">{n.title}:</strong> {n.body}
                 </span>
                 <span className="shrink-0 text-slate-500">{n.deliveryStatus}</span>
               </li>
@@ -526,7 +526,7 @@ export function LiveRideSafetyPanel({
 
       {(bookingStatus === "COMPLETED" || bookingStatus === "CANCELLED") && (
         <div className="space-y-2 rounded-xl border border-slate-200 bg-white p-3">
-          <p className="flex items-center gap-1.5 font-display font-bold text-[#0B192C]">
+          <p className="flex items-center gap-1.5 font-display font-bold text-[#0B1426]">
             <Star className="h-3.5 w-3.5 text-amber-500" aria-hidden="true" />
             Rate Ride or Report Safety Concern
           </p>
@@ -534,7 +534,7 @@ export function LiveRideSafetyPanel({
             <select
               value={rating}
               onChange={(e) => setRating(Number(e.target.value))}
-              className="h-9 rounded-lg border border-slate-300 bg-white px-2.5 text-xs text-[#0B192C]"
+              className="h-9 rounded-lg border border-slate-300 bg-white px-2.5 text-xs text-[#0B1426]"
             >
               {[5, 4, 3, 2, 1].map((n) => (
                 <option key={n} value={n}>
@@ -545,7 +545,7 @@ export function LiveRideSafetyPanel({
             <select
               value={safetyCategory}
               onChange={(e) => setSafetyCategory(e.target.value as SafetyIncidentCategory)}
-              className="h-9 rounded-lg border border-slate-300 bg-white px-2.5 text-xs text-[#0B192C]"
+              className="h-9 rounded-lg border border-slate-300 bg-white px-2.5 text-xs text-[#0B1426]"
             >
               {SAFETY_INCIDENT_CATEGORIES.map((c) => (
                 <option key={c} value={c}>

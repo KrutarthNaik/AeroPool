@@ -9,6 +9,8 @@ import { useAuth, useUser } from "@clerk/nextjs";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, type FormEvent } from "react";
+import { CarFront, Users } from "lucide-react";
+import { StateBanner } from "@/components/ui/aero-primitives";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -161,7 +163,7 @@ export default function RegisterPage() {
   if (!isLoaded || checkingExisting) {
     return (
       <main className="mx-auto max-w-2xl px-4 py-10 sm:px-6">
-        <p className="text-sm text-muted-foreground">Checking account status...</p>
+        <StateBanner kind="loading" message="Checking your AeroPool onboarding status..." />
       </main>
     );
   }
@@ -177,16 +179,16 @@ export default function RegisterPage() {
               Passenger or Driver profile.
             </CardDescription>
           </CardHeader>
-          <CardContent className="flex gap-3">
+          <CardContent className="flex flex-wrap gap-3">
             <Link
               href="/sign-in"
-              className="inline-flex h-10 items-center rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground"
+              className="inline-flex min-h-[42px] items-center rounded-lg bg-[#0B192C] px-5 text-sm font-semibold text-white hover:bg-[#142B47]"
             >
               Sign In
             </Link>
             <Link
               href="/sign-up"
-              className="inline-flex h-10 items-center rounded-md border border-border px-4 text-sm font-medium text-foreground"
+              className="inline-flex min-h-[42px] items-center rounded-lg border border-slate-300 bg-white px-5 text-sm font-semibold text-[#0B192C] hover:bg-slate-50"
             >
               Sign Up
             </Link>
@@ -197,41 +199,75 @@ export default function RegisterPage() {
   }
 
   return (
-    <main className="mx-auto max-w-2xl px-4 py-10 sm:px-6">
+    <main className="mx-auto max-w-3xl px-4 py-8 sm:px-6">
       <Card>
-        <CardHeader>
+        <CardHeader className="aero-hero-bg rounded-t-2xl text-white">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <CardTitle>Complete AeroPool Onboarding</CardTitle>
-            <Badge variant="outline">Verification starts as PENDING</Badge>
+            <CardTitle className="text-xl text-white sm:text-2xl">
+              Complete AeroPool Onboarding
+            </CardTitle>
+            <Badge variant="sky">Verification starts as PENDING</Badge>
           </div>
-          <CardDescription>
-            Register as a Passenger or Driver. Administrator accounts require authorized
-            provisioning and cannot be self-registered.
+          <CardDescription className="text-slate-300">
+            Register as a Passenger or registered partner taxi Driver. Administrator accounts
+            require authorized provisioning and cannot be self-registered.
           </CardDescription>
         </CardHeader>
-        <CardContent className="space-y-6">
-          {error && (
-            <div className="rounded-md border border-red-300 bg-red-50 p-3 text-xs text-red-800">
-              {error}
-            </div>
-          )}
+        <CardContent className="space-y-6 pt-6">
+          {error && <StateBanner kind="error" message={error} />}
 
-          <form onSubmit={handleSubmitRegistration} className="space-y-4">
-            <div className="flex gap-2">
-              <Button
+          <form onSubmit={handleSubmitRegistration} className="space-y-5">
+            <div className="grid gap-3 sm:grid-cols-2" role="radiogroup" aria-label="Select account type">
+              <button
                 type="button"
-                variant={role === "PASSENGER" ? "default" : "outline"}
+                role="radio"
+                aria-checked={role === "PASSENGER"}
                 onClick={() => setRole("PASSENGER")}
+                className={`flex min-h-[68px] items-center gap-3 rounded-xl border p-3.5 text-left transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#38BDF8] ${
+                  role === "PASSENGER"
+                    ? "border-[#0D9488] bg-[#F0FDFA] shadow-xs"
+                    : "border-slate-200 bg-white hover:border-slate-300"
+                }`}
               >
-                Passenger
-              </Button>
-              <Button
+                <span
+                  className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-lg ${
+                    role === "PASSENGER"
+                      ? "bg-[#0D9488] text-white"
+                      : "bg-slate-100 text-[#0B192C]"
+                  }`}
+                >
+                  <Users className="h-5 w-5" aria-hidden="true" />
+                </span>
+                <div>
+                  <p className="font-display text-sm font-bold text-[#0B192C]">Passenger</p>
+                  <p className="text-xs text-slate-600">Share cabs & split BOM airport fares</p>
+                </div>
+              </button>
+              <button
                 type="button"
-                variant={role === "DRIVER" ? "default" : "outline"}
+                role="radio"
+                aria-checked={role === "DRIVER"}
                 onClick={() => setRole("DRIVER")}
+                className={`flex min-h-[68px] items-center gap-3 rounded-xl border p-3.5 text-left transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#38BDF8] ${
+                  role === "DRIVER"
+                    ? "border-[#0B192C] bg-[#F0F9FF] shadow-xs"
+                    : "border-slate-200 bg-white hover:border-slate-300"
+                }`}
               >
-                Driver
-              </Button>
+                <span
+                  className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-lg ${
+                    role === "DRIVER"
+                      ? "bg-[#0B192C] text-[#38BDF8]"
+                      : "bg-slate-100 text-[#0B192C]"
+                  }`}
+                >
+                  <CarFront className="h-5 w-5" aria-hidden="true" />
+                </span>
+                <div>
+                  <p className="font-display text-sm font-bold text-[#0B192C]">Partner Driver</p>
+                  <p className="text-xs text-slate-600">Guaranteed payouts & BOM terminal pickups</p>
+                </div>
+              </button>
             </div>
 
             <div className="grid gap-3 sm:grid-cols-2">
@@ -422,7 +458,7 @@ export default function RegisterPage() {
               </div>
             )}
 
-            <Button type="submit" className="w-full" disabled={loading}>
+            <Button type="submit" variant="teal" size="lg" className="w-full" disabled={loading}>
               {loading
                 ? "Creating Account..."
                 : `Complete ${role === "PASSENGER" ? "Passenger" : "Driver"} Registration`}

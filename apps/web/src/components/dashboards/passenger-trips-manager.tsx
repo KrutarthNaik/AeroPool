@@ -21,6 +21,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { PassengerBookingsPanel } from "@/components/dashboards/passenger-bookings-panel";
 import { PassengerMatchesPanel } from "@/components/dashboards/passenger-matches-panel";
 import { TripRouteMap } from "@/components/maps/trip-route-map";
+import { StateBanner } from "@/components/ui/aero-primitives";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -525,181 +526,192 @@ export function PassengerTripsManager({
 
   return (
     <div className="space-y-6">
-      <Card>
-        <CardHeader>
+      <Card className="overflow-hidden border-slate-200/90 shadow-aero">
+        <CardHeader className="border-b border-slate-100 bg-slate-50/70">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <CardTitle className="flex items-center gap-2">
-              <PlaneLanding className="h-5 w-5 text-primary" />
+            <CardTitle className="flex items-center gap-2 text-[#0B192C]">
+              <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#0B192C] text-[#38BDF8]">
+                <PlaneLanding className="h-4 w-4" aria-hidden="true" />
+              </span>
               {editingTripId ? "Edit Unmatched Trip Request" : "Register Airport Arrival Trip"}
             </CardTitle>
-            <Badge variant="secondary">Hub: BOM ({MUMBAI_AIRPORT.city})</Badge>
+            <Badge variant="sky">Hub: BOM ({MUMBAI_AIRPORT.city})</Badge>
           </div>
           <CardDescription>
             Look up your flight arrival at Mumbai Airport, pick a destination, and set seat,
             luggage, and waiting preferences.
           </CardDescription>
         </CardHeader>
-        <CardContent>
-          <form onSubmit={handleSubmit} className="space-y-5">
-            {error && (
-              <div className="rounded-md border border-red-300 bg-red-50 p-3 text-xs text-red-800">
-                {error}
-              </div>
-            )}
-            {notice && (
-              <div className="rounded-md border border-sky-200 bg-sky-50 p-3 text-xs text-sky-900">
-                {notice}
-              </div>
-            )}
+        <CardContent className="pt-5">
+          <form onSubmit={handleSubmit} className="space-y-6">
+            {error && <StateBanner kind="error" message={error} />}
+            {notice && <StateBanner kind="success" message={notice} />}
 
-            <div className="grid gap-3 sm:grid-cols-4">
-              <div className="space-y-1">
-                <label className="text-xs font-medium">Airport</label>
-                <Input value="BOM — Mumbai" disabled />
+            {/* Step 1: Flight & Terminal */}
+            <div className="space-y-3">
+              <div className="flex items-center gap-2">
+                <span className="flex h-5 w-5 items-center justify-center rounded-full bg-[#0B192C] text-[10px] font-bold text-[#38BDF8]">
+                  1
+                </span>
+                <h3 className="font-display text-xs font-bold uppercase tracking-wider text-[#0B192C]">
+                  Flight & Terminal
+                </h3>
               </div>
-              <div className="space-y-1">
-                <label className="text-xs font-medium">Terminal</label>
-                <select
-                  className="h-10 w-full rounded-md border border-border bg-background px-3 text-sm"
-                  value={terminalCode}
-                  onChange={(e) => {
-                    const next = e.target.value as "T1" | "T2";
-                    setTerminalCode(next);
-                    if (selectedDest) {
-                      void refreshRoute(next, selectedDest.latitude, selectedDest.longitude);
-                    }
-                  }}
-                >
-                  <option value="T1">T1 (Domestic)</option>
-                  <option value="T2">T2 (International)</option>
-                </select>
-              </div>
-              <div className="space-y-1">
-                <label className="text-xs font-medium">Flight Number</label>
-                <Input
-                  value={flightNumber}
-                  onChange={(e) => setFlightNumber(e.target.value.toUpperCase())}
-                  placeholder="e.g. 6E501 or AI101"
-                  disabled={Boolean(editingTripId)}
-                  required
-                />
-              </div>
-              <div className="space-y-1">
-                <label className="text-xs font-medium">Arrival Date</label>
-                <Input
-                  type="date"
-                  value={arrivalDate}
-                  onChange={(e) => setArrivalDate(e.target.value)}
-                  disabled={Boolean(editingTripId)}
-                  required
-                />
-              </div>
-            </div>
 
-            <div className="flex flex-wrap items-center gap-3">
-              {!editingTripId && (
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={handleLookupFlight}
-                  disabled={!flightNumber || lookingUpFlight}
-                >
-                  <RefreshCw className="mr-1.5 h-3.5 w-3.5" />
-                  {lookingUpFlight ? "Checking Flight..." : "Lookup Flight Status"}
-                </Button>
-              )}
-              <label className="flex items-center gap-2 text-xs text-muted-foreground">
-                <input
-                  type="checkbox"
-                  checked={useManualTime}
-                  onChange={(e) => setUseManualTime(e.target.checked)}
-                />
-                Enter arrival time manually
-              </label>
-            </div>
-
-            {flightResult && (
-              <div className="rounded-md border border-border bg-secondary/50 p-3 text-xs space-y-1">
-                <div className="flex flex-wrap items-center gap-2">
-                  <strong className="text-foreground">
-                    {flightResult.flightNumber} ({flightResult.flightStatus})
-                  </strong>
-                  <Badge variant="outline">{flightResult.providerMode.toUpperCase()}</Badge>
-                  {flightResult.cached && <Badge variant="secondary">CACHED</Badge>}
-                  {flightResult.fallbackReason && (
-                    <Badge variant="outline" className="border-amber-300 bg-amber-50 text-amber-800">
-                      {flightResult.fallbackReason}
-                    </Badge>
-                  )}
-                  {typeof flightResult.quotaRemaining === "number" &&
-                    typeof flightResult.quotaLimit === "number" && (
-                      <Badge variant="secondary">
-                        Quota: {flightResult.quotaRemaining}/{flightResult.quotaLimit} left
-                      </Badge>
-                    )}
-                  {flightResult.delayMinutes > 0 && (
-                    <Badge variant="outline" className="border-amber-300 bg-amber-50 text-amber-800">
-                      +{flightResult.delayMinutes}m delay
-                    </Badge>
-                  )}
+              <div className="grid gap-3 sm:grid-cols-4">
+                <div className="space-y-1">
+                  <label className="text-xs font-medium text-slate-700">Airport</label>
+                  <Input value="BOM — Mumbai" disabled />
                 </div>
-                <p className="text-muted-foreground">
-                  {flightResult.available
-                    ? [
-                        flightResult.airlineName,
-                        flightResult.departureAirport || flightResult.originAirport
-                          ? `${flightResult.departureAirport ?? flightResult.originAirport} → ${flightResult.arrivalAirport ?? "BOM"}`
-                          : null,
-                        flightResult.departureScheduledAt
-                          ? `Dep: ${formatLocal(flightResult.departureScheduledAt)}`
-                          : null,
-                        `Est. Arrival: ${formatLocal(flightResult.estimatedArrivalAt)}`,
-                        `Terminal: ${flightResult.terminalCode ?? terminalCode}`,
-                      ]
-                        .filter(Boolean)
-                        .join(" • ")
-                    : flightResult.message}
-                </p>
-                {flightResult.available &&
-                  flightResult.estimatedArrivalAt &&
-                  (() => {
-                    const estMs = Date.parse(flightResult.estimatedArrivalAt);
-                    if (Number.isNaN(estMs)) return null;
-                    const readinessMin = Math.max(0, Number(pickupReadinessMinutes) || 30);
-                    const waitMin = Math.max(0, Number(maxWaitingMinutes) || 45);
-                    const recStart = new Date(estMs + readinessMin * 60_000).toISOString();
-                    const recEnd = new Date(
-                      estMs + (readinessMin + waitMin) * 60_000,
-                    ).toISOString();
-                    return (
-                      <p className="text-[11px] font-medium text-foreground">
-                        Recommended Pickup Window: {formatLocal(recStart)} – {formatLocal(recEnd)}
-                      </p>
-                    );
-                  })()}
+                <div className="space-y-1">
+                  <label className="text-xs font-medium text-slate-700">Terminal</label>
+                  <select
+                    className="h-[42px] w-full rounded-lg border border-slate-300 bg-white px-3 text-sm text-[#0B192C] focus:border-[#0D9488] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/40"
+                    value={terminalCode}
+                    onChange={(e) => {
+                      const next = e.target.value as "T1" | "T2";
+                      setTerminalCode(next);
+                      if (selectedDest) {
+                        void refreshRoute(next, selectedDest.latitude, selectedDest.longitude);
+                      }
+                    }}
+                  >
+                    <option value="T1">T1 (Domestic)</option>
+                    <option value="T2">T2 (International)</option>
+                  </select>
+                </div>
+                <div className="space-y-1">
+                  <label className="text-xs font-medium text-slate-700">Flight Number</label>
+                  <Input
+                    value={flightNumber}
+                    onChange={(e) => setFlightNumber(e.target.value.toUpperCase())}
+                    placeholder="e.g. 6E501 or AI101"
+                    disabled={Boolean(editingTripId)}
+                    required
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-xs font-medium text-slate-700">Arrival Date</label>
+                  <Input
+                    type="date"
+                    value={arrivalDate}
+                    onChange={(e) => setArrivalDate(e.target.value)}
+                    disabled={Boolean(editingTripId)}
+                    required
+                  />
+                </div>
               </div>
-            )}
 
-            {useManualTime && (
-              <div className="space-y-1 max-w-xs">
-                <label className="text-xs font-medium">Manual Arrival Date & Time</label>
-                <Input
-                  type="datetime-local"
-                  value={manualArrivalLocal}
-                  onChange={(e) => setManualArrivalLocal(e.target.value)}
-                  required
-                />
-              </div>
-            )}
-
-            <div className="space-y-2 border-t border-border pt-4">
-              <div className="flex items-center justify-between">
-                <label className="text-xs font-medium flex items-center gap-1.5">
-                  <MapPin className="h-3.5 w-3.5 text-primary" />
-                  Mumbai Destination (Autocomplete)
+              <div className="flex flex-wrap items-center gap-3">
+                {!editingTripId && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={handleLookupFlight}
+                    disabled={!flightNumber || lookingUpFlight}
+                  >
+                    <RefreshCw className="mr-1.5 h-3.5 w-3.5" aria-hidden="true" />
+                    {lookingUpFlight ? "Checking Flight..." : "Lookup Flight Status"}
+                  </Button>
+                )}
+                <label className="flex items-center gap-2 text-xs text-slate-600">
+                  <input
+                    type="checkbox"
+                    checked={useManualTime}
+                    onChange={(e) => setUseManualTime(e.target.checked)}
+                    className="h-4 w-4 rounded border-slate-300 text-[#0D9488] focus:ring-[#38BDF8]"
+                  />
+                  Enter arrival time manually
                 </label>
-                {placesMode && <Badge variant="outline">MAPS: {placesMode.toUpperCase()}</Badge>}
+              </div>
+
+              {flightResult && (
+                <div className="space-y-1.5 rounded-xl border border-slate-200 bg-slate-50/90 p-3.5 text-xs">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <strong className="font-display text-[#0B192C]">
+                      {flightResult.flightNumber} ({flightResult.flightStatus})
+                    </strong>
+                    <Badge variant="sky">{flightResult.providerMode.toUpperCase()}</Badge>
+                    {flightResult.cached && <Badge variant="secondary">CACHED</Badge>}
+                    {flightResult.fallbackReason && (
+                      <Badge variant="warning">{flightResult.fallbackReason}</Badge>
+                    )}
+                    {typeof flightResult.quotaRemaining === "number" &&
+                      typeof flightResult.quotaLimit === "number" && (
+                        <Badge variant="outline" className="tabular-nums">
+                          Quota: {flightResult.quotaRemaining}/{flightResult.quotaLimit} left
+                        </Badge>
+                      )}
+                    {flightResult.delayMinutes > 0 && (
+                      <Badge variant="warning">+{flightResult.delayMinutes}m delay</Badge>
+                    )}
+                  </div>
+                  <p className="text-slate-600">
+                    {flightResult.available
+                      ? [
+                          flightResult.airlineName,
+                          flightResult.departureAirport || flightResult.originAirport
+                            ? `${flightResult.departureAirport ?? flightResult.originAirport} → ${flightResult.arrivalAirport ?? "BOM"}`
+                            : null,
+                          flightResult.departureScheduledAt
+                            ? `Dep: ${formatLocal(flightResult.departureScheduledAt)}`
+                            : null,
+                          `Est. Arrival: ${formatLocal(flightResult.estimatedArrivalAt)}`,
+                          `Terminal: ${flightResult.terminalCode ?? terminalCode}`,
+                        ]
+                          .filter(Boolean)
+                          .join(" • ")
+                      : flightResult.message}
+                  </p>
+                  {flightResult.available &&
+                    flightResult.estimatedArrivalAt &&
+                    (() => {
+                      const estMs = Date.parse(flightResult.estimatedArrivalAt);
+                      if (Number.isNaN(estMs)) return null;
+                      const readinessMin = Math.max(0, Number(pickupReadinessMinutes) || 30);
+                      const waitMin = Math.max(0, Number(maxWaitingMinutes) || 45);
+                      const recStart = new Date(estMs + readinessMin * 60_000).toISOString();
+                      const recEnd = new Date(
+                        estMs + (readinessMin + waitMin) * 60_000,
+                      ).toISOString();
+                      return (
+                        <p className="text-[11px] font-semibold text-[#0F766E] tabular-nums">
+                          Recommended Pickup Window: {formatLocal(recStart)} – {formatLocal(recEnd)}
+                        </p>
+                      );
+                    })()}
+                </div>
+              )}
+
+              {useManualTime && (
+                <div className="max-w-xs space-y-1">
+                  <label className="text-xs font-medium text-slate-700">
+                    Manual Arrival Date & Time
+                  </label>
+                  <Input
+                    type="datetime-local"
+                    value={manualArrivalLocal}
+                    onChange={(e) => setManualArrivalLocal(e.target.value)}
+                    required
+                  />
+                </div>
+              )}
+            </div>
+
+            {/* Step 2: Destination & Route Map */}
+            <div className="space-y-2.5 border-t border-slate-100 pt-5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <span className="flex h-5 w-5 items-center justify-center rounded-full bg-[#0B192C] text-[10px] font-bold text-[#38BDF8]">
+                    2
+                  </span>
+                  <label className="font-display text-xs font-bold uppercase tracking-wider text-[#0B192C] flex items-center gap-1.5">
+                    <MapPin className="h-3.5 w-3.5 text-[#0D9488]" aria-hidden="true" />
+                    Destination & Route Map
+                  </label>
+                </div>
+                {placesMode && <Badge variant="sky">MAPS: {placesMode.toUpperCase()}</Badge>}
               </div>
               <div className="relative">
                 <Input
@@ -715,16 +727,16 @@ export function PassengerTripsManager({
                   required
                 />
                 {suggestions.length > 0 && (
-                  <ul className="mt-1 max-h-48 overflow-auto rounded-md border border-border bg-card shadow-md">
+                  <ul className="mt-1 max-h-52 overflow-auto rounded-xl border border-slate-200 bg-white shadow-aero-md">
                     {suggestions.map((s) => (
-                      <li key={s.placeId}>
+                      <li key={s.placeId} className="border-b border-slate-100 last:border-b-0">
                         <button
                           type="button"
                           onClick={() => void handleSelectSuggestion(s)}
-                          className="w-full px-3 py-2 text-left text-xs hover:bg-secondary"
+                          className="w-full px-3.5 py-2.5 text-left text-xs transition-colors hover:bg-[#F0FDFA]"
                         >
-                          <p className="font-medium text-foreground">{s.primaryText}</p>
-                          <p className="text-muted-foreground">{s.secondaryText}</p>
+                          <p className="font-semibold text-[#0B192C]">{s.primaryText}</p>
+                          <p className="text-slate-500">{s.secondaryText}</p>
                         </button>
                       </li>
                     ))}
@@ -733,190 +745,216 @@ export function PassengerTripsManager({
               </div>
 
               {selectedDest && routeEstimate && (
-                <div className="space-y-1.5 rounded-md border border-border bg-secondary/40 p-3 text-xs">
-                  <div className="flex flex-wrap items-center gap-4">
-                    <span className="flex items-center gap-1.5 font-medium text-foreground">
-                      <Route className="h-3.5 w-3.5 text-primary" />
+                <div className="space-y-1.5 rounded-xl border border-[#0D9488]/25 bg-[#F0FDFA] p-3.5 text-xs">
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+                    <span className="flex items-center gap-1.5 font-semibold text-[#0B192C]">
+                      <Route className="h-3.5 w-3.5 text-[#0D9488]" aria-hidden="true" />
                       BOM {routeEstimate.originTerminal} → {selectedDest.address}
                     </span>
-                    <span className="text-muted-foreground">
+                    <span className="text-slate-600 tabular-nums">
                       Distance:{" "}
-                      <strong className="text-foreground">
+                      <strong className="text-[#0B192C]">
                         {(routeEstimate.distanceMeters / 1000).toFixed(1)} km
                       </strong>
                     </span>
-                    <span className="text-muted-foreground">
+                    <span className="text-slate-600 tabular-nums">
                       Est. Drive:{" "}
-                      <strong className="text-foreground">
+                      <strong className="text-[#0B192C]">
                         {Math.round(routeEstimate.durationSeconds / 60)} min
                       </strong>
                       {routeBusy ? " (updating...)" : ""}
                     </span>
-                    <span className="text-muted-foreground">
+                    <span className="text-slate-500 tabular-nums">
                       Coords: {selectedDest.latitude.toFixed(4)}, {selectedDest.longitude.toFixed(4)}
                     </span>
                   </div>
-                  <p className="text-[11px] text-muted-foreground">
-                    {routeEstimate.estimationNote}
-                  </p>
+                  <p className="text-[11px] text-slate-600">{routeEstimate.estimationNote}</p>
                 </div>
               )}
 
-              <TripRouteMap
-                terminalCode={terminalCode}
-                destination={
-                  selectedDest
-                    ? {
-                        latitude: selectedDest.latitude,
-                        longitude: selectedDest.longitude,
-                        label: selectedDest.address,
-                      }
-                    : null
-                }
-                routeCoordinates={routeEstimate?.coordinates}
-                attribution={routeEstimate?.attribution}
-                onSelectCoordinates={(lat, lng) => void handleMapClick(lat, lng)}
-              />
+              <div className="overflow-hidden rounded-xl border border-slate-200">
+                <TripRouteMap
+                  terminalCode={terminalCode}
+                  destination={
+                    selectedDest
+                      ? {
+                          latitude: selectedDest.latitude,
+                          longitude: selectedDest.longitude,
+                          label: selectedDest.address,
+                        }
+                      : null
+                  }
+                  routeCoordinates={routeEstimate?.coordinates}
+                  attribution={routeEstimate?.attribution}
+                  onSelectCoordinates={(lat, lng) => void handleMapClick(lat, lng)}
+                />
+              </div>
             </div>
 
-            <div className="grid gap-3 border-t border-border pt-4 sm:grid-cols-3">
-              <div className="space-y-1">
-                <label className="text-xs font-medium">Seats Needed (1–4)</label>
-                <Input
-                  type="number"
-                  min={1}
-                  max={4}
-                  value={seatCount}
-                  onChange={(e) => setSeatCount(e.target.value)}
-                  required
-                />
+            {/* Step 3: Seats, Luggage & Pooling Limits */}
+            <div className="space-y-4 border-t border-slate-100 pt-5">
+              <div className="flex items-center gap-2">
+                <span className="flex h-5 w-5 items-center justify-center rounded-full bg-[#0B192C] text-[10px] font-bold text-[#38BDF8]">
+                  3
+                </span>
+                <h3 className="font-display text-xs font-bold uppercase tracking-wider text-[#0B192C]">
+                  Seats, Luggage & Pooling Limits
+                </h3>
               </div>
-              <div className="space-y-1">
-                <label className="text-xs font-medium">Luggage Pieces (0–6)</label>
-                <Input
-                  type="number"
-                  min={0}
-                  max={6}
-                  value={luggageCount}
-                  onChange={(e) => setLuggageCount(e.target.value)}
-                  required
-                />
+
+              <div className="grid gap-3 sm:grid-cols-3">
+                <div className="space-y-1">
+                  <label className="text-xs font-medium text-slate-700">Seats Needed (1–4)</label>
+                  <Input
+                    type="number"
+                    min={1}
+                    max={4}
+                    value={seatCount}
+                    onChange={(e) => setSeatCount(e.target.value)}
+                    required
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-xs font-medium text-slate-700">Luggage Pieces (0–6)</label>
+                  <Input
+                    type="number"
+                    min={0}
+                    max={6}
+                    value={luggageCount}
+                    onChange={(e) => setLuggageCount(e.target.value)}
+                    required
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-xs font-medium text-slate-700">Luggage Size</label>
+                  <select
+                    className="h-[42px] w-full rounded-lg border border-slate-300 bg-white px-3 text-sm text-[#0B192C] focus:border-[#0D9488] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/40"
+                    value={luggageSize}
+                    onChange={(e) => setLuggageSize(e.target.value as LuggageSize)}
+                  >
+                    {LUGGAGE_SIZES.map((s) => (
+                      <option key={s} value={s}>
+                        {s}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="space-y-1">
+                  <label className="text-xs font-medium text-slate-700">
+                    Pickup Readiness (min after landing)
+                  </label>
+                  <Input
+                    type="number"
+                    min={10}
+                    max={180}
+                    value={pickupReadinessMinutes}
+                    onChange={(e) => setPickupReadinessMinutes(e.target.value)}
+                    required
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-xs font-medium text-slate-700">
+                    Max Waiting Time (min)
+                  </label>
+                  <Input
+                    type="number"
+                    min={10}
+                    max={180}
+                    value={maxWaitingMinutes}
+                    onChange={(e) => setMaxWaitingMinutes(e.target.value)}
+                    required
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-xs font-medium text-slate-700">
+                    Max Extra Travel Time (min)
+                  </label>
+                  <Input
+                    type="number"
+                    min={5}
+                    max={120}
+                    value={maxAdditionalTravelMinutes}
+                    onChange={(e) => setMaxAdditionalTravelMinutes(e.target.value)}
+                    required
+                  />
+                </div>
               </div>
-              <div className="space-y-1">
-                <label className="text-xs font-medium">Luggage Size</label>
-                <select
-                  className="h-10 w-full rounded-md border border-border bg-background px-3 text-sm"
-                  value={luggageSize}
-                  onChange={(e) => setLuggageSize(e.target.value as LuggageSize)}
-                >
-                  {LUGGAGE_SIZES.map((s) => (
-                    <option key={s} value={s}>
-                      {s}
+
+              <div className="grid gap-3 sm:grid-cols-3 items-end">
+                <div className="space-y-1">
+                  <label className="text-xs font-medium text-slate-700">
+                    Passenger Matching Preference
+                  </label>
+                  <select
+                    className="h-[42px] w-full rounded-lg border border-slate-300 bg-white px-3 text-sm text-[#0B192C] focus:border-[#0D9488] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/40"
+                    value={matchingPreference}
+                    onChange={(e) => setMatchingPreference(e.target.value as MatchingPreference)}
+                  >
+                    <option value="SAME_OR_DIFFERENT_FLIGHT">
+                      Same or Different Flights (Recommended)
                     </option>
-                  ))}
-                </select>
-              </div>
-              <div className="space-y-1">
-                <label className="text-xs font-medium">Pickup Readiness (min after landing)</label>
-                <Input
-                  type="number"
-                  min={10}
-                  max={180}
-                  value={pickupReadinessMinutes}
-                  onChange={(e) => setPickupReadinessMinutes(e.target.value)}
-                  required
-                />
-              </div>
-              <div className="space-y-1">
-                <label className="text-xs font-medium">Max Waiting Time (min)</label>
-                <Input
-                  type="number"
-                  min={10}
-                  max={180}
-                  value={maxWaitingMinutes}
-                  onChange={(e) => setMaxWaitingMinutes(e.target.value)}
-                  required
-                />
-              </div>
-              <div className="space-y-1">
-                <label className="text-xs font-medium">Max Extra Travel Time (min)</label>
-                <Input
-                  type="number"
-                  min={5}
-                  max={120}
-                  value={maxAdditionalTravelMinutes}
-                  onChange={(e) => setMaxAdditionalTravelMinutes(e.target.value)}
-                  required
-                />
+                    <option value="SAME_FLIGHT_ONLY">Same Flight Only</option>
+                  </select>
+                </div>
+                <div className="space-y-1">
+                  <label className="text-xs font-medium text-slate-700">
+                    Max Co-Passengers (1–5)
+                  </label>
+                  <Input
+                    type="number"
+                    min={1}
+                    max={5}
+                    value={maxCoPassengers}
+                    onChange={(e) => setMaxCoPassengers(e.target.value)}
+                    required
+                  />
+                </div>
+                <div className="flex flex-col gap-2 text-xs">
+                  <label className="flex items-center gap-2 font-medium text-[#0B192C]">
+                    <input
+                      type="checkbox"
+                      checked={optInPooling}
+                      onChange={(e) => setOptInPooling(e.target.checked)}
+                      className="h-4 w-4 rounded border-slate-300 text-[#0D9488] focus:ring-[#38BDF8]"
+                    />
+                    Opt in to shared cab pooling
+                  </label>
+                  <label className="flex items-center gap-2 text-slate-600">
+                    <input
+                      type="checkbox"
+                      checked={womenOnlyPreference}
+                      onChange={(e) => setWomenOnlyPreference(e.target.checked)}
+                      className="h-4 w-4 rounded border-slate-300 text-[#0D9488] focus:ring-[#38BDF8]"
+                    />
+                    Women-only sharing preference
+                  </label>
+                  <label className="flex items-center gap-2 text-slate-600">
+                    <input
+                      type="checkbox"
+                      checked={allowCrossTerminal}
+                      onChange={(e) => setAllowCrossTerminal(e.target.checked)}
+                      className="h-4 w-4 rounded border-slate-300 text-[#0D9488] focus:ring-[#38BDF8]"
+                    />
+                    Allow cross-terminal (T1/T2) match
+                  </label>
+                </div>
               </div>
             </div>
 
-            <div className="grid gap-3 sm:grid-cols-3 items-end">
-              <div className="space-y-1">
-                <label className="text-xs font-medium">Passenger Matching Preference</label>
-                <select
-                  className="h-10 w-full rounded-md border border-border bg-background px-3 text-sm"
-                  value={matchingPreference}
-                  onChange={(e) => setMatchingPreference(e.target.value as MatchingPreference)}
-                >
-                  <option value="SAME_OR_DIFFERENT_FLIGHT">
-                    Same or Different Flights (Recommended)
-                  </option>
-                  <option value="SAME_FLIGHT_ONLY">Same Flight Only</option>
-                </select>
-              </div>
-              <div className="space-y-1">
-                <label className="text-xs font-medium">Max Co-Passengers (1–5)</label>
-                <Input
-                  type="number"
-                  min={1}
-                  max={5}
-                  value={maxCoPassengers}
-                  onChange={(e) => setMaxCoPassengers(e.target.value)}
-                  required
-                />
-              </div>
-              <div className="flex flex-col gap-1.5 text-xs">
-                <label className="flex items-center gap-2">
-                  <input
-                    type="checkbox"
-                    checked={optInPooling}
-                    onChange={(e) => setOptInPooling(e.target.checked)}
-                  />
-                  Opt in to shared cab pooling
-                </label>
-                <label className="flex items-center gap-2 text-muted-foreground">
-                  <input
-                    type="checkbox"
-                    checked={womenOnlyPreference}
-                    onChange={(e) => setWomenOnlyPreference(e.target.checked)}
-                  />
-                  Women-only sharing preference
-                </label>
-                <label className="flex items-center gap-2 text-muted-foreground">
-                  <input
-                    type="checkbox"
-                    checked={allowCrossTerminal}
-                    onChange={(e) => setAllowCrossTerminal(e.target.checked)}
-                  />
-                  Allow cross-terminal (T1/T2) match
-                </label>
-              </div>
-            </div>
-
-            <div className="space-y-2 rounded-md border border-border bg-secondary/30 p-3">
-              <p className="text-xs font-semibold text-foreground">
+            <div className="space-y-2 rounded-xl border border-slate-200 bg-slate-50/80 p-3.5">
+              <p className="text-xs font-semibold text-[#0B192C]">
                 Optional Proof of Flight Travel (Boarding-Pass Consent)
               </p>
-              <p className="text-[11px] text-muted-foreground">
+              <p className="text-[11px] text-slate-600">
                 Separate from Account Identity Verification. Your boarding-pass reference is
                 one-way SHA-256 hashed; raw barcode or PNR data is never stored.
               </p>
-              <label className="flex items-center gap-2 text-xs">
+              <label className="flex items-center gap-2 text-xs text-[#0B192C]">
                 <input
                   type="checkbox"
                   checked={boardingPassConsent}
                   onChange={(e) => setBoardingPassConsent(e.target.checked)}
+                  className="h-4 w-4 rounded border-slate-300 text-[#0D9488] focus:ring-[#38BDF8]"
                 />
                 I consent to submitting a hashed confirmation reference as proof of travel.
               </label>
@@ -925,13 +963,13 @@ export function PassengerTripsManager({
                   value={boardingPassRef}
                   onChange={(e) => setBoardingPassRef(e.target.value)}
                   placeholder="Optional boarding-pass/PNR confirmation ref"
-                  className="max-w-xs"
+                  className="max-w-xs bg-white"
                 />
               )}
             </div>
 
-            <div className="flex gap-2">
-              <Button type="submit" disabled={busy}>
+            <div className="flex flex-wrap gap-2">
+              <Button type="submit" variant="teal" size="lg" disabled={busy}>
                 {busy
                   ? "Saving..."
                   : editingTripId
@@ -939,7 +977,7 @@ export function PassengerTripsManager({
                     : "Register Arrival Trip"}
               </Button>
               {editingTripId && (
-                <Button type="button" variant="outline" onClick={resetForm}>
+                <Button type="button" variant="outline" size="lg" onClick={resetForm}>
                   Cancel Edit
                 </Button>
               )}
@@ -948,47 +986,55 @@ export function PassengerTripsManager({
         </CardContent>
       </Card>
 
-      <Card>
-        <CardHeader>
-          <CardTitle>Your Airport Trip Requests</CardTitle>
+      <Card className="overflow-hidden border-slate-200/90 shadow-aero">
+        <CardHeader className="border-b border-slate-100 bg-slate-50/70">
+          <CardTitle className="text-[#0B192C]">Your Airport Trip Requests</CardTitle>
           <CardDescription>
             Edit, refresh flight delay windows, or cancel unmatched requests.
           </CardDescription>
         </CardHeader>
-        <CardContent className="space-y-3">
+        <CardContent className="space-y-3 pt-5">
           {trips.length === 0 ? (
-            <p className="text-xs text-muted-foreground">No trip requests registered yet.</p>
+            <StateBanner
+              kind="empty"
+              message="No trip requests registered yet. Complete the form above to add your Mumbai Airport arrival."
+            />
           ) : (
             trips.map((trip) => (
               <div
                 key={trip.id}
-                className="space-y-2 rounded-lg border border-border p-4 text-xs"
+                className="aero-card-hover space-y-2.5 rounded-2xl border border-slate-200 bg-white p-4 text-xs shadow-sm"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-sm font-semibold text-foreground">
+                    <span className="font-display text-sm font-bold text-[#0B192C]">
                       {trip.flightNumber} → {trip.destinationAddress}
                     </span>
-                    <Badge variant={trip.status === "CANCELLED" ? "secondary" : "outline"}>
+                    <Badge
+                      variant={
+                        trip.status === "CANCELLED"
+                          ? "danger"
+                          : trip.status === "MATCHED"
+                            ? "teal"
+                            : "sky"
+                      }
+                    >
                       {trip.status}
                     </Badge>
-                    <Badge variant="outline">
+                    <Badge variant={trip.delayMinutes > 0 ? "warning" : "outline"}>
                       {trip.flightStatus}
                       {trip.delayMinutes > 0 ? ` (+${trip.delayMinutes}m)` : ""}
                     </Badge>
-                    <Badge variant="secondary">
-                      Travel Proof: {trip.travelProofStatus}
-                    </Badge>
+                    <Badge variant="secondary">Travel Proof: {trip.travelProofStatus}</Badge>
                   </div>
-                  <span className="text-muted-foreground">
-                    BOM {trip.terminalCode} • {trip.arrivalTimeSource} (
-                    {trip.flightProviderMode})
+                  <span className="text-slate-500">
+                    BOM {trip.terminalCode} • {trip.arrivalTimeSource} ({trip.flightProviderMode})
                   </span>
                 </div>
 
-                <div className="flex flex-wrap gap-x-4 gap-y-1 text-muted-foreground">
+                <div className="flex flex-wrap gap-x-4 gap-y-1 text-slate-600 tabular-nums">
                   <span className="flex items-center gap-1">
-                    <Clock className="h-3.5 w-3.5" />
+                    <Clock className="h-3.5 w-3.5 text-[#0D9488]" aria-hidden="true" />
                     Pickup: {formatLocal(trip.pickupWindowStart)} –{" "}
                     {formatLocal(trip.pickupWindowEnd)}
                   </span>
@@ -1015,7 +1061,7 @@ export function PassengerTripsManager({
                       disabled={rowBusyId === trip.id}
                       onClick={() => void handleRefreshFlight(trip.id)}
                     >
-                      <RefreshCw className="mr-1 h-3 w-3" />
+                      <RefreshCw className="mr-1 h-3 w-3" aria-hidden="true" />
                       Check Flight Advisory
                     </Button>
                   </div>
@@ -1025,10 +1071,11 @@ export function PassengerTripsManager({
                   <div className="flex flex-wrap gap-2 pt-1">
                     <Button
                       size="sm"
+                      variant="teal"
                       disabled={rowBusyId === trip.id}
                       onClick={() => setMatchingTripId(trip.id)}
                     >
-                      <Users className="mr-1 h-3 w-3" />
+                      <Users className="mr-1 h-3 w-3" aria-hidden="true" />
                       Find Matches
                     </Button>
                     <Button
@@ -1045,7 +1092,7 @@ export function PassengerTripsManager({
                       disabled={rowBusyId === trip.id}
                       onClick={() => void handleRefreshFlight(trip.id)}
                     >
-                      <RefreshCw className="mr-1 h-3 w-3" />
+                      <RefreshCw className="mr-1 h-3 w-3" aria-hidden="true" />
                       Refresh Flight
                     </Button>
                     <Button
@@ -1054,7 +1101,7 @@ export function PassengerTripsManager({
                       disabled={rowBusyId === trip.id}
                       onClick={() => void handleCancel(trip.id)}
                     >
-                      <Trash2 className="mr-1 h-3 w-3" />
+                      <Trash2 className="mr-1 h-3 w-3" aria-hidden="true" />
                       Cancel
                     </Button>
                   </div>

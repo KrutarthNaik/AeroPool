@@ -30,6 +30,7 @@ import {
 import { useCallback, useEffect, useState } from "react";
 import { VerificationBadge } from "@/components/auth/verification-badge";
 import { AdminReconciliationPanel } from "@/components/dashboards/admin-reconciliation-panel";
+import { MetricTile, StateBanner } from "@/components/ui/aero-primitives";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -99,7 +100,7 @@ function Pager({
 }
 
 const selectCls =
-  "h-9 rounded-md border border-input bg-background px-2.5 text-xs focus:outline-none focus:ring-2 focus:ring-ring";
+  "h-9 rounded-lg border border-slate-300 bg-white px-2.5 text-xs text-[#0B192C] focus:border-[#0D9488] focus:outline-none focus:ring-2 focus:ring-[#38BDF8]/40";
 
 export function AdminOperationsConsole({
   initialPassengerCounts,
@@ -375,87 +376,73 @@ export function AdminOperationsConsole({
   return (
     <div className="space-y-5">
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <Card>
-          <CardHeader className="pb-1">
-            <CardTitle className="text-xs font-medium text-muted-foreground">
-              Passenger Verification
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="flex flex-wrap gap-3 text-xs">
-            <span>Pending: <strong>{initialPassengerCounts.PENDING}</strong></span>
-            <span>Verified: <strong>{initialPassengerCounts.VERIFIED}</strong></span>
-            <span>Rejected: <strong>{initialPassengerCounts.REJECTED}</strong></span>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardHeader className="pb-1">
-            <CardTitle className="text-xs font-medium text-muted-foreground">
-              Driver Verification
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="flex flex-wrap gap-3 text-xs">
-            <span>Pending: <strong>{initialDriverCounts.PENDING}</strong></span>
-            <span>Verified: <strong>{initialDriverCounts.VERIFIED}</strong></span>
-            <span>Rejected: <strong>{initialDriverCounts.REJECTED}</strong></span>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardHeader className="pb-1">
-            <CardTitle className="text-xs font-medium text-muted-foreground">
-              Live Operations
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="flex flex-wrap gap-3 text-xs">
-            <span>Active Rides: <strong>{analytics?.activeRides ?? ridesSummary.activeRides}</strong></span>
-            <span>Online Drivers: <strong>{ridesSummary.onlineDrivers}</strong></span>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardHeader className="pb-1">
-            <CardTitle className="text-xs font-medium text-muted-foreground">
-              Matching Success Rate
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="text-sm font-semibold">
-            {analytics?.matchingSuccessRatePercent !== null && analytics?.matchingSuccessRatePercent !== undefined
+        <MetricTile
+          label="Passenger Verification"
+          value={initialPassengerCounts.VERIFIED}
+          sublabel={`Pending: ${initialPassengerCounts.PENDING} • Rejected: ${initialPassengerCounts.REJECTED}`}
+          tone="teal"
+        />
+        <MetricTile
+          label="Driver Verification"
+          value={initialDriverCounts.VERIFIED}
+          sublabel={`Pending: ${initialDriverCounts.PENDING} • Rejected: ${initialDriverCounts.REJECTED}`}
+          tone="sky"
+        />
+        <MetricTile
+          label="Live Operations"
+          value={analytics?.activeRides ?? ridesSummary.activeRides}
+          sublabel={`Online drivers: ${ridesSummary.onlineDrivers}`}
+          tone="navy"
+        />
+        <MetricTile
+          label="Matching Success Rate"
+          value={
+            analytics?.matchingSuccessRatePercent !== null &&
+            analytics?.matchingSuccessRatePercent !== undefined
               ? `${analytics.matchingSuccessRatePercent}%`
-              : "No pooling data"}
-          </CardContent>
-        </Card>
+              : "—"
+          }
+          sublabel={
+            analytics?.matchingSuccessRatePercent !== null &&
+            analytics?.matchingSuccessRatePercent !== undefined
+              ? `${analytics.matchedOrCompletedTrips}/${analytics.totalTrips} pooling trips`
+              : "No pooling data yet"
+          }
+        />
       </div>
 
-      <div className="flex flex-wrap gap-1.5 rounded-lg border bg-card p-1.5">
-        {TABS.map(({ id, label, icon: Icon }) => (
-          <Button
-            key={id}
-            size="sm"
-            variant={tab === id ? "default" : "outline"}
-            onClick={() => {
-              setError(null);
-              setNotice(null);
-              setTab(id);
-            }}
-          >
-            <Icon className="mr-1.5 h-3.5 w-3.5" />
-            {label}
-          </Button>
-        ))}
-        <Button size="sm" variant="outline" className="ml-auto" onClick={() => void refreshActiveTab()}>
-          <RefreshCw className="mr-1 h-3.5 w-3.5" />
+      <div className="flex items-center gap-1.5 overflow-x-auto rounded-2xl border border-slate-200 bg-white p-1.5 shadow-aero">
+        <div className="flex flex-nowrap items-center gap-1.5">
+          {TABS.map(({ id, label, icon: Icon }) => (
+            <Button
+              key={id}
+              size="sm"
+              className="shrink-0 whitespace-nowrap"
+              variant={tab === id ? "teal" : "ghost"}
+              onClick={() => {
+                setError(null);
+                setNotice(null);
+                setTab(id);
+              }}
+            >
+              <Icon className="mr-1.5 h-3.5 w-3.5" aria-hidden="true" />
+              {label}
+            </Button>
+          ))}
+        </div>
+        <Button
+          size="sm"
+          variant="outline"
+          className="ml-auto shrink-0 whitespace-nowrap"
+          onClick={() => void refreshActiveTab()}
+        >
+          <RefreshCw className="mr-1 h-3.5 w-3.5" aria-hidden="true" />
           Refresh
         </Button>
       </div>
 
-      {error && (
-        <div className="rounded-md border border-red-300 bg-red-50 p-3 text-xs text-red-800">
-          {error}
-        </div>
-      )}
-      {notice && (
-        <div className="rounded-md border border-sky-200 bg-sky-50 p-3 text-xs text-sky-900">
-          {notice}
-        </div>
-      )}
+      {error && <StateBanner kind="error" message={error} />}
+      {notice && <StateBanner kind="success" message={notice} />}
 
       {tab === "analytics" && (
         <div className="space-y-4">
@@ -490,129 +477,123 @@ export function AdminOperationsConsole({
             </CardHeader>
             <CardContent className="space-y-4">
               {!analytics ? (
-                <p className="text-xs text-muted-foreground">Loading real database metrics...</p>
+                <StateBanner kind="loading" message="Loading real database metrics..." />
               ) : (
                 <>
-                  <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5 text-xs">
-                    <div className="rounded-md border p-3">
-                      <p className="text-muted-foreground">Passengers</p>
-                      <p className="text-lg font-bold">{analytics.totalPassengers}</p>
-                      <p className="text-muted-foreground">Active: {analytics.activePassengers}</p>
-                    </div>
-                    <div className="rounded-md border p-3">
-                      <p className="text-muted-foreground">Drivers</p>
-                      <p className="text-lg font-bold">{analytics.totalDrivers}</p>
-                      <p className="text-muted-foreground">Verified: {analytics.verifiedDrivers}</p>
-                    </div>
-                    <div className="rounded-md border p-3">
-                      <p className="text-muted-foreground">Completed / Cancelled</p>
-                      <p className="text-lg font-bold">
-                        {analytics.completedRides} / {analytics.cancelledRides}
-                      </p>
-                      <p className="text-muted-foreground">Active: {analytics.activeRides}</p>
-                    </div>
-                    <div className="rounded-md border p-3">
-                      <p className="text-muted-foreground">Matching Success Rate</p>
-                      <p className="text-lg font-bold">
-                        {analytics.matchingSuccessRatePercent !== null
+                  <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+                    <MetricTile
+                      label="Passengers"
+                      value={analytics.totalPassengers}
+                      sublabel={`Active: ${analytics.activePassengers}`}
+                    />
+                    <MetricTile
+                      label="Drivers"
+                      value={analytics.totalDrivers}
+                      sublabel={`Verified: ${analytics.verifiedDrivers}`}
+                      tone="sky"
+                    />
+                    <MetricTile
+                      label="Completed / Cancelled"
+                      value={`${analytics.completedRides} / ${analytics.cancelledRides}`}
+                      sublabel={`Active: ${analytics.activeRides}`}
+                    />
+                    <MetricTile
+                      label="Matching Success Rate"
+                      value={
+                        analytics.matchingSuccessRatePercent !== null
                           ? `${analytics.matchingSuccessRatePercent}%`
-                          : "—"}
-                      </p>
-                      <p className="text-muted-foreground">
-                        {analytics.matchedOrCompletedTrips} / {analytics.totalTrips} pooling trips
-                      </p>
-                    </div>
-                    <div className="rounded-md border p-3">
-                      <p className="text-muted-foreground">Avg Waiting Time</p>
-                      <p className="text-lg font-bold">
-                        {analytics.averageWaitingMinutes !== null
+                          : "—"
+                      }
+                      sublabel={`${analytics.matchedOrCompletedTrips} / ${analytics.totalTrips} pooling trips`}
+                      tone="teal"
+                    />
+                    <MetricTile
+                      label="Avg Waiting Time"
+                      value={
+                        analytics.averageWaitingMinutes !== null
                           ? `${analytics.averageWaitingMinutes} min`
-                          : "—"}
-                      </p>
-                      <p className="text-muted-foreground">
-                        Samples: {analytics.waitingSampleCount}
-                      </p>
-                    </div>
-                    <div className="rounded-md border p-3">
-                      <p className="text-muted-foreground">Avg Passenger Savings</p>
-                      <p className="text-lg font-bold">
-                        {analytics.averagePassengerSavingsPaise !== null
+                          : "—"
+                      }
+                      sublabel={`Samples: ${analytics.waitingSampleCount}`}
+                    />
+                    <MetricTile
+                      label="Avg Passenger Savings"
+                      value={
+                        analytics.averagePassengerSavingsPaise !== null
                           ? formatPaiseToInr(analytics.averagePassengerSavingsPaise)
-                          : "—"}
-                      </p>
-                      <p className="text-muted-foreground">
-                        {analytics.averagePassengerSavingsPercent !== null
+                          : "—"
+                      }
+                      sublabel={
+                        analytics.averagePassengerSavingsPercent !== null
                           ? `${analytics.averagePassengerSavingsPercent}% avg`
-                          : "0 samples"}
-                      </p>
-                    </div>
-                    <div className="rounded-md border p-3">
-                      <p className="text-muted-foreground">Avg Vehicle Occupancy</p>
-                      <p className="text-lg font-bold">
-                        {analytics.averageVehicleOccupancyPercent !== null
+                          : "0 samples"
+                      }
+                      tone="teal"
+                    />
+                    <MetricTile
+                      label="Avg Vehicle Occupancy"
+                      value={
+                        analytics.averageVehicleOccupancyPercent !== null
                           ? `${analytics.averageVehicleOccupancyPercent}%`
-                          : "—"}
-                      </p>
-                      <p className="text-muted-foreground">
-                        Confirmed rides: {analytics.occupancySampleCount}
-                      </p>
-                    </div>
-                    <div className="rounded-md border p-3">
-                      <p className="text-muted-foreground">Gross Booking Value</p>
-                      <p className="text-lg font-bold">
-                        {formatPaiseToInr(analytics.grossBookingValuePaise)}
-                      </p>
-                      <p className="text-muted-foreground">
-                        Refunded: {formatPaiseToInr(analytics.refundedTotalPaise)}
-                      </p>
-                    </div>
-                    <div className="rounded-md border p-3">
-                      <p className="text-muted-foreground">Platform Gross Commission</p>
-                      <p className="text-lg font-bold">
-                        {formatPaiseToInr(analytics.platformGrossCommissionPaise)}
-                      </p>
-                    </div>
-                    <div className="rounded-md border p-3">
-                      <p className="text-muted-foreground">Driver Payouts</p>
-                      <p className="text-lg font-bold">
-                        {formatPaiseToInr(analytics.driverPayouts.totalPaise)}
-                      </p>
-                      <p className="text-muted-foreground">
-                        Settled: {formatPaiseToInr(analytics.driverPayouts.settledPaise)} •
-                        Deferred: {formatPaiseToInr(analytics.driverPayouts.deferredOrPendingPaise)}
-                      </p>
-                    </div>
+                          : "—"
+                      }
+                      sublabel={`Confirmed rides: ${analytics.occupancySampleCount}`}
+                    />
+                    <MetricTile
+                      label="Gross Booking Value"
+                      value={formatPaiseToInr(analytics.grossBookingValuePaise)}
+                      sublabel={`Refunded: ${formatPaiseToInr(analytics.refundedTotalPaise)}`}
+                      tone="navy"
+                    />
+                    <MetricTile
+                      label="Platform Gross Commission"
+                      value={formatPaiseToInr(analytics.platformGrossCommissionPaise)}
+                      tone="sky"
+                    />
+                    <MetricTile
+                      label="Driver Payouts"
+                      value={formatPaiseToInr(analytics.driverPayouts.totalPaise)}
+                      sublabel={`Settled: ${formatPaiseToInr(analytics.driverPayouts.settledPaise)} • Deferred: ${formatPaiseToInr(analytics.driverPayouts.deferredOrPendingPaise)}`}
+                    />
                   </div>
 
                   <div>
-                    <h3 className="mb-2 text-sm font-semibold">Highest-Demand Routes</h3>
+                    <h3 className="mb-2 font-display text-sm font-bold text-[#0B192C]">
+                      Highest-Demand Routes
+                    </h3>
                     {analytics.topDemandRoutes.length === 0 ? (
-                      <p className="text-xs text-muted-foreground">No trip requests recorded yet.</p>
+                      <StateBanner kind="empty" message="No trip requests recorded yet." />
                     ) : (
-                      <div className="overflow-x-auto rounded-md border">
+                      <div className="overflow-x-auto rounded-xl border border-slate-200">
                         <table className="w-full text-left text-xs">
-                          <thead className="bg-muted/50 text-muted-foreground">
+                          <thead className="bg-slate-50 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
                             <tr>
-                              <th className="p-2">Airport / Terminal</th>
-                              <th className="p-2">General Area</th>
-                              <th className="p-2 text-right">Requests</th>
-                              <th className="p-2 text-right">Completed</th>
-                              <th className="p-2 text-right">Cancelled</th>
+                              <th className="px-3 py-2.5">Airport / Terminal</th>
+                              <th className="px-3 py-2.5">General Area</th>
+                              <th className="px-3 py-2.5 text-right">Requests</th>
+                              <th className="px-3 py-2.5 text-right">Completed</th>
+                              <th className="px-3 py-2.5 text-right">Cancelled</th>
                             </tr>
                           </thead>
-                          <tbody>
+                          <tbody className="divide-y divide-slate-100 bg-white tabular-nums">
                             {analytics.topDemandRoutes.map((r) => (
                               <tr
                                 key={`${r.airportCode}:${r.terminalCode}:${r.generalArea}`}
-                                className="border-t"
+                                className="hover:bg-slate-50/80"
                               >
-                                <td className="p-2 font-medium">
+                                <td className="px-3 py-2.5 font-semibold text-[#0B192C]">
                                   {r.airportCode} {r.terminalCode}
                                 </td>
-                                <td className="p-2">{r.generalArea}</td>
-                                <td className="p-2 text-right">{r.tripCount}</td>
-                                <td className="p-2 text-right">{r.completedCount}</td>
-                                <td className="p-2 text-right">{r.cancelledCount}</td>
+                                <td className="px-3 py-2.5 text-slate-700">{r.generalArea}</td>
+                                <td className="px-3 py-2.5 text-right font-medium text-[#0B192C]">
+                                  {r.tripCount}
+                                </td>
+                                <td className="px-3 py-2.5 text-right text-[#0F766E]">
+                                  {r.completedCount}
+                                </td>
+                                <td className="px-3 py-2.5 text-right text-slate-500">
+                                  {r.cancelledCount}
+                                </td>
                               </tr>
                             ))}
                           </tbody>
@@ -709,17 +690,9 @@ export function AdminOperationsConsole({
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="text-sm font-semibold">{item.fullName ?? "Unnamed"}</span>
                         <VerificationBadge status={item.status} />
-                        {!item.isActive && (
-                          <Badge variant="outline" className="border-red-300 bg-red-50 text-red-800">
-                            SUSPENDED
-                          </Badge>
-                        )}
+                        {!item.isActive && <Badge variant="danger">SUSPENDED</Badge>}
                         {item.isMockIdentity && <Badge variant="secondary">MOCK</Badge>}
-                        {item.hasExpiredDocuments && (
-                          <Badge variant="outline" className="border-red-300 bg-red-50 text-red-800">
-                            EXPIRED DOC
-                          </Badge>
-                        )}
+                        {item.hasExpiredDocuments && <Badge variant="danger">EXPIRED DOC</Badge>}
                       </div>
                       <p className="text-muted-foreground">
                         {item.email ?? "No email"} • {item.phoneMasked ?? "No phone"} •{" "}
@@ -1004,19 +977,19 @@ export function AdminOperationsConsole({
             {!vehData ? (
               <p className="text-muted-foreground">Loading vehicles...</p>
             ) : (
-              <div className="overflow-x-auto rounded-md border">
+              <div className="overflow-x-auto rounded-xl border border-slate-200">
                 <table className="w-full text-left">
-                  <thead className="bg-muted/50 text-muted-foreground">
+                  <thead className="bg-slate-50 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
                     <tr>
-                      <th className="p-2">Vehicle</th>
-                      <th className="p-2">Driver</th>
-                      <th className="p-2">Capacity</th>
-                      <th className="p-2">Docs</th>
-                      <th className="p-2">Status</th>
-                      <th className="p-2 text-right">Action</th>
+                      <th className="px-3 py-2.5">Vehicle</th>
+                      <th className="px-3 py-2.5">Driver</th>
+                      <th className="px-3 py-2.5">Capacity</th>
+                      <th className="px-3 py-2.5">Docs</th>
+                      <th className="px-3 py-2.5">Status</th>
+                      <th className="px-3 py-2.5 text-right">Action</th>
                     </tr>
                   </thead>
-                  <tbody>
+                  <tbody className="divide-y divide-slate-100 bg-white">
                     {vehData.items.map((v) => (
                       <tr key={v.driverProfileId} className="border-t">
                         <td className="p-2">
@@ -1807,14 +1780,7 @@ export function AdminOperationsConsole({
                   >
                     <div>
                       <div className="flex flex-wrap items-center gap-2">
-                        <Badge
-                          variant={item.kind === "SOS" ? "outline" : "secondary"}
-                          className={
-                            item.kind === "SOS"
-                              ? "border-red-300 bg-red-50 text-red-800"
-                              : undefined
-                          }
-                        >
+                        <Badge variant={item.kind === "SOS" ? "danger" : "secondary"}>
                           {item.kind}
                         </Badge>
                         <Badge variant="outline">{item.status}</Badge>
@@ -1919,18 +1885,18 @@ export function AdminOperationsConsole({
             ) : auditData.items.length === 0 ? (
               <p className="text-muted-foreground">No audit log entries match.</p>
             ) : (
-              <div className="overflow-x-auto rounded-md border">
+              <div className="overflow-x-auto rounded-xl border border-slate-200">
                 <table className="w-full text-left">
-                  <thead className="bg-muted/50 text-muted-foreground">
+                  <thead className="bg-slate-50 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
                     <tr>
-                      <th className="p-2">Timestamp</th>
-                      <th className="p-2">Admin</th>
-                      <th className="p-2">Action</th>
-                      <th className="p-2">Target</th>
-                      <th className="p-2">Reason</th>
+                      <th className="px-3 py-2.5">Timestamp</th>
+                      <th className="px-3 py-2.5">Admin</th>
+                      <th className="px-3 py-2.5">Action</th>
+                      <th className="px-3 py-2.5">Target</th>
+                      <th className="px-3 py-2.5">Reason</th>
                     </tr>
                   </thead>
-                  <tbody>
+                  <tbody className="divide-y divide-slate-100 bg-white">
                     {auditData.items.map((l) => (
                       <tr key={l.id} className="border-t">
                         <td className="p-2 whitespace-nowrap">

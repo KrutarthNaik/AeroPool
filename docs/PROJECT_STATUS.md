@@ -1,6 +1,6 @@
 # AeroPool — Project Status
 
-Last Updated: 2026-12-22
+Last Updated: 2026-12-23
 
 ## Completed
 - Initialized npm workspaces modular monolith (`apps/web`, `apps/api`, `packages/shared`) with Git config, `AGENTS.md`, `README.md`, and `.env.example` templates.
@@ -50,6 +50,10 @@ Last Updated: 2026-12-22
   - Prisma migration `20261223000000_add_admin_ops_audit_pricing_disputes` applied to Neon (**12/12 migrations**): extended `AirportZone` (`terminalType`, `pickupZoneLabel`, `isActive`, `updatedAt`) and added `PricingRuleConfig`, `PaymentDispute` (`PaymentDisputeStatus`), and `AdminAuditLog`.
   - Backend (`apps/api/src/modules/admin/admin.repository.ts`, `admin.routes.ts`, `apps/api/src/modules/rides/bookings.service.ts`): server-side `ADMIN` RBAC on all routes, approve/reject/suspend passenger & driver workflows (with mock-identity, expired-document, and self-suspension guards), vehicle document & capacity management, PostGIS-backed airport/terminal pickup zones CRUD, live-applied configurable pricing & commission rules, ride monitoring & admin cancel + auto-refund, payment disputes, unified SOS/complaint feed, immutable audit logging on sensitive mutations, and 100% DB-derived business analytics (passengers/drivers, completed/cancelled rides, matching success rate, avg waiting time, avg passenger savings, avg vehicle occupancy, gross booking value, platform gross commission, driver payouts, and top demand routes).
   - Frontend (`apps/web/src/components/dashboards/admin-operations-console.tsx`, `apps/web/src/app/(admin)/admin/page.tsx`): tabbed operations console with search, filters, pagination, masked PII/document display, and embedded payment reconciliation.
+- Implemented **Premium AeroPool Design System & Responsive UI (Figma MCP)**:
+  - **Figma Design System**: Created reusable Figma file `AeroPool Design System & Key Screens` ([Figma](https://www.figma.com/design/vktS4Gkl90xPV6TYvtptSt)) with `AeroPool Tokens` variables (`#0B192C` Midnight Navy, `#0D9488` Aero Teal, `#38BDF8` Sky Blue, `#F8FAFC` Cloud White, spacing/radii), `Manrope` + `Inter` typography, 7 reusable components (`Button/Primary`, `Button/Teal`, `Badge/Verified`, `Badge/Savings`, `Card/Metric`, `Card/VehicleTier`, `RouteStopRow`), and 3 representative screen layouts (Landing & Auth, Passenger Matching & Booking, Driver Dispatch & Admin Ops).
+  - **Tokens, Primitives & Shell**: Updated `layout.tsx`, `globals.css`, `tailwind.config.ts`, `clerk-appearance.ts`, `button.tsx`, `badge.tsx`, `card.tsx`, `input.tsx`, `verification-badge.tsx`, `navbar.tsx`, `pwa-manager.tsx`, `onesignal-manager.tsx`, and added `apps/web/src/components/ui/aero-primitives.tsx` (`PageHeroHeader`, `MetricTile`, `VehicleIllustration`, `RouteTimeline`, `StateBanner`).
+  - **Redesigned Screens (zero backend changes, zero new npm dependencies)**: Landing (`/`), Clerk Sign-In/Sign-Up, Register (`/register`), Offline (`/offline`), Unauthorized (`/unauthorized`), Public Live Tracking (`/track/[token]`), Passenger Dashboard + Trip Registration + Matching + Bookings/Payments + Live Ride/Safety (`/passenger`), Driver Dashboard + Dispatch/Navigation/Earnings/History (`/driver`), and Admin Operations + Reconciliation (`/admin`).
 
 ## Future Development & Infrastructure Plan
 1. Cloud & design targets: **Neon** (cloud PostgreSQL + PostGIS — active, 12/12 migrations), **Render** (backend), **Vercel** (frontend), and **Figma MCP** (UI/UX).

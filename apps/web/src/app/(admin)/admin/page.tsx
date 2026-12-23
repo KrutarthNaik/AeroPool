@@ -1,7 +1,7 @@
 import type { AdminDashboardDto } from "@aeropool/shared";
 import { AdminOperationsConsole } from "@/components/dashboards/admin-operations-console";
+import { PageHeroHeader, StateBanner } from "@/components/ui/aero-primitives";
 import { Badge } from "@/components/ui/badge";
-import { Card, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { fetchProtectedJson, requireServerRole } from "@/lib/server-auth";
 
 export default async function AdminDashboardPage() {
@@ -9,26 +9,25 @@ export default async function AdminDashboardPage() {
   const data = await fetchProtectedJson<AdminDashboardDto>("/admin/dashboard", token);
 
   return (
-    <main className="mx-auto max-w-6xl space-y-6 px-4 py-8 sm:px-6 lg:px-8">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight">Administrator Operations</h1>
-          <p className="text-sm text-muted-foreground">
-            {user.fullName ?? "Administrator"} • {user.email ?? user.phone ?? user.id}
-          </p>
-        </div>
-        <Badge variant="outline">ADMIN</Badge>
-      </div>
+    <main className="mx-auto max-w-6xl space-y-6 px-4 py-6 sm:px-6 sm:py-8 lg:px-8">
+      <PageHeroHeader
+        eyebrow="Administrator Operations"
+        title="AeroPool Control Center"
+        subtitle={`${user.fullName ?? "Administrator"} • ${user.email ?? user.phone ?? user.id}`}
+        badges={
+          <>
+            <Badge variant="sky">ADMIN</Badge>
+            <Badge variant="teal">Live DB Analytics</Badge>
+          </>
+        }
+      />
 
       {!data ? (
-        <Card>
-          <CardHeader>
-            <CardTitle>Admin Operations Unavailable</CardTitle>
-            <CardDescription>
-              Unable to load administrator dashboard data from the API.
-            </CardDescription>
-          </CardHeader>
-        </Card>
+        <StateBanner
+          kind="error"
+          title="Admin Operations Unavailable"
+          message="Unable to load administrator dashboard data from the API. Ensure the backend server is running and refresh."
+        />
       ) : (
         <AdminOperationsConsole
           initialPassengerCounts={data.counts.passengers}

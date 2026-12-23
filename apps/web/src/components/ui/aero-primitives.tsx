@@ -1,0 +1,279 @@
+import type { VehicleCategory } from "@aeropool/shared";
+import {
+  AlertTriangle,
+  CheckCircle2,
+  Info,
+  Loader2,
+  MapPin,
+  PlaneLanding,
+  XCircle,
+} from "lucide-react";
+import type { ReactNode } from "react";
+import { cn } from "@/lib/utils";
+
+/**
+ * Midnight Navy signature aviation hero header reused across Passenger, Driver, and Admin portals.
+ */
+export function PageHeroHeader({
+  eyebrow,
+  title,
+  subtitle,
+  badges,
+  actions,
+  children,
+}: {
+  eyebrow: string;
+  title: string;
+  subtitle: string;
+  badges?: ReactNode;
+  actions?: ReactNode;
+  children?: ReactNode;
+}) {
+  return (
+    <section className="aero-hero-bg overflow-hidden rounded-2xl border border-slate-800/70 p-5 text-white shadow-aero-md sm:p-7">
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+        <div className="space-y-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-[#38BDF8]/15 px-3 py-1 text-[11px] font-semibold uppercase tracking-wider text-[#38BDF8]">
+              <PlaneLanding className="h-3.5 w-3.5" aria-hidden="true" />
+              {eyebrow}
+            </span>
+            {badges}
+          </div>
+          <h1 className="font-display text-2xl font-extrabold tracking-tight text-white sm:text-3xl">
+            {title}
+          </h1>
+          <p className="max-w-2xl text-sm text-slate-300">{subtitle}</p>
+        </div>
+        {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
+      </div>
+      {children && <div className="mt-5 border-t border-white/10 pt-4">{children}</div>}
+    </section>
+  );
+}
+
+/**
+ * Clean KPI metric card with tabular numerals and restrained accent styling.
+ */
+export function MetricTile({
+  label,
+  value,
+  sublabel,
+  icon,
+  tone = "default",
+  className,
+}: {
+  label: string;
+  value: string | number;
+  sublabel?: string;
+  icon?: ReactNode;
+  tone?: "default" | "teal" | "sky" | "navy";
+  className?: string;
+}) {
+  const toneStyles: Record<typeof tone, string> = {
+    default: "border-slate-200 bg-white text-[#0B192C]",
+    teal: "border-[#0D9488]/25 bg-[#F0FDFA] text-[#0B192C]",
+    sky: "border-[#38BDF8]/35 bg-[#F0F9FF] text-[#0B192C]",
+    navy: "border-slate-800 bg-[#0B192C] text-white",
+  };
+  const labelColor = tone === "navy" ? "text-slate-300" : "text-slate-500";
+  const subColor =
+    tone === "navy"
+      ? "text-[#38BDF8]"
+      : tone === "teal"
+        ? "text-[#0F766E]"
+        : "text-slate-500";
+
+  return (
+    <div className={cn("rounded-xl border p-3.5 shadow-sm", toneStyles[tone], className)}>
+      <div className="flex items-center justify-between gap-2">
+        <p className={cn("text-xs font-medium", labelColor)}>{label}</p>
+        {icon && <span className="shrink-0 opacity-80">{icon}</span>}
+      </div>
+      <p className="mt-1 font-display text-xl font-bold tabular-nums tracking-tight">{value}</p>
+      {sublabel && <p className={cn("mt-0.5 text-[11px] font-medium", subColor)}>{sublabel}</p>}
+    </div>
+  );
+}
+
+/**
+ * Purpose-built vector silhouettes for AeroPool vehicle tiers (zero external raster dependencies).
+ */
+export function VehicleIllustration({
+  category,
+  className,
+}: {
+  category: VehicleCategory;
+  className?: string;
+}) {
+  if (category === "XL_VAN") {
+    return (
+      <svg
+        viewBox="0 0 120 48"
+        fill="none"
+        aria-hidden="true"
+        className={cn("h-10 w-24 shrink-0", className)}
+      >
+        <path
+          d="M12 34V18C12 14.5 14.8 12 18.5 12H82C86.5 12 90 14.2 92.8 17.8L102 24.5C105.6 26.2 108 29 108 32.5V34H12Z"
+          fill="#0B192C"
+        />
+        <path d="M20 16H46V24H20V16Z" fill="#38BDF8" fillOpacity="0.85" />
+        <path d="M51 16H79L88 24H51V16Z" fill="#38BDF8" fillOpacity="0.85" />
+        <rect x="14" y="29" width="90" height="3" rx="1.5" fill="#0D9488" />
+        <circle cx="31" cy="36" r="7" fill="#1E293B" stroke="#F8FAFC" strokeWidth="2.5" />
+        <circle cx="89" cy="36" r="7" fill="#1E293B" stroke="#F8FAFC" strokeWidth="2.5" />
+      </svg>
+    );
+  }
+  if (category === "SUV") {
+    return (
+      <svg
+        viewBox="0 0 120 48"
+        fill="none"
+        aria-hidden="true"
+        className={cn("h-10 w-24 shrink-0", className)}
+      >
+        <path
+          d="M14 34V22L24 14H74L88 22H101C105 22 108 25 108 29V34H14Z"
+          fill="#0B192C"
+        />
+        <path d="M27 17H51V23H21L27 17Z" fill="#38BDF8" fillOpacity="0.85" />
+        <path d="M55 17H72L82 23H55V17Z" fill="#38BDF8" fillOpacity="0.85" />
+        <rect x="18" y="29" width="84" height="2.8" rx="1.4" fill="#0D9488" />
+        <circle cx="33" cy="36" r="7" fill="#1E293B" stroke="#F8FAFC" strokeWidth="2.5" />
+        <circle cx="88" cy="36" r="7" fill="#1E293B" stroke="#F8FAFC" strokeWidth="2.5" />
+      </svg>
+    );
+  }
+  return (
+    <svg
+      viewBox="0 0 120 48"
+      fill="none"
+      aria-hidden="true"
+      className={cn("h-10 w-24 shrink-0", className)}
+    >
+      <path
+        d="M12 34V26C12 23.5 14 22 18 21.5L32 14.5H72L88 22H102C105.5 22 108 24.8 108 28.5V34H12Z"
+        fill="#0B192C"
+      />
+      <path d="M35 17H55V23H24L35 17Z" fill="#38BDF8" fillOpacity="0.85" />
+      <path d="M59 17H70L81 23H59V17Z" fill="#38BDF8" fillOpacity="0.85" />
+      <rect x="18" y="29" width="84" height="2.5" rx="1.25" fill="#0D9488" />
+      <circle cx="33" cy="36" r="6.5" fill="#1E293B" stroke="#F8FAFC" strokeWidth="2.5" />
+      <circle cx="88" cy="36" r="6.5" fill="#1E293B" stroke="#F8FAFC" strokeWidth="2.5" />
+    </svg>
+  );
+}
+
+/**
+ * Visual airport-to-destination route timeline for matches, bookings, live tracking, and driver stops.
+ */
+export function RouteTimeline({
+  originLabel,
+  stops,
+  className,
+}: {
+  originLabel: string;
+  stops: Array<{
+    key: string;
+    label: string;
+    meta?: string;
+    highlight?: boolean;
+    completed?: boolean;
+  }>;
+  className?: string;
+}) {
+  return (
+    <ol className={cn("relative space-y-2.5 pl-6 text-xs", className)}>
+      <span
+        aria-hidden="true"
+        className="absolute bottom-2.5 left-[9px] top-2.5 w-0.5 bg-gradient-to-b from-[#38BDF8] via-[#0D9488] to-slate-300"
+      />
+      <li className="relative flex items-start gap-2">
+        <span className="absolute -left-6 top-0.5 flex h-5 w-5 items-center justify-center rounded-full bg-[#0B192C] text-[#38BDF8] ring-2 ring-white">
+          <PlaneLanding className="h-3 w-3" aria-hidden="true" />
+        </span>
+        <div>
+          <span className="font-semibold text-[#0B192C]">{originLabel}</span>
+          <span className="ml-1.5 text-[11px] text-slate-500">Airport Pickup</span>
+        </div>
+      </li>
+      {stops.map((stop, idx) => (
+        <li key={stop.key} className="relative flex items-start justify-between gap-2">
+          <span
+            className={cn(
+              "absolute -left-6 top-0.5 flex h-5 w-5 items-center justify-center rounded-full text-[10px] font-bold ring-2 ring-white",
+              stop.completed
+                ? "bg-[#0D9488] text-white"
+                : stop.highlight
+                  ? "bg-[#38BDF8] text-[#0B192C]"
+                  : "bg-slate-200 text-[#0B192C]",
+            )}
+          >
+            {stop.completed ? <CheckCircle2 className="h-3 w-3" aria-hidden="true" /> : idx + 1}
+          </span>
+          <div className="min-w-0">
+            <span
+              className={cn(
+                "font-medium",
+                stop.highlight ? "font-semibold text-[#0B192C]" : "text-slate-700",
+              )}
+            >
+              {stop.label}
+            </span>
+            {stop.meta && <p className="text-[11px] text-slate-500">{stop.meta}</p>}
+          </div>
+          <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-400" aria-hidden="true" />
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+/**
+ * Consistent accessible feedback banner for loading, empty, success, warning, and error states.
+ */
+export function StateBanner({
+  kind,
+  title,
+  message,
+  className,
+}: {
+  kind: "loading" | "empty" | "success" | "warning" | "error";
+  title?: string;
+  message: string;
+  className?: string;
+}) {
+  const styles: Record<typeof kind, string> = {
+    loading: "border-sky-200 bg-[#F0F9FF] text-[#0B192C]",
+    empty: "border-dashed border-slate-300 bg-slate-50/80 text-slate-600",
+    success: "border-[#0D9488]/30 bg-[#F0FDFA] text-[#0F766E]",
+    warning: "border-amber-300 bg-amber-50 text-amber-900",
+    error: "border-rose-300 bg-rose-50 text-rose-800",
+  };
+  const role = kind === "error" ? "alert" : "status";
+
+  return (
+    <div
+      role={role}
+      className={cn(
+        "flex items-start gap-2.5 rounded-xl border px-3.5 py-3 text-xs",
+        styles[kind],
+        className,
+      )}
+    >
+      {kind === "loading" && (
+        <Loader2 className="mt-0.5 h-4 w-4 shrink-0 animate-spin text-[#0D9488]" />
+      )}
+      {kind === "empty" && <Info className="mt-0.5 h-4 w-4 shrink-0 text-slate-400" />}
+      {kind === "success" && <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-[#0D9488]" />}
+      {kind === "warning" && <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />}
+      {kind === "error" && <XCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" />}
+      <div className="space-y-0.5">
+        {title && <p className="font-semibold">{title}</p>}
+        <p className="leading-relaxed">{message}</p>
+      </div>
+    </div>
+  );
+}

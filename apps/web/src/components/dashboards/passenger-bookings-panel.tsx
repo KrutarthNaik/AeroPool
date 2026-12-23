@@ -11,7 +11,6 @@ import {
 } from "@aeropool/shared";
 import { useAuth } from "@clerk/nextjs";
 import {
-  AlertTriangle,
   CarFront,
   CheckCircle2,
   Clock,
@@ -70,6 +69,7 @@ function loadRazorpayCheckoutScript(): Promise<boolean> {
   });
 }
 import { LiveRideSafetyPanel } from "@/components/dashboards/live-ride-safety-panel";
+import { StateBanner, VehicleIllustration } from "@/components/ui/aero-primitives";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -95,7 +95,7 @@ function formatIst(iso: string): string {
 
 function bookingStatusVariant(
   status: RideBookingDto["status"],
-): "default" | "secondary" | "outline" {
+): "teal" | "sky" | "warning" | "danger" | "secondary" | "outline" {
   if (
     status === "CONFIRMED" ||
     status === "DRIVER_ASSIGNED" ||
@@ -103,12 +103,18 @@ function bookingStatusVariant(
     status === "IN_PROGRESS" ||
     status === "COMPLETED"
   ) {
-    return "default";
+    return "teal";
   }
-  if (status === "EXPIRED" || status === "CANCELLED") {
+  if (status === "AWAITING_PAYMENT") {
+    return "warning";
+  }
+  if (status === "CANCELLED") {
+    return "danger";
+  }
+  if (status === "EXPIRED") {
     return "secondary";
   }
-  return "outline";
+  return "sky";
 }
 
 export interface PassengerBookingsPanelProps {
@@ -417,36 +423,31 @@ export function PassengerBookingsPanel({
   }
 
   return (
-    <Card>
-      <CardHeader>
+    <Card className="overflow-hidden border-slate-200/90 shadow-aero">
+      <CardHeader className="border-b border-slate-100 bg-slate-50/70">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <CardTitle className="flex items-center gap-2">
-            <Receipt className="h-5 w-5 text-primary" />
+          <CardTitle className="flex items-center gap-2 text-[#0B192C]">
+            <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#0B192C] text-[#38BDF8]">
+              <Receipt className="h-4 w-4" aria-hidden="true" />
+            </span>
             Shared Ride Bookings & Fare Breakdown
           </CardTitle>
-          <Badge variant="outline">Precision: Integer Paise (INR)</Badge>
+          <Badge variant="sky">Precision: Integer Paise (INR)</Badge>
         </div>
         <CardDescription>
           Accept or decline time-limited seat reservations. Fares lock upon acceptance and
           never silently increase if another passenger joins or cancels.
         </CardDescription>
       </CardHeader>
-      <CardContent className="space-y-4">
-        {error && (
-          <div className="rounded-md border border-red-300 bg-red-50 p-3 text-xs text-red-800">
-            {error}
-          </div>
-        )}
-        {notice && (
-          <div className="rounded-md border border-sky-200 bg-sky-50 p-3 text-xs text-sky-900">
-            {notice}
-          </div>
-        )}
+      <CardContent className="space-y-4 pt-5">
+        {error && <StateBanner kind="error" message={error} />}
+        {notice && <StateBanner kind="success" message={notice} />}
 
         {bookings.length === 0 ? (
-          <p className="text-xs text-muted-foreground">
-            No shared ride bookings yet. Select a compatible match above to reserve seats.
-          </p>
+          <StateBanner
+            kind="empty"
+            message="No shared ride bookings yet. Select a compatible match above to reserve seats."
+          />
         ) : (
           bookings.map((booking) => {
             const fb = booking.currentUserSummary.fareBreakdown;
@@ -478,155 +479,170 @@ export function PassengerBookingsPanel({
             return (
               <div
                 key={booking.id}
-                className="space-y-3 rounded-lg border border-border bg-card p-4 text-xs"
+                className="space-y-3.5 rounded-2xl border border-slate-200 bg-white p-4 text-xs shadow-sm"
               >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <Badge variant={bookingStatusVariant(booking.status)}>
-                      {booking.status}
-                    </Badge>
-                    <Badge variant="outline" className="gap-1">
-                      <CarFront className="h-3 w-3" />
-                      {booking.vehicleLabel}
-                    </Badge>
-                    <Badge variant="secondary">
-                      {booking.departureMode === "WAIT_FOR_MORE"
-                        ? "Waiting for more riders"
-                        : "Depart immediately"}
-                    </Badge>
-                    <Badge variant="outline">Quote v{booking.quoteVersion}</Badge>
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="flex items-start gap-3">
+                    <div className="hidden rounded-xl border border-slate-100 bg-slate-50 p-1.5 sm:block">
+                      <VehicleIllustration category={booking.vehicleCategory} />
+                    </div>
+                    <div className="space-y-1.5">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Badge variant={bookingStatusVariant(booking.status)}>
+                          {booking.status}
+                        </Badge>
+                        <Badge variant="sky" className="gap-1">
+                          <CarFront className="h-3 w-3" aria-hidden="true" />
+                          {booking.vehicleLabel}
+                        </Badge>
+                        <Badge variant="secondary">
+                          {booking.departureMode === "WAIT_FOR_MORE"
+                            ? "Waiting for more riders"
+                            : "Depart immediately"}
+                        </Badge>
+                        <Badge variant="outline">Quote v{booking.quoteVersion}</Badge>
+                      </div>
+                      {bookingPayment && (
+                        <Badge
+                          variant={
+                            hasCapturedPayment
+                              ? "teal"
+                              : bookingPayment.status === "FAILED" ||
+                                  bookingPayment.status === "CANCELLED"
+                                ? "danger"
+                                : "warning"
+                          }
+                        >
+                          Payment: {bookingPayment.status}
+                          {bookingPayment.paymentMethodHint
+                            ? ` (${bookingPayment.paymentMethod ?? "method"} • ${bookingPayment.paymentMethodHint})`
+                            : ""}
+                        </Badge>
+                      )}
+                    </div>
                   </div>
-                  {bookingPayment && (
-                    <Badge
-                      variant={
-                        hasCapturedPayment
-                          ? "default"
-                          : bookingPayment.status === "FAILED" ||
-                              bookingPayment.status === "CANCELLED"
-                            ? "secondary"
-                            : "outline"
-                      }
-                    >
-                      Payment: {bookingPayment.status}
-                      {bookingPayment.paymentMethodHint
-                        ? ` (${bookingPayment.paymentMethod ?? "method"} • ${bookingPayment.paymentMethodHint})`
-                        : ""}
+                  <div className="flex flex-col items-start gap-1 tabular-nums sm:items-end">
+                    <Badge variant="teal" className="font-bold">
+                      Save {formatPaiseToInr(fb.savingsPaise)} ({fb.savingsPercent}%)
                     </Badge>
-                  )}
-                  <span className="font-semibold text-emerald-700">
-                    Your Fare: {formatPaiseToInr(fb.totalFarePaise)} (Save{" "}
-                    {formatPaiseToInr(fb.savingsPaise)} / {fb.savingsPercent}%)
-                  </span>
+                    <span className="font-display text-lg font-extrabold text-[#0B192C]">
+                      {formatPaiseToInr(fb.totalFarePaise)}
+                    </span>
+                  </div>
                 </div>
 
                 {booking.currentUserMemberStatus === "REACCEPTANCE_REQUIRED" && (
-                  <div className="flex items-start gap-2 rounded-md border border-amber-300 bg-amber-50 p-2.5 text-amber-900">
-                    <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
-                    <span>
-                      The group changed and quote <strong>v{booking.quoteVersion}</strong> was
-                      recalculated. Please review the updated breakdown below and explicitly
-                      accept or decline.
-                    </span>
-                  </div>
+                  <StateBanner
+                    kind="warning"
+                    title={`Quote v${booking.quoteVersion} updated — re-acceptance required`}
+                    message="The group changed and the quote was recalculated. Please review the updated breakdown below and explicitly accept or decline."
+                  />
                 )}
 
-                <div className="flex flex-wrap gap-x-4 gap-y-1 text-muted-foreground">
+                <div className="flex flex-wrap gap-x-4 gap-y-1 rounded-xl bg-slate-50 px-3 py-2 text-slate-600 tabular-nums">
                   <span className="flex items-center gap-1">
-                    <Clock className="h-3.5 w-3.5" />
-                    Pickup: {formatIst(booking.plannedPickupAt)} (BOM {booking.pickupTerminal})
+                    <Clock className="h-3.5 w-3.5 text-[#0D9488]" aria-hidden="true" />
+                    Pickup: <strong className="text-[#0B192C]">{formatIst(booking.plannedPickupAt)}</strong> (BOM {booking.pickupTerminal})
                   </span>
                   <span>
                     Seats: {booking.totalSeatsUsed}/{booking.maxSeats} • Luggage:{" "}
                     {booking.totalLuggageUnits}/{booking.maxLuggageUnits}
                   </span>
-                  <span>
-                    Reservation expires: {formatIst(booking.reservationExpiresAt)}
-                  </span>
+                  <span>Reservation expires: {formatIst(booking.reservationExpiresAt)}</span>
                   <span>
                     Accepted: {booking.acceptedMemberCount}/{booking.activeMemberCount}
                   </span>
                 </div>
 
-                <div className="grid gap-2 rounded-md border border-border bg-secondary/30 p-3 sm:grid-cols-2">
-                  <div className="space-y-1">
-                    <p className="font-semibold text-foreground">Your Fare Breakdown</p>
-                    <p className="text-muted-foreground">
-                      Base & Airport Pickup Share:{" "}
-                      <strong className="text-foreground">
+                <div className="grid gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 sm:grid-cols-2">
+                  <div className="space-y-1.5">
+                    <p className="font-display text-xs font-bold uppercase tracking-wider text-[#0B192C]">
+                      Your Fare Breakdown
+                    </p>
+                    <p className="flex justify-between gap-2 text-slate-600 tabular-nums">
+                      <span>Base & Airport Pickup Share</span>
+                      <strong className="text-[#0B192C]">
                         {formatPaiseToInr(fb.baseAndPickupSharePaise)}
                       </strong>
                     </p>
-                    <p className="text-muted-foreground">
-                      Shared Route Segments:{" "}
-                      <strong className="text-foreground">
+                    <p className="flex justify-between gap-2 text-slate-600 tabular-nums">
+                      <span>Shared Route Segments</span>
+                      <strong className="text-[#0B192C]">
                         {formatPaiseToInr(fb.sharedSegmentsPaise)}
                       </strong>
                     </p>
-                    <p className="text-muted-foreground">
-                      Exclusive Detour / Solo Leg:{" "}
-                      <strong className="text-foreground">
+                    <p className="flex justify-between gap-2 text-slate-600 tabular-nums">
+                      <span>Exclusive Detour / Solo Leg</span>
+                      <strong className="text-[#0B192C]">
                         {formatPaiseToInr(fb.exclusiveDetourPaise)}
                       </strong>
                     </p>
-                    <p className="text-muted-foreground">
-                      Toll Share:{" "}
-                      <strong className="text-foreground">
+                    <p className="flex justify-between gap-2 text-slate-600 tabular-nums">
+                      <span>Toll Share</span>
+                      <strong className="text-[#0B192C]">
                         {formatPaiseToInr(fb.tollSharePaise)}
                       </strong>
                     </p>
-                    <p className="text-muted-foreground">
-                      Solo Fare Comparison:{" "}
-                      <span className="line-through">
-                        {formatPaiseToInr(fb.soloFarePaise)}
-                      </span>
+                    <p className="flex justify-between gap-2 border-t border-slate-200 pt-1 text-slate-500 tabular-nums">
+                      <span>Solo Fare Comparison</span>
+                      <span className="line-through">{formatPaiseToInr(fb.soloFarePaise)}</span>
                     </p>
                   </div>
-                  <div className="space-y-1">
-                    <p className="font-semibold text-foreground">Group Quote Transparency</p>
-                    <p className="text-muted-foreground">
-                      Total Quoted Group Fare:{" "}
-                      <strong className="text-foreground">
+                  <div className="space-y-1.5">
+                    <p className="font-display text-xs font-bold uppercase tracking-wider text-[#0B192C]">
+                      Group Quote Transparency
+                    </p>
+                    <p className="flex justify-between gap-2 text-slate-600 tabular-nums">
+                      <span>Total Quoted Group Fare</span>
+                      <strong className="text-[#0B192C]">
                         {formatPaiseToInr(booking.quotedGroupFarePaise)}
                       </strong>
                     </p>
-                    <p className="text-muted-foreground">
-                      Platform Commission ({(booking.platformCommissionBps / 100).toFixed(2)}%):{" "}
-                      <strong className="text-foreground">
+                    <p className="flex justify-between gap-2 text-slate-600 tabular-nums">
+                      <span>Platform Commission ({(booking.platformCommissionBps / 100).toFixed(2)}%)</span>
+                      <strong className="text-[#0B192C]">
                         {formatPaiseToInr(booking.platformCommissionPaise)}
                       </strong>
                     </p>
-                    <p className="text-muted-foreground">
-                      Driver Payout:{" "}
-                      <strong className="text-foreground">
+                    <p className="flex justify-between gap-2 text-slate-600 tabular-nums">
+                      <span>Driver Payout</span>
+                      <strong className="text-[#0B192C]">
                         {formatPaiseToInr(booking.driverPayoutPaise)}
                       </strong>
                     </p>
                     {booking.currentUserSummary.quoteLockedAt && (
-                      <p className="flex items-center gap-1 text-emerald-700 font-medium">
-                        <CheckCircle2 className="h-3.5 w-3.5" />
+                      <p className="flex items-center gap-1 pt-0.5 font-semibold text-[#0F766E]">
+                        <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
                         Quote v{booking.currentUserSummary.acceptedQuoteVersion} locked
                       </p>
                     )}
                     {booking.currentUserSummary.boardingOtp && (
-                      <p className="rounded bg-primary/10 px-2 py-1 font-semibold text-primary inline-block">
-                        Your Boarding OTP: {booking.currentUserSummary.boardingOtp}
-                      </p>
+                      <div className="mt-1.5 inline-flex items-center gap-3 rounded-xl bg-[#0B192C] px-3.5 py-2 text-white shadow-sm">
+                        <span className="text-[10px] font-semibold uppercase tracking-wider text-[#38BDF8]">
+                          Boarding OTP
+                        </span>
+                        <span className="font-mono text-base font-bold tracking-[0.22em] tabular-nums">
+                          {booking.currentUserSummary.boardingOtp}
+                        </span>
+                      </div>
                     )}
                     {booking.cancellationReason && (
-                      <p className="text-red-700">Reason: {booking.cancellationReason}</p>
+                      <p className="font-medium text-rose-700">
+                        Reason: {booking.cancellationReason}
+                      </p>
                     )}
                   </div>
                 </div>
 
                 {fb.segments.length > 0 && (
-                  <ul className="space-y-0.5 pl-4 list-disc text-[11px] text-muted-foreground">
+                  <ul className="list-disc space-y-0.5 pl-4 text-[11px] text-slate-500 tabular-nums">
                     {fb.segments.map((seg) => (
                       <li key={seg.segmentIndex}>
                         {seg.label} ({(seg.distanceMeters / 1000).toFixed(1)} km,{" "}
                         {seg.isExclusiveDetour
                           ? "exclusive leg"
-                          : `shared by ${seg.ridersSharingCount}`}{" "}
-                        ): {formatPaiseToInr(seg.allocatedPaise)}
+                          : `shared by ${seg.ridersSharingCount}`}
+                        ): <strong className="text-[#0B192C]">{formatPaiseToInr(seg.allocatedPaise)}</strong>
                       </li>
                     ))}
                   </ul>
@@ -637,6 +653,7 @@ export function PassengerBookingsPanel({
                     <>
                       <Button
                         size="sm"
+                        variant="teal"
                         disabled={busyId === booking.id}
                         onClick={() =>
                           void runBookingAction(
@@ -653,7 +670,7 @@ export function PassengerBookingsPanel({
                           )
                         }
                       >
-                        <CheckCircle2 className="mr-1 h-3.5 w-3.5" />
+                        <CheckCircle2 className="mr-1 h-3.5 w-3.5" aria-hidden="true" />
                         {booking.currentUserMemberStatus === "REACCEPTANCE_REQUIRED"
                           ? `Re-Accept Quote v${booking.quoteVersion}`
                           : "Accept Quote"}
@@ -677,7 +694,7 @@ export function PassengerBookingsPanel({
                           )
                         }
                       >
-                        <XCircle className="mr-1 h-3.5 w-3.5" />
+                        <XCircle className="mr-1 h-3.5 w-3.5" aria-hidden="true" />
                         Decline
                       </Button>
                     </>
@@ -707,10 +724,11 @@ export function PassengerBookingsPanel({
                   {canPay && (
                     <Button
                       size="sm"
+                      variant="teal"
                       disabled={busyId === booking.id}
                       onClick={() => void startUpiPayment(booking.id)}
                     >
-                      <CreditCard className="mr-1 h-3.5 w-3.5" />
+                      <CreditCard className="mr-1 h-3.5 w-3.5" aria-hidden="true" />
                       {bookingPayment &&
                       (bookingPayment.status === "FAILED" ||
                         bookingPayment.status === "CANCELLED" ||
@@ -738,7 +756,7 @@ export function PassengerBookingsPanel({
                       disabled={busyId === bookingPayment.id}
                       onClick={() => void viewReceipt(bookingPayment.id)}
                     >
-                      <Receipt className="mr-1 h-3.5 w-3.5" />
+                      <Receipt className="mr-1 h-3.5 w-3.5" aria-hidden="true" />
                       View Receipt
                     </Button>
                   )}
@@ -764,33 +782,37 @@ export function PassengerBookingsPanel({
                 </div>
 
                 {receipt && (
-                  <div className="space-y-1 rounded-md border border-emerald-200 bg-emerald-50/70 p-3 text-[11px] text-emerald-950">
-                    <div className="flex flex-wrap items-center justify-between gap-2 font-semibold">
+                  <div className="space-y-1.5 rounded-xl border border-[#0D9488]/30 bg-[#F0FDFA] p-3.5 text-[11px] text-[#0B192C] tabular-nums">
+                    <div className="flex flex-wrap items-center justify-between gap-2 font-display font-bold text-[#0F766E]">
                       <span>Receipt {receipt.receiptNumber}</span>
-                      <span>
+                      <Badge variant="teal">
                         {receipt.providerMode.toUpperCase()} • {receipt.paymentStatus}
-                      </span>
+                      </Badge>
                     </div>
-                    <p>
-                      Order: <code>{receipt.razorpayOrderId}</code>
+                    <p className="text-slate-600">
+                      Order: <code className="text-[#0B192C]">{receipt.razorpayOrderId}</code>
                       {receipt.razorpayPaymentId && (
                         <>
-                          {" "}• Payment: <code>{receipt.razorpayPaymentId}</code>
+                          {" "}
+                          • Payment:{" "}
+                          <code className="text-[#0B192C]">{receipt.razorpayPaymentId}</code>
                         </>
                       )}
                     </p>
                     <p>
-                      Total Paid: <strong>{formatPaiseToInr(receipt.fareBreakdown.totalPaidPaise)}</strong>{" "}
-                      • Refunded: <strong>{formatPaiseToInr(receipt.fareBreakdown.refundedPaise)}</strong>{" "}
-                      • Net Paid: <strong>{formatPaiseToInr(receipt.fareBreakdown.netPaidPaise)}</strong>
+                      Total Paid:{" "}
+                      <strong>{formatPaiseToInr(receipt.fareBreakdown.totalPaidPaise)}</strong> •
+                      Refunded:{" "}
+                      <strong>{formatPaiseToInr(receipt.fareBreakdown.refundedPaise)}</strong> •
+                      Net Paid: <strong>{formatPaiseToInr(receipt.fareBreakdown.netPaidPaise)}</strong>
                     </p>
-                    <p>
+                    <p className="text-slate-600">
                       Platform Gross Commission:{" "}
-                      <strong>
+                      <strong className="text-[#0B192C]">
                         {formatPaiseToInr(receipt.marketplaceSplit.platformGrossCommissionPaise)}
                       </strong>{" "}
                       • Driver Earnings Share:{" "}
-                      <strong>
+                      <strong className="text-[#0B192C]">
                         {formatPaiseToInr(receipt.marketplaceSplit.driverEarningsSharePaise)}
                       </strong>
                     </p>

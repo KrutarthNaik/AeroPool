@@ -13,7 +13,6 @@ import { useAuth } from "@clerk/nextjs";
 import {
   AlertTriangle,
   Bell,
-  CheckCircle2,
   Link2,
   PhoneCall,
   Radio,
@@ -24,6 +23,7 @@ import {
 import { useCallback, useEffect, useState } from "react";
 import { io, type Socket } from "socket.io-client";
 import { LiveRideMap } from "@/components/maps/live-ride-map";
+import { RouteTimeline, StateBanner } from "@/components/ui/aero-primitives";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -281,35 +281,39 @@ export function LiveRideSafetyPanel({
   }
 
   return (
-    <div className="space-y-3 rounded-md border border-slate-200 bg-slate-50/70 p-3 text-xs">
+    <div className="space-y-3 rounded-2xl border border-slate-200 bg-slate-50/90 p-3.5 text-xs">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-2 font-semibold text-foreground">
-          <Radio className="h-3.5 w-3.5 text-primary" />
-          Live Ride Tracking & Safety
-          <Badge variant={connectionState === "connected" ? "default" : "outline"}>
+        <div className="flex flex-wrap items-center gap-2 font-semibold text-[#0B192C]">
+          <span className="flex h-6 w-6 items-center justify-center rounded-md bg-[#0B192C] text-[#38BDF8]">
+            <Radio className="h-3.5 w-3.5" aria-hidden="true" />
+          </span>
+          <span className="font-display">Live Ride Tracking & Safety</span>
+          <Badge variant={connectionState === "connected" ? "teal" : "outline"}>
             {connectionState.toUpperCase()}
           </Badge>
           {tracking?.isGpsStale && tracking.trackingActive && (
-            <Badge variant="secondary" className="bg-amber-100 text-amber-900">
-              Stale GPS ({tracking.gpsAgeSeconds ?? "?"}s ago)
-            </Badge>
+            <Badge variant="warning">Stale GPS ({tracking.gpsAgeSeconds ?? "?"}s ago)</Badge>
           )}
           {tracking?.estimatedEtaMinutes !== null && tracking?.trackingActive && (
-            <Badge variant="outline">ETA ~{tracking.estimatedEtaMinutes} min</Badge>
+            <Badge variant="sky" className="tabular-nums">
+              ETA ~{tracking.estimatedEtaMinutes} min
+            </Badge>
           )}
         </div>
         <Button size="sm" variant="destructive" onClick={() => setSosOpen((v) => !v)}>
-          <AlertTriangle className="mr-1 h-3.5 w-3.5" />
+          <AlertTriangle className="mr-1 h-3.5 w-3.5" aria-hidden="true" />
           Emergency SOS
         </Button>
       </div>
 
-      {error && <p className="rounded border border-red-300 bg-red-50 p-2 text-red-800">{error}</p>}
-      {notice && <p className="rounded border border-sky-200 bg-sky-50 p-2 text-sky-900">{notice}</p>}
+      {error && <StateBanner kind="error" message={error} />}
+      {notice && <StateBanner kind="success" message={notice} />}
 
       {sosOpen && (
-        <div className="space-y-2 rounded-md border border-red-300 bg-red-50 p-3 text-red-950">
-          <p className="font-semibold">Emergency Calling (Direct Dial — Manual Action Required)</p>
+        <div className="space-y-2.5 rounded-xl border border-rose-300 bg-rose-50 p-3.5 text-rose-950">
+          <p className="font-display font-bold">
+            Emergency Calling (Direct Dial — Manual Action Required)
+          </p>
           <p className="text-[11px]">
             AeroPool does <strong>not</strong> automatically place emergency calls. Tap a number
             below to dial directly from your device.
@@ -319,9 +323,9 @@ export function LiveRideSafetyPanel({
               <a
                 key={c.number}
                 href={`tel:${c.number}`}
-                className="inline-flex items-center gap-1 rounded bg-red-700 px-2.5 py-1.5 text-[11px] font-medium text-white hover:bg-red-800"
+                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg bg-rose-700 px-3 py-1.5 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-rose-800"
               >
-                <PhoneCall className="h-3 w-3" />
+                <PhoneCall className="h-3.5 w-3.5" aria-hidden="true" />
                 {c.label}: {c.number}
               </a>
             ))}
@@ -344,14 +348,14 @@ export function LiveRideSafetyPanel({
             {latestShareUrl && (
               <a
                 href={`sms:?body=${encodeURIComponent(`AeroPool live trip tracking: ${latestShareUrl}`)}`}
-                className="inline-flex items-center rounded border border-red-300 bg-white px-2.5 py-1 text-[11px] font-medium text-red-900 hover:bg-red-100"
+                className="inline-flex min-h-[36px] items-center rounded-lg border border-rose-300 bg-white px-3 py-1.5 text-[11px] font-semibold text-rose-900 hover:bg-rose-100"
               >
                 Share Link with Trusted Contact
               </a>
             )}
           </div>
           {sosAlert && (
-            <p className="rounded bg-white/80 p-2 text-[11px] font-medium text-red-900">
+            <p className="rounded-lg bg-white/90 p-2.5 text-[11px] font-medium text-rose-900">
               {sosAlert.emergencyDisclaimer}
             </p>
           )}
@@ -360,70 +364,69 @@ export function LiveRideSafetyPanel({
 
       {tracking && (
         <>
-          <LiveRideMap
-            terminalCode={tracking.pickupTerminal}
-            liveLocation={tracking.lastLocation}
-            isGpsStale={tracking.isGpsStale}
-            trackingActive={tracking.trackingActive}
-            estimatedEtaMinutes={tracking.estimatedEtaMinutes}
-          />
-          <p className="text-[11px] text-muted-foreground">{tracking.backgroundGpsNotice}</p>
+          <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
+            <LiveRideMap
+              terminalCode={tracking.pickupTerminal}
+              liveLocation={tracking.lastLocation}
+              isGpsStale={tracking.isGpsStale}
+              trackingActive={tracking.trackingActive}
+              estimatedEtaMinutes={tracking.estimatedEtaMinutes}
+            />
+          </div>
+          <p className="text-[11px] text-slate-500">{tracking.backgroundGpsNotice}</p>
 
-          <div className="grid gap-2 sm:grid-cols-2">
-            <div className="rounded border bg-white p-2.5 space-y-1">
-              <p className="font-semibold flex items-center gap-1">
-                <ShieldCheck className="h-3.5 w-3.5 text-emerald-700" />
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div className="space-y-1.5 rounded-xl border border-slate-200 bg-white p-3">
+              <p className="flex items-center gap-1.5 font-display font-bold text-[#0B192C]">
+                <ShieldCheck className="h-4 w-4 text-[#0D9488]" aria-hidden="true" />
                 Driver & Vehicle Verification
               </p>
               {tracking.driverDisplayName ? (
                 <>
-                  <p>
-                    {tracking.driverDisplayName} •{" "}
-                    <strong className={tracking.driverVerified ? "text-emerald-700" : "text-amber-700"}>
+                  <p className="flex flex-wrap items-center gap-2 text-[#0B192C]">
+                    <span className="font-semibold">{tracking.driverDisplayName}</span>
+                    <Badge variant={tracking.driverVerified ? "teal" : "warning"}>
                       {tracking.driverVerified ? "VERIFIED" : "UNVERIFIED"}
-                    </strong>
+                    </Badge>
                   </p>
-                  <p className="text-muted-foreground">
+                  <p className="text-slate-600">
                     {tracking.vehicleMakeModel ?? tracking.vehicleLabel} (
                     {tracking.vehiclePlateNumber ?? "Pending"})
                     {tracking.driverPhoneMasked ? ` • ${tracking.driverPhoneMasked}` : ""}
                   </p>
                 </>
               ) : (
-                <p className="text-muted-foreground">Awaiting driver assignment.</p>
+                <p className="text-slate-500">Awaiting driver assignment.</p>
               )}
             </div>
 
-            <div className="rounded border bg-white p-2.5 space-y-1">
-              <p className="font-semibold">Passenger Boarding & Drop-Off Progress</p>
-              {tracking.passengers.map((p) => (
-                <div key={`${p.dropOffOrder}-${p.displayName}`} className="flex items-center justify-between gap-2 text-[11px]">
-                  <span>
-                    #{p.dropOffOrder} {p.displayName} ({p.generalArea})
-                    {p.isCurrentUser ? " [You]" : ""}
-                  </span>
-                  <span className="flex items-center gap-1 font-medium text-emerald-700">
-                    {p.droppedOffAt ? (
-                      <>
-                        <CheckCircle2 className="h-3 w-3" /> Dropped
-                      </>
-                    ) : p.boardedAt ? (
-                      "Boarded"
-                    ) : (
-                      "Pending"
-                    )}
-                  </span>
-                </div>
-              ))}
+            <div className="space-y-2 rounded-xl border border-slate-200 bg-white p-3">
+              <p className="font-display font-bold text-[#0B192C]">
+                Passenger Boarding & Drop-Off Progress
+              </p>
+              <RouteTimeline
+                originLabel={`BOM Terminal ${tracking.pickupTerminal}`}
+                stops={tracking.passengers.map((p) => ({
+                  key: `${p.dropOffOrder}-${p.displayName}`,
+                  label: `${p.displayName}${p.isCurrentUser ? " (You)" : ""} — ${p.generalArea}`,
+                  meta: p.droppedOffAt
+                    ? "Dropped off"
+                    : p.boardedAt
+                      ? "Boarded & in transit"
+                      : "Awaiting boarding OTP",
+                  highlight: p.isCurrentUser,
+                  completed: Boolean(p.droppedOffAt),
+                }))}
+              />
             </div>
           </div>
         </>
       )}
 
-      <div className="rounded border bg-white p-2.5 space-y-2">
+      <div className="space-y-2 rounded-xl border border-slate-200 bg-white p-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <p className="font-semibold flex items-center gap-1">
-            <Link2 className="h-3.5 w-3.5 text-primary" />
+          <p className="flex items-center gap-1.5 font-display font-bold text-[#0B192C]">
+            <Link2 className="h-3.5 w-3.5 text-[#0D9488]" aria-hidden="true" />
             Time-Limited Live Trip Share Link
           </p>
           <div className="flex flex-wrap items-center gap-2">
@@ -431,11 +434,11 @@ export function LiveRideSafetyPanel({
               placeholder="Recipient label (e.g. Family)"
               value={recipientLabel}
               onChange={(e) => setRecipientLabel(e.target.value)}
-              className="h-8 w-44 text-xs"
+              className="h-9 w-44 text-xs"
             />
             <Button
               size="sm"
-              variant="outline"
+              variant="teal"
               disabled={busy === "share"}
               onClick={() => void handleCreateShareLink()}
             >
@@ -444,28 +447,40 @@ export function LiveRideSafetyPanel({
           </div>
         </div>
         {latestShareUrl && (
-          <p className="rounded bg-emerald-50 p-2 text-[11px] break-all">
-            Share URL: <a href={latestShareUrl} className="underline">{latestShareUrl}</a>
+          <p className="break-all rounded-lg border border-[#0D9488]/25 bg-[#F0FDFA] p-2.5 text-[11px] text-[#0F766E]">
+            Share URL:{" "}
+            <a href={latestShareUrl} className="font-semibold underline">
+              {latestShareUrl}
+            </a>
           </p>
         )}
         {shareLinks.length > 0 && (
-          <div className="space-y-1">
+          <div className="space-y-1.5">
             {shareLinks.map((l) => (
-              <div key={l.id} className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
+              <div
+                key={l.id}
+                className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-slate-50 px-2.5 py-1.5 text-[11px] text-slate-600"
+              >
                 <span>
-                  {l.recipientLabel ?? "Trusted Contact"} • Expires{" "}
-                  {new Date(l.expiresAt).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" })}
+                  <strong className="text-[#0B192C]">
+                    {l.recipientLabel ?? "Trusted Contact"}
+                  </strong>{" "}
+                  • Expires{" "}
+                  {new Date(l.expiresAt).toLocaleTimeString("en-IN", {
+                    hour: "2-digit",
+                    minute: "2-digit",
+                  })}
                   {l.revokedAt ? " (Revoked)" : ""}
                 </span>
                 {!l.revokedAt && (
                   <Button
                     size="sm"
                     variant="outline"
-                    className="h-6 px-2 text-red-700"
+                    className="h-7 px-2 text-rose-700"
                     disabled={busy === l.id}
                     onClick={() => void handleRevokeLink(l.id)}
                   >
-                    <Trash2 className="h-3 w-3 mr-1" />
+                    <Trash2 className="mr-1 h-3 w-3" aria-hidden="true" />
                     Revoke
                   </Button>
                 )}
@@ -475,11 +490,12 @@ export function LiveRideSafetyPanel({
         )}
       </div>
 
-      <div className="rounded border bg-white p-2.5 space-y-1.5">
+      <div className="space-y-1.5 rounded-xl border border-slate-200 bg-white p-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <p className="font-semibold flex items-center gap-1">
-            <Bell className="h-3.5 w-3.5 text-primary" />
-            Notifications ({notifPermission === "unsupported" ? "Unavailable in browser" : notifPermission})
+          <p className="flex items-center gap-1.5 font-display font-bold text-[#0B192C]">
+            <Bell className="h-3.5 w-3.5 text-[#0D9488]" aria-hidden="true" />
+            Notifications (
+            {notifPermission === "unsupported" ? "Unavailable in browser" : notifPermission})
           </p>
           {notifPermission !== "granted" && notifPermission !== "unsupported" && (
             <Button size="sm" variant="outline" onClick={() => void requestNotificationPermission()}>
@@ -488,17 +504,20 @@ export function LiveRideSafetyPanel({
           )}
         </div>
         {notifications.length === 0 ? (
-          <p className="text-[11px] text-muted-foreground">
+          <p className="text-[11px] text-slate-500">
             Real-time alerts for matches, arrivals, delays, and completion will appear here.
           </p>
         ) : (
           <ul className="space-y-1 text-[11px]">
             {notifications.map((n) => (
-              <li key={n.id} className="flex justify-between gap-2">
+              <li
+                key={n.id}
+                className="flex justify-between gap-2 rounded-lg bg-slate-50 px-2.5 py-1.5"
+              >
                 <span>
-                  <strong>{n.title}:</strong> {n.body}
+                  <strong className="text-[#0B192C]">{n.title}:</strong> {n.body}
                 </span>
-                <span className="shrink-0 text-muted-foreground">{n.deliveryStatus}</span>
+                <span className="shrink-0 text-slate-500">{n.deliveryStatus}</span>
               </li>
             ))}
           </ul>
@@ -506,16 +525,16 @@ export function LiveRideSafetyPanel({
       </div>
 
       {(bookingStatus === "COMPLETED" || bookingStatus === "CANCELLED") && (
-        <div className="rounded border bg-white p-2.5 space-y-2">
-          <p className="font-semibold flex items-center gap-1">
-            <Star className="h-3.5 w-3.5 text-amber-500" />
+        <div className="space-y-2 rounded-xl border border-slate-200 bg-white p-3">
+          <p className="flex items-center gap-1.5 font-display font-bold text-[#0B192C]">
+            <Star className="h-3.5 w-3.5 text-amber-500" aria-hidden="true" />
             Rate Ride or Report Safety Concern
           </p>
           <div className="flex flex-wrap gap-2">
             <select
               value={rating}
               onChange={(e) => setRating(Number(e.target.value))}
-              className="h-8 rounded border px-2 text-xs"
+              className="h-9 rounded-lg border border-slate-300 bg-white px-2.5 text-xs text-[#0B192C]"
             >
               {[5, 4, 3, 2, 1].map((n) => (
                 <option key={n} value={n}>
@@ -526,7 +545,7 @@ export function LiveRideSafetyPanel({
             <select
               value={safetyCategory}
               onChange={(e) => setSafetyCategory(e.target.value as SafetyIncidentCategory)}
-              className="h-8 rounded border px-2 text-xs"
+              className="h-9 rounded-lg border border-slate-300 bg-white px-2.5 text-xs text-[#0B192C]"
             >
               {SAFETY_INCIDENT_CATEGORIES.map((c) => (
                 <option key={c} value={c}>
@@ -538,10 +557,11 @@ export function LiveRideSafetyPanel({
               placeholder="Optional comment..."
               value={feedbackComment}
               onChange={(e) => setFeedbackComment(e.target.value)}
-              className="h-8 flex-1 min-w-[160px] text-xs"
+              className="h-9 min-w-[160px] flex-1 text-xs"
             />
             <Button
               size="sm"
+              variant="teal"
               disabled={busy === "feedback"}
               onClick={() => void handleSubmitFeedback()}
             >

@@ -1,11 +1,12 @@
 "use client";
 
 import type { PublicSharedTripDto } from "@aeropool/shared";
-import { AlertTriangle, PhoneCall, ShieldCheck } from "lucide-react";
+import { PhoneCall, Radio, ShieldCheck } from "lucide-react";
 import { useParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { io } from "socket.io-client";
 import { LiveRideMap } from "@/components/maps/live-ride-map";
+import { RouteTimeline, StateBanner } from "@/components/ui/aero-primitives";
 import { Badge } from "@/components/ui/badge";
 import {
   Card,
@@ -52,11 +53,15 @@ export default function PublicSharedTripPage() {
       transports: ["websocket", "polling"],
     });
     socket.on("connect", () => {
-      socket.emit("share:join", { token }, (resp: { ok: boolean; trip?: PublicSharedTripDto; message?: string }) => {
-        if (!active) return;
-        if (resp.ok && resp.trip) setTrip(resp.trip);
-        else if (!resp.ok && resp.message) setError(resp.message);
-      });
+      socket.emit(
+        "share:join",
+        { token },
+        (resp: { ok: boolean; trip?: PublicSharedTripDto; message?: string }) => {
+          if (!active) return;
+          if (resp.ok && resp.trip) setTrip(resp.trip);
+          else if (!resp.ok && resp.message) setError(resp.message);
+        },
+      );
     });
     socket.on("ride:location", (loc: Partial<PublicSharedTripDto>) => {
       if (!active) return;
@@ -74,53 +79,59 @@ export default function PublicSharedTripPage() {
   }, [token]);
 
   return (
-    <main className="mx-auto max-w-2xl space-y-4 px-4 py-8">
-      <Card>
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2">
-            <ShieldCheck className="h-5 w-5 text-emerald-700" />
-            AeroPool Live Shared Trip
-          </CardTitle>
-          <CardDescription>
+    <main className="mx-auto max-w-2xl space-y-5 px-4 py-8">
+      <Card className="overflow-hidden">
+        <CardHeader className="aero-hero-bg text-white">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <CardTitle className="flex items-center gap-2 text-white">
+              <ShieldCheck className="h-5 w-5 text-[#38BDF8]" aria-hidden="true" />
+              AeroPool Live Shared Trip
+            </CardTitle>
+            {trip && (
+              <Badge variant={trip.trackingActive ? "teal" : "sky"}>
+                <Radio className="h-3 w-3" aria-hidden="true" />
+                {trip.trackingActive ? "Live" : trip.bookingStatus}
+              </Badge>
+            )}
+          </div>
+          <CardDescription className="text-slate-300">
             Time-limited read-only tracking link. Exact passenger addresses and personal contact
             details are hidden for privacy.
           </CardDescription>
         </CardHeader>
-        <CardContent className="space-y-4 text-sm">
+        <CardContent className="space-y-4 pt-5 text-sm">
           {error ? (
-            <div className="flex items-start gap-2 rounded-md border border-amber-300 bg-amber-50 p-3 text-amber-950">
-              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
-              <span>{error}</span>
-            </div>
+            <StateBanner kind="warning" title="Link Unavailable" message={error} />
           ) : !trip ? (
-            <p className="text-muted-foreground">Loading live trip status...</p>
+            <StateBanner kind="loading" message="Loading live trip telemetry..." />
           ) : (
             <>
               <div className="flex flex-wrap items-center gap-2">
                 <Badge>{trip.bookingStatus}</Badge>
-                <Badge variant="outline">
+                <Badge variant="sky">
                   BOM {trip.pickupTerminal} • {trip.vehicleLabel}
                 </Badge>
-                {trip.driverVerified && (
-                  <Badge variant="outline" className="border-emerald-300 text-emerald-800">
-                    Verified Driver
-                  </Badge>
-                )}
-                {trip.isGpsStale && trip.trackingActive && (
-                  <Badge variant="secondary">Stale GPS</Badge>
-                )}
+                {trip.driverVerified && <Badge variant="teal">Verified Driver</Badge>}
+                {trip.isGpsStale && trip.trackingActive && <Badge variant="warning">Stale GPS</Badge>}
               </div>
 
-              <div className="text-xs text-muted-foreground space-y-1">
+              <div className="grid gap-1.5 rounded-xl bg-slate-50 p-3.5 text-xs text-slate-600">
                 <p>
-                  Driver: <strong className="text-foreground">{trip.driverDisplayName ?? "Pending"}</strong>{" "}
-                  • Plate: <strong className="text-foreground">{trip.vehiclePlateNumber ?? "Pending"}</strong>
+                  Driver:{" "}
+                  <strong className="text-[#0B192C]">{trip.driverDisplayName ?? "Pending"}</strong>{" "}
+                  • Plate:{" "}
+                  <strong className="text-[#0B192C]">{trip.vehiclePlateNumber ?? "Pending"}</strong>
                 </p>
-                <p>General drop-off areas: {trip.dropOffAreas.join(" → ")}</p>
-                <p>
-                  Link expires: {new Date(trip.expiresAt).toLocaleString("en-IN")}
-                </p>
+                <p>Link expires: {new Date(trip.expiresAt).toLocaleString("en-IN")}</p>
               </div>
+
+              <RouteTimeline
+                originLabel={`BOM Terminal ${trip.pickupTerminal}`}
+                stops={trip.dropOffAreas.map((area, idx) => ({
+                  key: `${area}-${idx}`,
+                  label: area,
+                }))}
+              />
 
               <LiveRideMap
                 terminalCode={trip.pickupTerminal}
@@ -132,9 +143,9 @@ export default function PublicSharedTripPage() {
 
               <a
                 href="tel:112"
-                className="inline-flex items-center gap-1.5 rounded-md border border-red-300 bg-red-50 px-3 py-1.5 text-xs font-medium text-red-800 hover:bg-red-100"
+                className="inline-flex min-h-[42px] items-center gap-2 rounded-lg border border-rose-300 bg-rose-50 px-4 py-2 text-xs font-semibold text-rose-800 hover:bg-rose-100"
               >
-                <PhoneCall className="h-3.5 w-3.5" />
+                <PhoneCall className="h-4 w-4" aria-hidden="true" />
                 Emergency Call 112 (Manual Dial)
               </a>
             </>

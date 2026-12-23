@@ -12,6 +12,11 @@ import {
 import { useAuth } from "@clerk/nextjs";
 import { CarFront, Clock, ShieldCheck, Users } from "lucide-react";
 import { useEffect, useState } from "react";
+import {
+  RouteTimeline,
+  StateBanner,
+  VehicleIllustration,
+} from "@/components/ui/aero-primitives";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -193,14 +198,24 @@ export function PassengerMatchesPanel({
   }
 
   return (
-    <Card>
-      <CardHeader>
+    <Card className="overflow-hidden border-slate-200/90 shadow-aero">
+      <CardHeader className="border-b border-slate-100 bg-slate-50/70">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <CardTitle className="flex items-center gap-2">
-            <Users className="h-5 w-5 text-primary" />
+          <CardTitle className="flex items-center gap-2 text-[#0B192C]">
+            <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#0B192C] text-[#38BDF8]">
+              <Users className="h-4 w-4" aria-hidden="true" />
+            </span>
             Shared Cab Matching
           </CardTitle>
-          <Badge variant={verificationStatus === "VERIFIED" ? "default" : "secondary"}>
+          <Badge
+            variant={
+              verificationStatus === "VERIFIED"
+                ? "teal"
+                : verificationStatus === "REJECTED"
+                  ? "danger"
+                  : "warning"
+            }
+          >
             Identity: {verificationStatus}
           </Badge>
         </div>
@@ -210,31 +225,26 @@ export function PassengerMatchesPanel({
           shared with other passengers.
         </CardDescription>
       </CardHeader>
-      <CardContent className="space-y-4">
-        {error && (
-          <div className="rounded-md border border-red-300 bg-red-50 p-3 text-xs text-red-800">
-            {error}
-          </div>
-        )}
-        {notice && (
-          <div className="rounded-md border border-sky-200 bg-sky-50 p-3 text-xs text-sky-900">
-            {notice}
-          </div>
-        )}
+      <CardContent className="space-y-4 pt-5">
+        {error && <StateBanner kind="error" message={error} />}
+        {notice && <StateBanner kind="success" message={notice} />}
 
         {verificationStatus !== "VERIFIED" && (
-          <div className="rounded-md border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900">
-            Shared ride matching requires a <strong>VERIFIED</strong> identity status for safety.
-            You can still register arrival trips above.
-          </div>
+          <StateBanner
+            kind="warning"
+            title="Identity verification required for shared pools"
+            message="Shared ride matching requires a VERIFIED identity status for safety. You can still register arrival trips above."
+          />
         )}
 
         {selectedTripId && (
-          <div className="space-y-3 rounded-md border border-border bg-secondary/20 p-4">
-            <div className="flex items-center justify-between">
-              <h3 className="text-sm font-semibold">Compatible Shared Pools</h3>
+          <div className="space-y-3 rounded-2xl border border-slate-200 bg-slate-50/70 p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="font-display text-sm font-bold text-[#0B192C]">
+                Compatible Shared Pools
+              </h3>
               {candidatesResult && (
-                <Badge variant="outline">
+                <Badge variant="sky">
                   Evaluated: {candidatesResult.candidatesEvaluated} • Maps:{" "}
                   {candidatesResult.providerMode.toUpperCase()}
                 </Badge>
@@ -242,93 +252,124 @@ export function PassengerMatchesPanel({
             </div>
 
             {loadingCandidates ? (
-              <p className="text-xs text-muted-foreground">
-                Evaluating compatible routes, capacity, and waiting limits...
-              </p>
+              <StateBanner
+                kind="loading"
+                message="Evaluating compatible routes, luggage capacity, and waiting limits..."
+              />
             ) : candidatesResult && !candidatesResult.eligible ? (
-              <p className="text-xs text-amber-800">{candidatesResult.ineligibleReason}</p>
+              <StateBanner
+                kind="warning"
+                message={candidatesResult.ineligibleReason ?? "Trip is not currently eligible for matching."}
+              />
             ) : candidatesResult && candidatesResult.matches.length === 0 ? (
-              <p className="text-xs text-muted-foreground">
-                No compatible shared cab pools found right now within your waiting, detour, and
-                capacity limits.
-              </p>
+              <StateBanner
+                kind="empty"
+                message="No compatible shared cab pools found right now within your waiting, detour, and capacity limits."
+              />
             ) : (
               candidatesResult?.matches.map((match) => (
                 <div
                   key={match.candidateKey}
-                  className="space-y-2.5 rounded-lg border border-border bg-card p-4 text-xs"
+                  className="aero-card-hover space-y-3 rounded-2xl border border-slate-200 bg-white p-4 text-xs shadow-sm"
                 >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="text-sm font-semibold text-foreground">
-                        {match.compatiblePassengerCount} Compatible Co-Passenger(s)
-                      </span>
-                      <Badge variant="default" className="gap-1">
-                        <ShieldCheck className="h-3 w-3" />
-                        All Verified
-                      </Badge>
-                      <Badge variant="outline" className="gap-1">
-                        <CarFront className="h-3 w-3" />
-                        {match.vehicleLabel}
-                      </Badge>
-                      <Badge variant="secondary">Score: {match.score.totalScore}/100</Badge>
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div className="flex items-start gap-3">
+                      <div className="hidden rounded-xl border border-slate-100 bg-slate-50 p-1.5 sm:block">
+                        <VehicleIllustration category={match.vehicleCategory} />
+                      </div>
+                      <div className="space-y-1.5">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-display text-sm font-bold text-[#0B192C]">
+                            {match.compatiblePassengerCount} Compatible Co-Passenger(s)
+                          </span>
+                          <Badge variant="teal" className="gap-1">
+                            <ShieldCheck className="h-3 w-3" aria-hidden="true" />
+                            All Verified
+                          </Badge>
+                          <Badge variant="sky" className="gap-1">
+                            <CarFront className="h-3 w-3" aria-hidden="true" />
+                            {match.vehicleLabel}
+                          </Badge>
+                          <Badge variant="outline" className="tabular-nums">
+                            Score {match.score.totalScore}/100
+                          </Badge>
+                        </div>
+                        <p className="text-[11px] text-slate-500">
+                          Seats {match.totalSeatsUsed}/{match.maxSeats} • Luggage{" "}
+                          {match.totalLuggageUnits}/{match.maxLuggageUnits} • BOM{" "}
+                          {match.pickupTerminal}
+                        </p>
+                      </div>
                     </div>
-                    <span className="font-semibold text-emerald-700">
-                      Save ₹{match.currentUserSummary.estimatedSavingsInr} (
-                      {match.currentUserSummary.savingsPercent}%)
-                    </span>
+
+                    <div className="flex flex-col items-start gap-1 sm:items-end">
+                      <Badge variant="teal" className="text-xs font-bold tabular-nums">
+                        Save ₹{match.currentUserSummary.estimatedSavingsInr} (
+                        {match.currentUserSummary.savingsPercent}%)
+                      </Badge>
+                      <div className="flex items-baseline gap-1.5 tabular-nums">
+                        <span className="font-display text-lg font-extrabold text-[#0B192C]">
+                          ₹{match.currentUserSummary.sharedFareInr}
+                        </span>
+                        <span className="text-[11px] text-slate-400 line-through">
+                          ₹{match.currentUserSummary.soloFareInr} solo
+                        </span>
+                      </div>
+                    </div>
                   </div>
 
-                  <div className="flex flex-wrap gap-x-4 gap-y-1 text-muted-foreground">
-                    <span className="flex items-center gap-1">
-                      <Clock className="h-3.5 w-3.5" />
-                      Planned Pickup: {formatIst(match.plannedPickupAt)} (Wait ~
-                      {match.currentUserSummary.estimatedWaitingMinutes}m)
-                    </span>
-                    <span>
-                      Est. Fare:{" "}
-                      <strong className="text-foreground">
-                        ₹{match.currentUserSummary.sharedFareInr}
-                      </strong>{" "}
-                      <span className="line-through">
-                        ₹{match.currentUserSummary.soloFareInr}
-                      </span>
-                    </span>
-                    <span>
-                      Extra Travel: +{match.currentUserSummary.additionalTravelMinutes} min
-                    </span>
-                    <span>
-                      Seats: {match.totalSeatsUsed}/{match.maxSeats} • Luggage:{" "}
-                      {match.totalLuggageUnits}/{match.maxLuggageUnits}
-                    </span>
+                  <div className="grid gap-2 rounded-xl border border-slate-100 bg-slate-50/80 p-3 sm:grid-cols-3">
+                    <div>
+                      <p className="text-[11px] text-slate-500">Planned Pickup</p>
+                      <p className="flex items-center gap-1 font-semibold tabular-nums text-[#0B192C]">
+                        <Clock className="h-3.5 w-3.5 text-[#0D9488]" aria-hidden="true" />
+                        {formatIst(match.plannedPickupAt)}
+                      </p>
+                    </div>
+                    <div>
+                      <p className="text-[11px] text-slate-500">Estimated Waiting</p>
+                      <p className="font-semibold tabular-nums text-[#0B192C]">
+                        ~{match.currentUserSummary.estimatedWaitingMinutes} min wait
+                      </p>
+                    </div>
+                    <div>
+                      <p className="text-[11px] text-slate-500">Additional Travel</p>
+                      <p className="font-semibold tabular-nums text-[#0B192C]">
+                        +{match.currentUserSummary.additionalTravelMinutes} min detour
+                      </p>
+                    </div>
                   </div>
 
-                  <div className="space-y-1">
-                    <p className="font-medium text-foreground">
-                      Planned Drop-Off Sequence ({match.generalAreas.join(" → ")}):
+                  <div className="rounded-xl border border-slate-100 bg-white p-3">
+                    <p className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                      Planned Drop-Off Sequence
                     </p>
-                    <ol className="list-decimal pl-5 text-muted-foreground space-y-0.5">
-                      {match.stops.map((stop) => (
-                        <li key={stop.sequenceOrder}>
-                          <strong className="text-foreground">{stop.generalArea}</strong>
-                          {stop.isCurrentUser ? " (Your drop-off)" : " (Verified co-passenger)"} •
-                          Est. {formatIst(stop.estimatedDropoffAt)}
-                        </li>
-                      ))}
-                    </ol>
+                    <RouteTimeline
+                      originLabel={`BOM Terminal ${match.pickupTerminal}`}
+                      stops={match.stops.map((stop) => ({
+                        key: `${match.candidateKey}-${stop.sequenceOrder}`,
+                        label: `${stop.generalArea}${stop.isCurrentUser ? " (Your drop-off)" : " (Verified co-passenger)"}`,
+                        meta: `Est. drop-off ${formatIst(stop.estimatedDropoffAt)}`,
+                        highlight: stop.isCurrentUser,
+                      }))}
+                    />
                   </div>
 
-                  <p className="text-[11px] text-muted-foreground">
-                    Score breakdown — Route (45%): {match.score.routeCompatibility}, Timing (25%):{" "}
-                    {match.score.pickupTiming}, Detour (15%): {match.score.additionalTravelTime},
-                    Luggage (10%): {match.score.luggageCompatibility}, Same-Flight (5%):{" "}
-                    {match.score.sameFlightPreference}
-                  </p>
-                  <p className="text-[11px] text-muted-foreground">{match.estimationNote}</p>
+                  <div className="space-y-1 text-[11px] text-slate-500">
+                    <p>
+                      Score weights — Route (45%): <strong className="tabular-nums text-[#0B192C]">{match.score.routeCompatibility}</strong> •
+                      Timing (25%): <strong className="tabular-nums text-[#0B192C]">{match.score.pickupTiming}</strong> •
+                      Detour (15%): <strong className="tabular-nums text-[#0B192C]">{match.score.additionalTravelTime}</strong> •
+                      Luggage (10%): <strong className="tabular-nums text-[#0B192C]">{match.score.luggageCompatibility}</strong> •
+                      Same-Flight (5%): <strong className="tabular-nums text-[#0B192C]">{match.score.sameFlightPreference}</strong>
+                    </p>
+                    <p>{match.estimationNote}</p>
+                  </div>
 
-                  <div className="flex flex-wrap gap-2">
+                  <div className="flex flex-wrap gap-2 pt-1">
                     <Button
                       size="sm"
+                      variant="teal"
                       disabled={busyKey !== null}
                       onClick={() => void handleBookShared(match, "DEPART_IMMEDIATELY")}
                     >
@@ -364,46 +405,48 @@ export function PassengerMatchesPanel({
         )}
 
         <div className="space-y-3">
-          <h3 className="text-sm font-semibold">Your Match Groups</h3>
+          <h3 className="font-display text-sm font-bold text-[#0B192C]">Your Match Groups</h3>
           {matchGroups.length === 0 ? (
-            <p className="text-xs text-muted-foreground">
-              No active or past shared matches yet. Click &ldquo;Find Matches&rdquo; on an
-              UNMATCHED trip above.
-            </p>
+            <StateBanner
+              kind="empty"
+              message='No active or past shared matches yet. Click "Find Matches" on an UNMATCHED trip above.'
+            />
           ) : (
             matchGroups.map((group) => (
               <div
                 key={group.id}
-                className="space-y-2 rounded-lg border border-border p-4 text-xs"
+                className="space-y-2.5 rounded-2xl border border-slate-200 bg-white p-4 text-xs shadow-sm"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex flex-wrap items-center gap-2">
                     <Badge
                       variant={
                         group.status === "CONFIRMED"
-                          ? "default"
+                          ? "teal"
                           : group.status === "EXPIRED"
                             ? "secondary"
-                            : "outline"
+                            : "warning"
                       }
                     >
                       {group.status}
                     </Badge>
-                    <strong className="text-foreground">
+                    <strong className="font-display text-sm text-[#0B192C]">
                       {group.vehicleLabel} • {group.compatiblePassengerCount} co-passenger(s)
                     </strong>
-                    <Badge variant="outline">BOM {group.pickupTerminal}</Badge>
-                    <Badge variant="secondary">Score: {group.matchScore}/100</Badge>
+                    <Badge variant="sky">BOM {group.pickupTerminal}</Badge>
+                    <Badge variant="outline" className="tabular-nums">
+                      Score {group.matchScore}/100
+                    </Badge>
                   </div>
-                  <span className="font-semibold text-emerald-700">
-                    ₹{group.currentUserSummary.sharedFareInr} (Saved ₹
-                    {group.currentUserSummary.estimatedSavingsInr})
-                  </span>
+                  <Badge variant="teal" className="tabular-nums">
+                    ₹{group.currentUserSummary.sharedFareInr} • Saved ₹
+                    {group.currentUserSummary.estimatedSavingsInr}
+                  </Badge>
                 </div>
 
-                <p className="text-muted-foreground">
-                  Pickup: {formatIst(group.plannedPickupAt)} • Areas:{" "}
-                  {group.generalAreas.join(" → ")} • Wait: ~
+                <p className="text-slate-600 tabular-nums">
+                  Pickup: <strong className="text-[#0B192C]">{formatIst(group.plannedPickupAt)}</strong> •{" "}
+                  Areas: {group.generalAreas.join(" → ")} • Wait: ~
                   {group.currentUserSummary.estimatedWaitingMinutes}m • Extra travel: +
                   {group.currentUserSummary.additionalTravelMinutes}m
                 </p>

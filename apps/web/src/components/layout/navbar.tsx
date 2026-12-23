@@ -2,7 +2,6 @@ import { Show, SignInButton, SignUpButton, UserButton } from "@clerk/nextjs";
 import { Plane } from "lucide-react";
 import Link from "next/link";
 import { Suspense } from "react";
-import { Badge } from "@/components/ui/badge";
 import { webEnv } from "@/lib/env";
 import { getDashboardPathForRole } from "@/lib/route-guard";
 import { getServerSession } from "@/lib/server-auth";
@@ -12,12 +11,12 @@ async function NavbarAuthControls() {
   const user = session.user;
 
   return (
-    <nav className="flex flex-wrap items-center gap-2 text-sm">
+    <nav aria-label="Primary navigation" className="flex flex-wrap items-center gap-2 text-sm">
       <Show when="signed-out">
         <SignInButton mode="modal">
           <button
             type="button"
-            className="rounded-md px-3 py-1.5 font-medium text-foreground hover:bg-secondary"
+            className="min-h-[38px] rounded-lg px-3.5 py-1.5 font-medium text-slate-200 transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#38BDF8]"
           >
             Sign In
           </button>
@@ -25,9 +24,9 @@ async function NavbarAuthControls() {
         <SignUpButton mode="modal">
           <button
             type="button"
-            className="rounded-md bg-primary px-3 py-1.5 font-medium text-primary-foreground hover:opacity-90"
+            className="min-h-[38px] rounded-lg bg-[#0D9488] px-4 py-1.5 font-semibold text-white shadow-sm transition-colors hover:bg-[#0F766E] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#38BDF8]"
           >
-            Sign Up
+            Get Started
           </button>
         </SignUpButton>
       </Show>
@@ -37,16 +36,18 @@ async function NavbarAuthControls() {
           <>
             <Link
               href={getDashboardPathForRole(user.role)}
-              className="rounded-md px-3 py-1.5 font-medium text-foreground hover:bg-secondary"
+              className="min-h-[38px] inline-flex items-center rounded-lg px-3.5 py-1.5 font-medium text-slate-100 transition-colors hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#38BDF8]"
             >
               Dashboard
             </Link>
-            <Badge variant="outline">{user.role}</Badge>
+            <span className="hidden rounded-full border border-[#38BDF8]/35 bg-[#38BDF8]/15 px-2.5 py-0.5 text-[11px] font-semibold tracking-wide text-[#38BDF8] sm:inline-flex">
+              {user.role}
+            </span>
           </>
         ) : (
           <Link
             href="/register"
-            className="rounded-md bg-primary px-3 py-1.5 font-medium text-primary-foreground hover:opacity-90"
+            className="min-h-[38px] inline-flex items-center rounded-lg bg-[#0D9488] px-4 py-1.5 font-semibold text-white transition-colors hover:bg-[#0F766E] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#38BDF8]"
           >
             Complete Profile
           </Link>
@@ -59,17 +60,25 @@ async function NavbarAuthControls() {
 
 export function Navbar() {
   return (
-    <header className="border-b border-border bg-card">
-      <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6 lg:px-8">
+    <header className="sticky top-0 z-40 border-b border-white/10 bg-[#0B192C]/95 text-white backdrop-blur-md">
+      <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6 lg:px-8">
         <div className="flex items-center gap-3">
-          <Link href="/" className="flex items-center gap-2 font-semibold text-foreground">
-            <Plane className="h-5 w-5 text-primary" />
+          <Link
+            href="/"
+            className="flex items-center gap-2.5 rounded-lg font-display text-lg font-extrabold tracking-tight text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#38BDF8]"
+          >
+            <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-gradient-to-br from-[#0D9488] to-[#38BDF8] text-[#0B192C] shadow-sm">
+              <Plane className="h-4 w-4 -rotate-45" aria-hidden="true" />
+            </span>
             <span>AeroPool</span>
           </Link>
-          <Badge variant="secondary">{webEnv.defaultAirportCode}</Badge>
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/5 px-2.5 py-0.5 text-[11px] font-semibold text-[#38BDF8]">
+            <span className="h-1.5 w-1.5 rounded-full bg-[#0D9488]" aria-hidden="true" />
+            {webEnv.defaultAirportCode}
+          </span>
         </div>
 
-        <Suspense fallback={<div className="h-8 w-32" />}>
+        <Suspense fallback={<div className="h-9 w-36 rounded-lg bg-white/5" />}>
           <NavbarAuthControls />
         </Suspense>
       </div>

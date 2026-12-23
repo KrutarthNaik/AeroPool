@@ -247,11 +247,11 @@ export function OneSignalManager() {
   if (promptState === "hidden") return null;
 
   return (
-    <div className="mx-auto flex max-w-5xl items-center justify-between gap-2 px-4 pt-2 sm:px-6 lg:px-8">
-      <div className="flex flex-1 flex-wrap items-center justify-between gap-2 rounded-md border border-sky-200 bg-sky-50 px-3 py-2 text-xs text-sky-950">
+    <div className="mx-auto flex max-w-6xl items-center justify-between gap-2 px-4 pt-3 sm:px-6 lg:px-8">
+      <div className="flex flex-1 flex-wrap items-center justify-between gap-2 rounded-xl border border-[#38BDF8]/35 bg-[#F0F9FF] px-3.5 py-2.5 text-xs text-[#0B192C] shadow-xs">
         {promptState === "denied" ? (
           <div className="flex items-center gap-2">
-            <BellOff className="h-3.5 w-3.5 shrink-0 text-amber-700" />
+            <BellOff className="h-4 w-4 shrink-0 text-amber-700" aria-hidden="true" />
             <span>
               Browser push alerts are blocked. Enable notifications in your browser site settings to
               receive cab match, flight delay, and payment alerts.
@@ -259,7 +259,7 @@ export function OneSignalManager() {
           </div>
         ) : (
           <div className="flex items-center gap-2">
-            <Bell className="h-3.5 w-3.5 shrink-0 text-sky-700" />
+            <Bell className="h-4 w-4 shrink-0 text-[#0D9488]" aria-hidden="true" />
             <span>
               Turn on ride alerts for cab matches, booking updates, flight delays, and verified
               payments.
@@ -270,7 +270,7 @@ export function OneSignalManager() {
           {promptState !== "denied" && (
             <Button
               size="sm"
-              variant="outline"
+              variant="teal"
               disabled={promptState === "requesting"}
               onClick={() => void handleEnablePush()}
             >
@@ -279,11 +279,11 @@ export function OneSignalManager() {
           )}
           <Button
             size="sm"
-            variant="outline"
+            variant="ghost"
             aria-label="Dismiss notification prompt"
             onClick={handleDismiss}
           >
-            <X className="h-3.5 w-3.5" />
+            <X className="h-3.5 w-3.5" aria-hidden="true" />
           </Button>
         </div>
       </div>

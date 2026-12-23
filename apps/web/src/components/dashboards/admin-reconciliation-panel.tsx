@@ -7,6 +7,7 @@ import {
 import { useAuth } from "@clerk/nextjs";
 import { AlertTriangle, RefreshCw, RotateCcw, Send } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
+import { MetricTile, StateBanner } from "@/components/ui/aero-primitives";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -60,11 +61,13 @@ export function AdminReconciliationPanel() {
   }
 
   return (
-    <Card>
-      <CardHeader>
+    <Card className="overflow-hidden border-slate-200/90 shadow-aero">
+      <CardHeader className="border-b border-slate-100 bg-slate-50/70">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <CardTitle>Razorpay Payments, Refunds & Reconciliation</CardTitle>
+            <CardTitle className="text-[#0B192C]">
+              Razorpay Payments, Refunds & Reconciliation
+            </CardTitle>
             <CardDescription>
               Gross commission and driver earnings are tracked separately in integer paise.
               Payouts stay deferred until trip completion and Route approval conditions are met.
@@ -73,8 +76,8 @@ export function AdminReconciliationPanel() {
           <div className="flex flex-wrap items-center gap-2">
             {data && (
               <>
-                <Badge variant="outline">Mode: {data.providerMode.toUpperCase()}</Badge>
-                <Badge variant={data.routeEnabled ? "default" : "secondary"}>
+                <Badge variant="sky">Mode: {data.providerMode.toUpperCase()}</Badge>
+                <Badge variant={data.routeEnabled ? "teal" : "warning"}>
                   Route: {data.routeEnabled ? "ENABLED" : "DEFERRED"}
                 </Badge>
               </>
@@ -95,81 +98,74 @@ export function AdminReconciliationPanel() {
               Expire Timeouts
             </Button>
             <Button size="sm" variant="outline" onClick={() => void load()}>
-              <RefreshCw className="mr-1 h-3.5 w-3.5" />
+              <RefreshCw className="mr-1 h-3.5 w-3.5" aria-hidden="true" />
               Refresh
             </Button>
           </div>
         </div>
       </CardHeader>
-      <CardContent className="space-y-4 text-xs">
-        {error && (
-          <div className="rounded-md border border-red-300 bg-red-50 p-3 text-red-800">{error}</div>
-        )}
-        {notice && (
-          <div className="rounded-md border border-sky-200 bg-sky-50 p-3 text-sky-900">{notice}</div>
-        )}
+      <CardContent className="space-y-4 pt-5 text-xs">
+        {error && <StateBanner kind="error" message={error} />}
+        {notice && <StateBanner kind="success" message={notice} />}
 
         {!data ? (
-          <p className="text-muted-foreground">Loading payment reconciliation...</p>
+          <StateBanner kind="loading" message="Loading payment reconciliation ledger..." />
         ) : (
           <>
-            <div className="grid gap-3 sm:grid-cols-3 lg:grid-cols-6">
-              <div className="rounded-md border p-3">
-                <p className="text-muted-foreground">Gross Captured</p>
-                <p className="text-sm font-semibold">
-                  {formatPaiseToInr(data.summary.totalGrossCapturedPaise)}
-                </p>
-              </div>
-              <div className="rounded-md border p-3">
-                <p className="text-muted-foreground">Platform Commission</p>
-                <p className="text-sm font-semibold">
-                  {formatPaiseToInr(data.summary.totalPlatformCommissionPaise)}
-                </p>
-              </div>
-              <div className="rounded-md border p-3">
-                <p className="text-muted-foreground">Driver Earnings</p>
-                <p className="text-sm font-semibold">
-                  {formatPaiseToInr(data.summary.totalDriverEarningsPaise)}
-                </p>
-              </div>
-              <div className="rounded-md border p-3">
-                <p className="text-muted-foreground">Total Refunded</p>
-                <p className="text-sm font-semibold">
-                  {formatPaiseToInr(data.summary.totalRefundedPaise)}
-                </p>
-              </div>
-              <div className="rounded-md border p-3">
-                <p className="text-muted-foreground">Settled Payouts</p>
-                <p className="text-sm font-semibold">
-                  {formatPaiseToInr(data.summary.totalSettledDriverPayoutsPaise)}
-                </p>
-              </div>
-              <div className="rounded-md border p-3">
-                <p className="text-muted-foreground">Deferred / Pending</p>
-                <p className="text-sm font-semibold">
-                  {formatPaiseToInr(data.summary.pendingDeferredPayoutsPaise)}
-                </p>
-              </div>
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              <MetricTile
+                label="Gross Captured"
+                value={formatPaiseToInr(data.summary.totalGrossCapturedPaise)}
+                tone="navy"
+              />
+              <MetricTile
+                label="Platform Commission"
+                value={formatPaiseToInr(data.summary.totalPlatformCommissionPaise)}
+                tone="sky"
+              />
+              <MetricTile
+                label="Driver Earnings"
+                value={formatPaiseToInr(data.summary.totalDriverEarningsPaise)}
+                tone="teal"
+              />
+              <MetricTile
+                label="Total Refunded"
+                value={formatPaiseToInr(data.summary.totalRefundedPaise)}
+              />
+              <MetricTile
+                label="Settled Payouts"
+                value={formatPaiseToInr(data.summary.totalSettledDriverPayoutsPaise)}
+                tone="teal"
+              />
+              <MetricTile
+                label="Deferred / Pending"
+                value={formatPaiseToInr(data.summary.pendingDeferredPayoutsPaise)}
+              />
             </div>
 
             {data.discrepancies.length > 0 && (
-              <div className="space-y-1.5 rounded-md border border-amber-300 bg-amber-50 p-3 text-amber-950">
-                <p className="flex items-center gap-1 font-semibold">
-                  <AlertTriangle className="h-3.5 w-3.5" />
+              <div className="space-y-1.5 rounded-xl border border-amber-300 bg-amber-50 p-3.5 text-amber-950">
+                <p className="flex items-center gap-1.5 font-semibold">
+                  <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />
                   {data.discrepancies.length} Reconciliation Discrepancy Flag(s)
                 </p>
                 {data.discrepancies.map((d, idx) => (
                   <p key={`${d.code}-${idx}`}>
-                    <strong>[{d.severity}] {d.code}</strong>: {d.message}
+                    <strong>
+                      [{d.severity}] {d.code}
+                    </strong>
+                    : {d.message}
                   </p>
                 ))}
               </div>
             )}
 
             <div className="space-y-2">
-              <p className="font-semibold text-foreground">Recent Passenger Payments</p>
+              <p className="font-display text-sm font-bold text-[#0B192C]">
+                Recent Passenger Payments
+              </p>
               {data.payments.length === 0 ? (
-                <p className="text-muted-foreground">No payments recorded yet.</p>
+                <StateBanner kind="empty" message="No payments recorded yet." />
               ) : (
                 <div className="space-y-2">
                   {data.payments.map((p) => {
@@ -180,18 +176,30 @@ export function AdminReconciliationPanel() {
                     return (
                       <div
                         key={p.id}
-                        className="flex flex-wrap items-center justify-between gap-2 rounded-md border p-2.5"
+                        className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white p-3"
                       >
                         <div className="space-y-0.5">
                           <div className="flex flex-wrap items-center gap-2">
-                            <Badge variant="outline">{p.status}</Badge>
-                            <span className="font-medium">{formatPaiseToInr(p.amountPaise)}</span>
-                            <span className="text-muted-foreground">
+                            <Badge
+                              variant={
+                                p.status === "CAPTURED"
+                                  ? "teal"
+                                  : p.status === "FAILED"
+                                    ? "danger"
+                                    : "sky"
+                              }
+                            >
+                              {p.status}
+                            </Badge>
+                            <span className="font-display font-bold tabular-nums text-[#0B192C]">
+                              {formatPaiseToInr(p.amountPaise)}
+                            </span>
+                            <span className="text-slate-500 tabular-nums">
                               Comm: {formatPaiseToInr(p.platformCommissionPaise)} • Driver:{" "}
                               {formatPaiseToInr(p.driverPayoutSharePaise)}
                             </span>
                           </div>
-                          <p className="text-[11px] text-muted-foreground">
+                          <p className="text-[11px] text-slate-500">
                             Order: {p.razorpayOrderId}
                             {p.receiptNumber ? ` • Receipt: ${p.receiptNumber}` : ""}
                             {p.refundedAmountPaise > 0
@@ -218,7 +226,7 @@ export function AdminReconciliationPanel() {
                               )
                             }
                           >
-                            <RotateCcw className="mr-1 h-3.5 w-3.5" />
+                            <RotateCcw className="mr-1 h-3.5 w-3.5" aria-hidden="true" />
                             Refund {formatPaiseToInr(refundable)}
                           </Button>
                         )}
@@ -230,25 +238,35 @@ export function AdminReconciliationPanel() {
             </div>
 
             <div className="space-y-2">
-              <p className="font-semibold text-foreground">Driver Settlements (Razorpay Route)</p>
+              <p className="font-display text-sm font-bold text-[#0B192C]">
+                Driver Settlements (Razorpay Route)
+              </p>
               {data.settlements.length === 0 ? (
-                <p className="text-muted-foreground">No driver settlement records yet.</p>
+                <StateBanner kind="empty" message="No driver settlement records yet." />
               ) : (
                 <div className="space-y-2">
                   {data.settlements.map((s) => (
                     <div
                       key={s.id}
-                      className="flex flex-wrap items-center justify-between gap-2 rounded-md border p-2.5"
+                      className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white p-3"
                     >
                       <div className="space-y-0.5">
                         <div className="flex flex-wrap items-center gap-2">
-                          <Badge variant={s.status === "SETTLED" ? "default" : "outline"}>
+                          <Badge
+                            variant={
+                              s.status === "SETTLED"
+                                ? "teal"
+                                : s.status === "FAILED"
+                                  ? "danger"
+                                  : "warning"
+                            }
+                          >
                             {s.status}
                           </Badge>
-                          <span className="font-medium">
+                          <span className="font-display font-bold tabular-nums text-[#0B192C]">
                             Payout: {formatPaiseToInr(s.driverPayoutPaise)}
                           </span>
-                          <span className="text-muted-foreground">
+                          <span className="text-slate-500 tabular-nums">
                             Gross: {formatPaiseToInr(s.grossBookingFarePaise)} • Comm:{" "}
                             {formatPaiseToInr(s.platformCommissionPaise)}
                           </span>
@@ -262,7 +280,7 @@ export function AdminReconciliationPanel() {
                       {s.status !== "SETTLED" && (
                         <Button
                           size="sm"
-                          variant="outline"
+                          variant="teal"
                           disabled={busyKey === s.driverAssignmentId}
                           onClick={() =>
                             void runAction(
@@ -273,7 +291,7 @@ export function AdminReconciliationPanel() {
                             )
                           }
                         >
-                          <Send className="mr-1 h-3.5 w-3.5" />
+                          <Send className="mr-1 h-3.5 w-3.5" aria-hidden="true" />
                           Settle / Retry Payout
                         </Button>
                       )}

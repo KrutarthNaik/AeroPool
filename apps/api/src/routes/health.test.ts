@@ -7,6 +7,7 @@ import type { Request, Response } from "express";
 import { createApp } from "../app.js";
 import { loadEnv } from "../config/env.js";
 import { errorHandler } from "../shared/middleware/error-handler.js";
+import { createRateLimiter } from "../shared/middleware/rate-limiter.js";
 
 describe("@aeropool/api configuration and health endpoint", () => {
   it("defaults safely to mock integration modes when no external secrets are provided", () => {
@@ -224,5 +225,89 @@ describe("@aeropool/api configuration and health endpoint", () => {
         server.close((err) => (err ? reject(err) : resolve()));
       });
     }
+  });
+
+  it("enforces production env guards (PORT fallback, CORS, Route, mock auth) and bounded rate limiter", () => {
+    const portFallback = loadEnv({ NODE_ENV: "test", PORT: "4567" });
+    assert.equal(portFallback.API_PORT, 4567);
+
+    const apiPortWins = loadEnv({ NODE_ENV: "test", PORT: "4567", API_PORT: "4001" });
+    assert.equal(apiPortWins.API_PORT, 4001);
+
+    assert.throws(
+      () => loadEnv({ NODE_ENV: "test", CORS_ORIGIN: "*" }),
+      /wildcard/,
+    );
+
+    assert.throws(
+      () =>
+        loadEnv({
+          NODE_ENV: "production",
+          DATABASE_URL: "postgresql://user:pass@db.example.com:5432/aeropool?sslmode=require",
+          CLERK_PUBLISHABLE_KEY: "pk_live_valid",
+          CLERK_SECRET_KEY: "sk_live_valid",
+          CORS_ORIGIN: "http://localhost:3000",
+        }),
+      /localhost/,
+    );
+
+    assert.throws(
+      () =>
+        loadEnv({
+          NODE_ENV: "production",
+          AUTH_PROVIDER_MODE: "mock",
+          DATABASE_URL: "postgresql://user:pass@db.example.com:5432/aeropool?sslmode=require",
+          CORS_ORIGIN: "https://app.aeropool.example",
+        }),
+      /AUTH_PROVIDER_MODE/,
+    );
+
+    assert.throws(
+      () =>
+        loadEnv({
+          NODE_ENV: "development",
+          PAYMENT_PROVIDER_MODE: "mock",
+          RAZORPAY_ROUTE_ENABLED: "true",
+        }),
+      /RAZORPAY_ROUTE_ENABLED/,
+    );
+
+    // Rate limiter respects maxBuckets pruning and returns 429 RATE_LIMITED when exceeded
+    const limiter = createRateLimiter({
+      windowMs: 60_000,
+      maxAttempts: 2,
+      keyPrefix: "share-test",
+      maxBuckets: 2,
+    });
+    const invoke = (ip: string) => {
+      let status = 200;
+      let nextCalled = false;
+      const headers: Record<string, string> = {};
+      const res = {
+        setHeader(k: string, v: string) {
+          headers[k] = v;
+        },
+        status(code: number) {
+          status = code;
+          return this;
+        },
+        json() {
+          return this;
+        },
+      } as unknown as Response;
+      limiter({ ip, socket: { remoteAddress: ip } } as Request, res, () => {
+        nextCalled = true;
+      });
+      return { status, nextCalled, headers };
+    };
+    assert.equal(invoke("10.0.0.1").nextCalled, true);
+    assert.equal(invoke("10.0.0.1").nextCalled, true);
+    const blocked = invoke("10.0.0.1");
+    assert.equal(blocked.status, 429);
+    assert.equal(blocked.nextCalled, false);
+    assert.ok(blocked.headers["Retry-After"]);
+    // Trigger bucket eviction without crashing
+    assert.equal(invoke("10.0.0.2").nextCalled, true);
+    assert.equal(invoke("10.0.0.3").nextCalled, true);
   });
 });

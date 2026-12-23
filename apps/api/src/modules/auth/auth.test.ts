@@ -12,9 +12,12 @@ import type { Request } from "express";
 import { createApp } from "../../app.js";
 import { loadEnv } from "../../config/env.js";
 import { AppError } from "../../shared/errors/app-error.js";
+import { resolveAndLinkUser } from "../../shared/middleware/auth.middleware.js";
 import { InMemoryAuthRepository } from "./auth.repository.js";
 import {
+  LiveClerkIdentityResolver,
   MockClerkIdentityResolver,
+  type AppClerkClient,
   type AuthIdentityResolver,
   type ClerkIdentity,
 } from "./clerk-verifier.js";
@@ -422,5 +425,147 @@ describe("@aeropool/api Clerk authentication, RBAC & verification", () => {
     });
     assert.equal(rateLimited.status, 429);
     assert.ok(rateLimited.headers.get("retry-after"));
+  });
+
+  it("verifies raw Bearer tokens for Socket.IO, blocks account takeover on email match, and disables mock auth in production", async () => {
+    // 1. LiveClerkIdentityResolver handles non-Express handshake requests via authenticateRequest
+    let expiredMode = false;
+    const fakeClerkClient = {
+      authenticateRequest: async () =>
+        expiredMode
+          ? {
+              isAuthenticated: false,
+              reason: "session-token-expired",
+              toAuth: () => ({ userId: null }),
+            }
+          : {
+              isAuthenticated: true,
+              reason: null,
+              toAuth: () => ({ userId: "user_socket_1" }),
+            },
+      users: {
+        getUser: async (id: string) => ({
+          id,
+          primaryEmailAddressId: "email_1",
+          emailAddresses: [
+            {
+              id: "email_1",
+              emailAddress: "verified@example.com",
+              verification: { status: "verified" },
+            },
+          ],
+          primaryPhoneNumberId: null,
+          phoneNumbers: [],
+          firstName: "Socket",
+          lastName: "User",
+        }),
+      },
+    } as unknown as AppClerkClient;
+
+    const liveResolver = new LiveClerkIdentityResolver(fakeClerkClient, [
+      "https://app.aeropool.example",
+    ]);
+    const validIdentity = await liveResolver.resolveRequestIdentity({
+      headers: { authorization: "Bearer eyJ.socket.token" },
+    } as Request);
+    assert.equal(validIdentity?.clerkUserId, "user_socket_1");
+    assert.equal(validIdentity?.email, "verified@example.com");
+    assert.equal(validIdentity?.emailVerified, true);
+
+    expiredMode = true;
+    await assert.rejects(
+      () =>
+        liveResolver.resolveRequestIdentity({
+          headers: { authorization: "Bearer eyJ.expired.token" },
+        } as Request),
+      (err: unknown) =>
+        err instanceof AppError && err.statusCode === 401 && err.code === "SESSION_EXPIRED",
+    );
+
+    // 2. resolveAndLinkUser never overwrites a distinct live clerkUserId or links unverified emails
+    const repo = new InMemoryAuthRepository();
+    await repo.createPassengerUser({
+      clerkUserId: "user_original_live",
+      email: "victim@example.com",
+      fullName: "Original User",
+      documentType: "PASSPORT",
+      documentReference: "V112233",
+    });
+
+    const unverifiedMatch = await resolveAndLinkUser(repo, {
+      clerkUserId: "user_attacker",
+      email: "victim@example.com",
+      emailVerified: false,
+      fullName: "Attacker",
+      phone: null,
+      isMock: false,
+    });
+    assert.equal(unverifiedMatch, null);
+
+    const overwriteAttempt = await resolveAndLinkUser(repo, {
+      clerkUserId: "user_attacker_verified",
+      email: "victim@example.com",
+      emailVerified: true,
+      fullName: "Other User",
+      phone: null,
+      isMock: false,
+    });
+    assert.equal(overwriteAttempt, null);
+    assert.equal(
+      (await repo.findUserByEmail("victim@example.com"))?.clerkUserId,
+      "user_original_live",
+    );
+
+    // 3. Unverified email cannot auto-provision ADMIN via PROVISIONED_ADMIN_EMAILS
+    const unverifiedEnv = loadEnv({
+      NODE_ENV: "test",
+      AUTH_PROVIDER_MODE: "mock",
+      PROVISIONED_ADMIN_EMAILS: "unverified-admin@aeropool.in",
+    });
+    const unverifiedAdminApp = createApp(unverifiedEnv, {
+      authRepository: new InMemoryAuthRepository(),
+      identityResolver: {
+        mode: "live",
+        resolveRequestIdentity: async () => ({
+          clerkUserId: "user_unverified_admin",
+          email: "unverified-admin@aeropool.in",
+          emailVerified: false,
+          fullName: "Unverified User",
+          phone: null,
+          isMock: false,
+        }),
+      },
+    });
+    const unverifiedServer = createServer(unverifiedAdminApp);
+    servers.push(unverifiedServer);
+    await new Promise<void>((resolve) => {
+      unverifiedServer.listen(0, "127.0.0.1", () => resolve());
+    });
+    const unverifiedAddr = unverifiedServer.address() as AddressInfo;
+    const unverifiedAdminMe = await fetch(
+      `http://127.0.0.1:${unverifiedAddr.port}/api/v1/auth/me`,
+      { headers: { Authorization: "Bearer live-clerk:ignored" } },
+    );
+    assert.equal(unverifiedAdminMe.status, 200);
+    const unverifiedAdminBody = (await unverifiedAdminMe.json()) as SessionResponseDto;
+    assert.equal(unverifiedAdminBody.needsRegistration, true);
+    assert.equal(unverifiedAdminBody.user, null);
+
+    // 4. MockClerkIdentityResolver refuses to run when NODE_ENV === "production"
+    const prevNodeEnv = process.env.NODE_ENV;
+    process.env.NODE_ENV = "production";
+    try {
+      const mockResolver = new MockClerkIdentityResolver();
+      await assert.rejects(
+        () =>
+          mockResolver.resolveRequestIdentity({
+            headers: { authorization: "Bearer mock-clerk:u1:a@b.com" },
+          } as Request),
+        (err: unknown) =>
+          err instanceof AppError && err.statusCode === 500 && err.code === "AUTH_CONFIG_ERROR",
+      );
+    } finally {
+      process.env.NODE_ENV = prevNodeEnv;
+    }
   });
 });

@@ -15,13 +15,14 @@ const app = createApp(env);
 const httpServer = createServer(app);
 
 const socketDeps = app.locals.socketDeps as SocketServerDeps | undefined;
-if (socketDeps && app.locals.realtimeHub) {
-  createSocketServer(httpServer, socketDeps, app.locals.realtimeHub);
-}
+const ioServer =
+  socketDeps && app.locals.realtimeHub
+    ? createSocketServer(httpServer, socketDeps, app.locals.realtimeHub)
+    : null;
 
-httpServer.listen(env.API_PORT, () => {
+httpServer.listen(env.API_PORT, env.API_HOST, () => {
   console.log(
-    `[aeropool-api] Listening on http://localhost:${env.API_PORT} (airport=${env.DEFAULT_AIRPORT_CODE}, env=${env.NODE_ENV})`,
+    `[aeropool-api] Listening on http://${env.API_HOST}:${env.API_PORT} (airport=${env.DEFAULT_AIRPORT_CODE}, env=${env.NODE_ENV})`,
   );
 });
 
@@ -30,12 +31,21 @@ async function shutdown(signal: string): Promise<void> {
   if (shuttingDown) return;
   shuttingDown = true;
   console.log(`[aeropool-api] Received ${signal}, shutting down gracefully...`);
-  httpServer.close(async () => {
+  const finalize = async () => {
     try {
       await prisma.$disconnect();
     } finally {
       process.exit(0);
     }
+  };
+  if (ioServer) {
+    ioServer.close(() => {
+      void finalize();
+    });
+    return;
+  }
+  httpServer.close(() => {
+    void finalize();
   });
 }
 

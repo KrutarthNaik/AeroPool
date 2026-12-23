@@ -7,6 +7,7 @@ import {
 import { Router } from "express";
 import { AppError } from "../../shared/errors/app-error.js";
 import { createAuthMiddleware } from "../../shared/middleware/auth.middleware.js";
+import { createRateLimiter } from "../../shared/middleware/rate-limiter.js";
 import { parseBody } from "../../shared/utils/validate.js";
 import type { AuthRepository } from "../auth/auth.repository.js";
 import type { AuthIdentityResolver } from "../auth/clerk-verifier.js";
@@ -19,9 +20,14 @@ export function createSafetyRouter(
 ): Router {
   const router = Router();
   const { requireAuth, requireRole } = createAuthMiddleware(authRepository, resolver);
+  const shareLookupLimiter = createRateLimiter({
+    windowMs: 60_000,
+    maxAttempts: 60,
+    keyPrefix: "share-lookup",
+  });
 
-  // Public time-limited share tracking endpoint (PII-stripped; enforces expiry & revocation)
-  router.get("/share/:token", async (req, res, next) => {
+  // Public time-limited share tracking endpoint (PII-stripped; enforces expiry, revocation & rate limit)
+  router.get("/share/:token", shareLookupLimiter, async (req, res, next) => {
     try {
       const token = req.params.token;
       if (typeof token !== "string" || !token) {

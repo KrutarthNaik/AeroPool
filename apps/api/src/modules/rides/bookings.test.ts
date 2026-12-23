@@ -8,8 +8,10 @@ import type {
   RideBookingDto,
   RouteMatrixResponseDto,
 } from "@aeropool/shared";
+import express from "express";
 import { createApp } from "../../app.js";
 import { loadEnv } from "../../config/env.js";
+import { errorHandler } from "../../shared/middleware/error-handler.js";
 import { InMemoryAuthRepository } from "../auth/auth.repository.js";
 import { MockClerkIdentityResolver } from "../auth/clerk-verifier.js";
 import { MockFlightAdapter } from "../flights/aviationstack.adapter.js";
@@ -18,6 +20,8 @@ import { InMemoryMatchingRepository } from "../matching/matching.repository.js";
 import { MockMapsAdapter, type CoordinatePoint } from "../routing/maps.adapter.js";
 import { InMemoryTripsRepository } from "../trips/trips.repository.js";
 import { InMemoryRideBookingsRepository } from "./bookings.repository.js";
+import { createPassengerBookingsRouter } from "./bookings.routes.js";
+import { RideBookingsService } from "./bookings.service.js";
 
 class CorridorMapsAdapter extends MockMapsAdapter {
   private key(p: CoordinatePoint): string {
@@ -434,5 +438,68 @@ describe("@aeropool/api shared ride bookings, smart waiting & lifecycle", () => 
     assert.equal(overCap.status, 409);
     const overCapBody = (await overCap.json()) as { error: { code: string } };
     assert.equal(overCapBody.error.code, "CAPACITY_EXCEEDED");
+  });
+
+  it("blocks passengers from directly triggering driver-managed ride transitions outside test mode", async () => {
+    const env = loadEnv({ NODE_ENV: "test", AUTH_PROVIDER_MODE: "mock" });
+    const authRepo = new InMemoryAuthRepository();
+    const tripsRepo = new InMemoryTripsRepository();
+    const matchingRepo = new InMemoryMatchingRepository(tripsRepo, authRepo);
+    const bookingsRepo = new InMemoryRideBookingsRepository(tripsRepo, authRepo);
+
+    const guardUser = await authRepo.createPassengerUser({
+      clerkUserId: "mock:guard_p1",
+      email: "gp1@example.com",
+      phone: "+919877777701",
+      fullName: "Guard Rider",
+      documentType: "PASSPORT",
+      documentReference: "BK-guard",
+    });
+    const guardProfile = [...authRepo.passengers.values()].find((p) => p.userId === guardUser.id)!;
+    tripsRepo.profileByUserId.set(guardUser.id, guardProfile.id);
+
+    const bookingsService = new RideBookingsService(
+      bookingsRepo,
+      matchingRepo,
+      new CorridorMapsAdapter(),
+      env.bookingPricingConfig,
+    );
+    const strictApp = express();
+    strictApp.use(express.json());
+    strictApp.use(
+      "/api/v1/passenger/bookings",
+      createPassengerBookingsRouter(
+        authRepo,
+        new MockClerkIdentityResolver(),
+        tripsRepo,
+        bookingsService,
+        undefined,
+        undefined,
+        undefined,
+        { allowDriverManagedTransitions: false },
+      ),
+    );
+    strictApp.use(errorHandler);
+
+    const strictServer = createServer(strictApp);
+    servers.push(strictServer);
+    await new Promise<void>((resolve) => {
+      strictServer.listen(0, "127.0.0.1", () => resolve());
+    });
+    const addr = strictServer.address() as AddressInfo;
+
+    for (const targetStatus of ["DRIVER_ASSIGNED", "PICKUP", "IN_PROGRESS", "COMPLETED"]) {
+      const res = await fetch(`http://127.0.0.1:${addr.port}/api/v1/passenger/bookings/bk-1/transition`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: "Bearer mock-clerk:guard_p1:gp1@example.com",
+        },
+        body: JSON.stringify({ targetStatus }),
+      });
+      assert.equal(res.status, 403);
+      const body = (await res.json()) as { error: { code: string } };
+      assert.equal(body.error.code, "FORBIDDEN_STATE_TRANSITION");
+    }
   });
 });

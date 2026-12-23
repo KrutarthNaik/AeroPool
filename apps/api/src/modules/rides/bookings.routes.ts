@@ -17,6 +17,14 @@ import type { SafetyTrackingService } from "../safety/safety.service.js";
 import type { TripsRepository } from "../trips/trips.repository.js";
 import type { RideBookingsService } from "./bookings.service.js";
 
+const DRIVER_MANAGED_RIDE_STATUSES = new Set([
+  "DRIVER_ASSIGNED",
+  "PICKUP",
+  "IN_PROGRESS",
+  "COMPLETED",
+  "EXPIRED",
+]);
+
 export function createPassengerBookingsRouter(
   authRepository: AuthRepository,
   resolver: AuthIdentityResolver,
@@ -28,9 +36,13 @@ export function createPassengerBookingsRouter(
     notificationsService?: NotificationsService;
     safetyService?: SafetyTrackingService;
   },
+  options?: {
+    allowDriverManagedTransitions?: boolean;
+  },
 ): Router {
   const router = Router();
   const { requireAuth, requireRole } = createAuthMiddleware(authRepository, resolver);
+  const allowDriverManagedTransitions = Boolean(options?.allowDriverManagedTransitions);
 
   router.use(requireAuth, requireRole("PASSENGER"));
 
@@ -192,6 +204,13 @@ export function createPassengerBookingsRouter(
       if (!bookingId) throw new AppError("Booking ID is required.", 400, "VALIDATION_ERROR");
       const body = parseBody(TransitionRideStateSchema, req.body);
       const profileId = await requireProfileId(req.aeroAuth!.user.id);
+      if (!allowDriverManagedTransitions && DRIVER_MANAGED_RIDE_STATUSES.has(body.targetStatus)) {
+        throw new AppError(
+          "Passengers cannot directly trigger driver-managed ride transitions.",
+          403,
+          "FORBIDDEN_STATE_TRANSITION",
+        );
+      }
       if (body.targetStatus === "CONFIRMED" && assertBookingPaidForConfirm) {
         await assertBookingPaidForConfirm(bookingId);
       }

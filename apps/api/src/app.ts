@@ -178,6 +178,7 @@ export function createApp(env: AppEnv, deps: AppDependencies = {}): Express {
     identityResolver = createAuthIdentityResolver(env);
   }
 
+  app.set("trust proxy", 1);
   app.use(helmet());
   app.use(
     cors({
@@ -261,6 +262,7 @@ export function createApp(env: AppEnv, deps: AppDependencies = {}): Express {
         ? (bookingId) => paymentsService.assertBookingPaidForConfirm(bookingId)
         : undefined,
       enableNotificationHooks ? { notificationsService, safetyService } : undefined,
+      { allowDriverManagedTransitions: env.NODE_ENV === "test" },
     ),
   );
   app.use(

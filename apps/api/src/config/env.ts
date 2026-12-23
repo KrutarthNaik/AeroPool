@@ -11,7 +11,9 @@ import {
 
 const EnvSchema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
+  API_HOST: z.string().min(1).default("0.0.0.0"),
   API_PORT: z.coerce.number().int().min(1).max(65535).default(4000),
+  PORT: z.coerce.number().int().min(1).max(65535).optional(),
   CORS_ORIGIN: z.string().min(1).default("http://localhost:3000,http://localhost:3001"),
   DEFAULT_AIRPORT_CODE: z.literal("BOM").default("BOM"),
 
@@ -303,10 +305,51 @@ export function loadEnv(source: Record<string, string | undefined> = process.env
       );
     }
   }
+  if (
+    parsed.NODE_ENV !== "test" &&
+    parsed.PAYMENT_PROVIDER_MODE === "mock" &&
+    parsed.RAZORPAY_ROUTE_ENABLED
+  ) {
+    throw new Error(
+      'Invalid configuration: RAZORPAY_ROUTE_ENABLED cannot be "true" when PAYMENT_PROVIDER_MODE=mock.',
+    );
+  }
+
+  const effectivePort = source.API_PORT?.trim()
+    ? parsed.API_PORT
+    : (parsed.PORT ?? parsed.API_PORT);
 
   const corsOrigins = parsed.CORS_ORIGIN.split(",")
     .map((entry) => entry.trim())
     .filter((entry) => entry.length > 0);
+
+  if (corsOrigins.includes("*")) {
+    throw new Error(
+      'Invalid configuration: CORS_ORIGIN cannot contain wildcard "*" when credentials are enabled.',
+    );
+  }
+  if (parsed.NODE_ENV === "production") {
+    for (const origin of corsOrigins) {
+      let originUrl: URL;
+      try {
+        originUrl = new URL(origin);
+      } catch {
+        throw new Error(
+          `Invalid configuration: CORS_ORIGIN entry "${origin}" must be a valid http(s) origin URL in production.`,
+        );
+      }
+      if (originUrl.protocol !== "http:" && originUrl.protocol !== "https:") {
+        throw new Error(
+          `Invalid configuration: CORS_ORIGIN entry "${origin}" must use http or https.`,
+        );
+      }
+      if (originUrl.hostname === "localhost" || originUrl.hostname === "127.0.0.1") {
+        throw new Error(
+          `Invalid configuration: CORS_ORIGIN cannot allow localhost origin "${origin}" when NODE_ENV=production.`,
+        );
+      }
+    }
+  }
 
   const provisionedAdminEmails = (parsed.PROVISIONED_ADMIN_EMAILS ?? "")
     .split(",")
@@ -351,6 +394,7 @@ export function loadEnv(source: Record<string, string | undefined> = process.env
 
   return {
     ...parsed,
+    API_PORT: effectivePort,
     AUTH_PROVIDER_MODE: authProviderMode,
     NOTIFICATIONS_PROVIDER_MODE: notificationsProviderMode,
     corsOrigins,

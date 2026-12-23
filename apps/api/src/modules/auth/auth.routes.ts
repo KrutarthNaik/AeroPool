@@ -106,7 +106,9 @@ export function createAuthRouter(
       let user = await resolveAndLinkUser(repository, identity);
 
       const isProvisionedAdmin =
-        (identity.email && env.provisionedAdminEmails.includes(identity.email)) ||
+        (identity.email &&
+          identity.emailVerified !== false &&
+          env.provisionedAdminEmails.includes(identity.email)) ||
         (identity.phone && env.provisionedAdminPhones.includes(identity.phone));
 
       if (!user && isProvisionedAdmin) {

@@ -1,0 +1,80 @@
+services:
+  - type: web
+    name: aeropool-api
+    runtime: node
+    plan: starter
+    region: singapore
+    buildCommand: npm ci && npm run db:generate && npm run build -w @aeropool/shared && npm run build -w @aeropool/api
+    preDeployCommand: npm run db:migrate
+    startCommand: npm run start -w @aeropool/api
+    healthCheckPath: /api/v1/health
+    autoDeploy: true
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: API_HOST
+        value: 0.0.0.0
+      - key: DEFAULT_AIRPORT_CODE
+        value: BOM
+      - key: AUTH_PROVIDER_MODE
+        value: live
+      - key: CORS_ORIGIN
+        sync: false
+      - key: DATABASE_URL
+        sync: false
+      - key: DIRECT_URL
+        sync: false
+      - key: CLERK_PUBLISHABLE_KEY
+        sync: false
+      - key: CLERK_SECRET_KEY
+        sync: false
+      - key: CLERK_JWT_KEY
+        sync: false
+      - key: ADMIN_PROVISIONING_SECRET
+        sync: false
+      - key: PROVISIONED_ADMIN_EMAILS
+        sync: false
+      - key: PROVISIONED_ADMIN_PHONES
+        sync: false
+      - key: MAPS_PROVIDER_MODE
+        value: mock
+      - key: GEOAPIFY_API_KEY
+        sync: false
+      - key: FLIGHT_PROVIDER_MODE
+        value: mock
+      - key: AVIATIONSTACK_API_KEY
+        sync: false
+      - key: AVIATIONSTACK_BASE_URL
+        value: https://api.aviationstack.com/v1
+      - key: AVIATIONSTACK_MONTHLY_LIMIT
+        value: "100"
+      - key: PAYMENT_PROVIDER_MODE
+        value: mock
+      - key: RAZORPAY_KEY_ID
+        sync: false
+      - key: RAZORPAY_KEY_SECRET
+        sync: false
+      - key: RAZORPAY_WEBHOOK_SECRET
+        sync: false
+      - key: RAZORPAY_ROUTE_ENABLED
+        value: "false"
+      - key: PAYMENT_ORDER_TTL_MINUTES
+        value: "15"
+      - key: WEBHOOK_REPLAY_TOLERANCE_SECONDS
+        value: "900"
+      - key: ONESIGNAL_APP_ID
+        sync: false
+      - key: ONESIGNAL_REST_API_KEY
+        sync: false
+      - key: ONESIGNAL_IDENTITY_VERIFICATION_ENABLED
+        value: "false"
+      - key: ONESIGNAL_JWT_SECRET
+        sync: false
+      - key: FCM_PROJECT_ID
+        sync: false
+      - key: FCM_ACCESS_TOKEN
+        sync: false
+      - key: GPS_STALE_THRESHOLD_SECONDS
+        value: "45"
+      - key: PLATFORM_COMMISSION_BPS
+        value: "1500"

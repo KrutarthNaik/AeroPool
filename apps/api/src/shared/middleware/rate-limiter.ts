@@ -4,6 +4,8 @@ export interface RateLimiterOptions {
   windowMs: number;
   maxAttempts: number;
   keyPrefix: string;
+  message?: string;
+  maxBuckets?: number;
 }
 
 interface BucketEntry {
@@ -12,10 +14,26 @@ interface BucketEntry {
 }
 
 /**
- * Creates a configurable in-memory fixed-window rate limiter middleware.
+ * Creates a configurable in-memory fixed-window rate limiter middleware
+ * with bounded memory via expired-bucket pruning.
  */
 export function createRateLimiter(options: RateLimiterOptions) {
   const buckets = new Map<string, BucketEntry>();
+  const maxBuckets = options.maxBuckets ?? 10_000;
+
+  function pruneIfNeeded(now: number): void {
+    if (buckets.size < maxBuckets) return;
+    for (const [k, entry] of buckets.entries()) {
+      if (entry.resetAt <= now) {
+        buckets.delete(k);
+      }
+    }
+    while (buckets.size >= maxBuckets) {
+      const oldestKey = buckets.keys().next().value;
+      if (oldestKey === undefined) break;
+      buckets.delete(oldestKey);
+    }
+  }
 
   return function rateLimitMiddleware(
     req: Request,
@@ -28,6 +46,7 @@ export function createRateLimiter(options: RateLimiterOptions) {
 
     const existing = buckets.get(key);
     if (!existing || existing.resetAt <= now) {
+      pruneIfNeeded(now);
       const resetAt = now + options.windowMs;
       buckets.set(key, { count: 1, resetAt });
       res.setHeader("X-RateLimit-Limit", String(options.maxAttempts));
@@ -45,7 +64,9 @@ export function createRateLimiter(options: RateLimiterOptions) {
         success: false,
         error: {
           code: "RATE_LIMITED",
-          message: `Too many authentication attempts. Please retry in ${retryAfterSeconds} seconds.`,
+          message:
+            options.message ??
+            `Too many requests. Please retry in ${retryAfterSeconds} seconds.`,
         },
       });
       return;

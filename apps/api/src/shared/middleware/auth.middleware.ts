@@ -29,10 +29,14 @@ export async function resolveAndLinkUser(
   const byClerk = await repository.findUserByClerkUserId(identity.clerkUserId);
   if (byClerk) return byClerk;
 
-  if (identity.email) {
+  if (identity.email && identity.emailVerified !== false) {
     const byEmail = await repository.findUserByEmail(identity.email);
     if (byEmail) {
-      return repository.linkClerkUserId(byEmail.id, identity.clerkUserId);
+      // Only link unlinked or legacy mock accounts; never overwrite a distinct live Clerk user ID.
+      if (!byEmail.clerkUserId || byEmail.clerkUserId.startsWith("mock:")) {
+        return repository.linkClerkUserId(byEmail.id, identity.clerkUserId);
+      }
+      return null;
     }
   }
 

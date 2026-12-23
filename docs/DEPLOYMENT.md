@@ -1,0 +1,113 @@
+# AeroPool — Production Deployment & Operations Runbook
+
+> **Important Launch Disclaimer:** Codebase builds, tests, and security hardening are verified locally. **AeroPool is NOT cleared for real-world commercial passenger launch** until all external API keys, merchant approvals (Razorpay live/Route KYC), commercial taxi-operator agreements, Mumbai Airport (`BOM`) pickup permissions, and live end-to-end tests are completed.
+
+## 1. Deployment Topology
+
+| Component | Target Host | Notes |
+| --- | --- | --- |
+| Frontend (Next.js App Router + PWA) | **Vercel** (`apps/web`) | Rewrites `/api/v1/*` to `API_INTERNAL_ORIGIN`; includes security headers in `next.config.ts` |
+| Backend (Express + Socket.IO) | **Render** (`render.yaml`) or **Railway** (`railway.json`) | Persistent WebSocket-capable Node.js service (do **not** run Socket.IO on serverless functions) |
+| Database (PostgreSQL + PostGIS) | **Neon** | Pooled `DATABASE_URL` (`-pooler.`) for runtime + direct `DIRECT_URL` for `prisma migrate deploy` |
+
+## 2. Database Setup & Production Migrations (Neon)
+
+1. Provision a Neon PostgreSQL database with **PostGIS** enabled.
+2. Copy both connection strings:
+   - `DATABASE_URL`: Pooled endpoint (hostname contains `-pooler.`, append `?sslmode=require`).
+   - `DIRECT_URL`: Direct non-pooled endpoint (`?sslmode=require`).
+   - Backend startup (`apps/api/src/config/env.ts`) **fails fast** if a Neon pooler URL is used without a non-pooled `DIRECT_URL`.
+3. Apply migrations before starting the API (`prisma migrate deploy` — never `migrate dev` in production):
+   ```bash
+   npm run db:migrate
+   ```
+   Both `render.yaml` (`preDeployCommand`) and `railway.json` (`startCommand`) execute this automatically.
+4. **Never** run `npm run db:seed` in production (`seed.ts` explicitly refuses `NODE_ENV=production`). Provision BOM terminal zones via the Admin Dashboard or an approved SQL migration.
+5. Verify database & PostGIS connectivity after deploy:
+   - `GET https://<api-domain>/api/v1/health` → `200 OK` (service + integration modes)
+   - `GET https://<api-domain>/api/v1/health/db` → `200 OK` (`database: "connected"`, `postgisVersion`)
+
+## 3. Backend Deployment (Render or Railway)
+
+### Render (recommended via `render.yaml`)
+1. Connect the GitHub repository in Render and create a Blueprint from [render.yaml](../render.yaml).
+2. Set every secret marked `sync: false` in the Render dashboard:
+   - `CORS_ORIGIN`: Exact production frontend origin(s), comma-separated (e.g. `https://aeropool.example.com`). **No `*` wildcard and no `localhost`/`127.0.0.1` allowed in production.**
+   - `DATABASE_URL`, `DIRECT_URL`
+   - `CLERK_PUBLISHABLE_KEY`, `CLERK_SECRET_KEY`, optional `CLERK_JWT_KEY`
+   - `ADMIN_PROVISIONING_SECRET` (minimum 16 chars), `PROVISIONED_ADMIN_EMAILS` / `PROVISIONED_ADMIN_PHONES`
+   - Provider keys when switching modes from `mock` → `sandbox`/`live`
+3. Render automatically injects `PORT`; the API binds `0.0.0.0:$PORT` and trusts 1 proxy hop (`trust proxy: 1`) so client IP rate limiting works accurately.
+4. Health check path: `/api/v1/health`.
+
+### Railway (via `railway.json`)
+1. Create a Railway service from the GitHub repository (uses [railway.json](../railway.json) Nixpacks config).
+2. Configure the same environment variables as Render.
+3. Railway injects `PORT` and monitors `/api/v1/health`.
+
+## 4. Frontend Deployment (Vercel)
+
+1. Import the repository in Vercel with **Root Directory** set to `apps/web` (uses [apps/web/vercel.json](../apps/web/vercel.json)).
+2. Configure environment variables (placeholders in [apps/web/.env.example](../apps/web/.env.example)):
+   - `NEXT_PUBLIC_APP_URL=https://<frontend-domain>`
+   - `NEXT_PUBLIC_API_URL=/api/v1`
+   - `API_INTERNAL_ORIGIN=https://<api-domain>` (no trailing slash needed; `API_INTERNAL_URL` derives automatically)
+   - `NEXT_PUBLIC_WS_URL=https://<api-domain>`
+   - `NEXT_PUBLIC_APP_MODE=live`
+   - `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY`, `CLERK_SECRET_KEY` (server-side for Next.js middleware)
+   - `NEXT_PUBLIC_CLERK_SIGN_IN_URL=/sign-in`, `NEXT_PUBLIC_CLERK_SIGN_UP_URL=/sign-up`
+   - `NEXT_PUBLIC_CLERK_SIGN_IN_FALLBACK_REDIRECT_URL=/register`, `NEXT_PUBLIC_CLERK_SIGN_UP_FALLBACK_REDIRECT_URL=/register`
+   - Optional: `NEXT_PUBLIC_RAZORPAY_KEY_ID`, `NEXT_PUBLIC_GEOAPIFY_MAPS_API_KEY`, `NEXT_PUBLIC_ONESIGNAL_APP_ID`, `NEXT_PUBLIC_ONESIGNAL_SAFARI_WEB_ID`
+3. **Never** put `DATABASE_URL`, `DIRECT_URL`, `GEOAPIFY_API_KEY`, `AVIATIONSTACK_API_KEY`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET`, `ONESIGNAL_REST_API_KEY`, or `ADMIN_PROVISIONING_SECRET` in Vercel client env vars.
+
+## 5. External Services Configuration
+
+### Clerk Authentication
+- Switch to a Clerk **Production** instance on your custom domain (`CLERK_PUBLISHABLE_KEY=pk_live_...`, `CLERK_SECRET_KEY=sk_live_...`).
+- Enable Email and Google OAuth in the Clerk Dashboard.
+- Add `https://<frontend-domain>` to allowed origins / redirect URLs so `authorizedParties` matches `CORS_ORIGIN`.
+- `AUTH_PROVIDER_MODE=mock` is blocked at startup when `NODE_ENV=production`.
+- Email-based linking and `PROVISIONED_ADMIN_EMAILS` require Clerk-verified emails and never overwrite an existing live `clerkUserId`.
+
+### Razorpay Payments & Webhooks
+- **Test mode**: `PAYMENT_PROVIDER_MODE=sandbox` with `RAZORPAY_KEY_ID=rzp_test_...`
+- **Live mode**: `PAYMENT_PROVIDER_MODE=live` with `RAZORPAY_KEY_ID=rzp_live_...` (requires full Razorpay merchant KYC approval).
+- Configure the **Webhook URL** in Razorpay Dashboard:
+  ```text
+  https://<api-domain>/api/v1/payments/webhooks/razorpay
+  ```
+- Subscribe to events: `payment.captured`, `payment.failed`, `refund.processed`, `refund.failed`, `transfer.processed`, `transfer.failed`.
+- Store the signing secret in `RAZORPAY_WEBHOOK_SECRET` (signature verified via raw-body HMAC-SHA256 with replay window `WEBHOOK_REPLAY_TOLERANCE_SECONDS=900` and `eventId` idempotency).
+- Keep `RAZORPAY_ROUTE_ENABLED=false` until Razorpay Route marketplace approval is granted and driver linked accounts (`acc_...`) are onboarded. Setting `RAZORPAY_ROUTE_ENABLED=true` with `PAYMENT_PROVIDER_MODE=mock` is rejected at startup.
+
+### Geoapify Maps & Restrictions
+- Keep `GEOAPIFY_API_KEY` strictly on the backend (`Render`/`Railway`).
+- If using Geoapify tiles in the browser via `NEXT_PUBLIC_GEOAPIFY_MAPS_API_KEY`, create a **separate** key restricted by HTTP referrer to `https://<frontend-domain>/*`. Leave blank to fall back to OpenStreetMap standard tiles.
+
+### Aviationstack Flight Status
+- Requires `AVIATIONSTACK_BASE_URL=https://api.aviationstack.com/v1` (HTTPS enforced at startup).
+- Free tier allows **100 requests/month** (current-day flights only). Upgrade to a paid plan before enabling `FLIGHT_PROVIDER_MODE=live` for production passenger volume; otherwise manual arrival entry remains available as fallback.
+
+### OneSignal Web Push & Firebase FCM (Optional)
+- See [ONESIGNAL_SETUP.md](ONESIGNAL_SETUP.md) for OneSignal Web SDK v16 setup (`/push/onesignal/` isolated worker scope) and optional HS256 Identity Verification (`ONESIGNAL_IDENTITY_VERIFICATION_ENABLED=true` + `ONESIGNAL_JWT_SECRET`).
+- **Firebase Note:** Firebase Auth is fully replaced by Clerk. Only optional **Firebase Cloud Messaging (FCM)** HTTP v1 fallback remains (`FCM_PROJECT_ID`, `FCM_ACCESS_TOKEN`) when OneSignal is not configured.
+
+## 6. Rollback Procedures
+
+- **Frontend (Vercel):** Open *Deployments* → select the last known good production deployment → **Promote to Production** (instant rollback).
+- **Backend (Render / Railway):** Open *Deploys* → select the previous healthy build → **Rollback / Redeploy**. Confirm `GET /api/v1/health` and `GET /api/v1/health/db` return `200 OK`.
+- **Database (Neon):**
+  - Prefer **expand-and-contract** forward-only migrations rather than destructive drops.
+  - For severe data incidents, use **Neon Point-in-Time Restore (PITR)** into a branch, verify integrity, update `DATABASE_URL`/`DIRECT_URL`, and restart the API.
+
+## 7. Launch Readiness Matrix
+
+| Area | Status | Notes |
+| --- | --- | --- |
+| Auth, RBAC, Admin Provisioning, Socket.IO Live Auth | **Verified in code/tests** | Requires Clerk Production instance & domain config |
+| Matching, Detour, Capacity, Fare Splitting, OTP | **Verified in code/tests** | Integer-paise math & transactional concurrency tested |
+| Payment Signatures, Webhooks, Refunds, Admin Ops | **Verified in code/tests** | Requires Razorpay live KYC & Route approval |
+| Live Tracking, Safety, Share Links, PWA | **Verified in code/tests** | Requires browser HTTPS; foreground GPS limit disclosed |
+| Maps & Flight Integrations | **Verified in code/tests** | Currently `mock` in local env; requires live keys/quotas |
+| Commercial Fleet & Airport Pickup Permissions | **External dependency** | Partner taxi contracts & Mumbai Airport (`BOM`) pickup approvals required |
+| Emergency Services Dispatch | **External dependency** | Manual `tel:` dial links only (`112`/`100`/`1091`/`108`); no automated PSAP integration |

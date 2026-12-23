@@ -8,6 +8,7 @@ export type AppClerkClient = ReturnType<typeof createClerkClient>;
 export interface ClerkIdentity {
   clerkUserId: string;
   email: string | null;
+  emailVerified?: boolean;
   fullName: string | null;
   phone: string | null;
   isMock: boolean;
@@ -25,18 +26,53 @@ export interface AuthIdentityResolver {
 export class LiveClerkIdentityResolver implements AuthIdentityResolver {
   public readonly mode = "live" as const;
 
-  constructor(private readonly clerkClient: AppClerkClient) {}
+  constructor(
+    private readonly clerkClient: AppClerkClient,
+    private readonly authorizedParties: string[] = [],
+  ) {}
 
   public async resolveRequestIdentity(req: Request): Promise<ClerkIdentity | null> {
-    const auth = getAuth(req);
     const hasAuthorizationHeader = Boolean(req.headers.authorization?.trim());
+    const hasExpressClerkAuth = "auth" in req && Boolean((req as { auth?: unknown }).auth);
 
-    if (!auth.userId) {
-      if (hasAuthorizationHeader) {
-        const reason =
-          typeof auth === "object" && auth && "reason" in auth
-            ? String((auth as { reason?: unknown }).reason ?? "")
-            : "";
+    let verifiedUserId: string | null = null;
+
+    if (hasExpressClerkAuth) {
+      const auth = getAuth(req);
+      if (!auth.userId) {
+        if (hasAuthorizationHeader) {
+          const reason =
+            typeof auth === "object" && auth && "reason" in auth
+              ? String((auth as { reason?: unknown }).reason ?? "")
+              : "";
+          if (reason.toLowerCase().includes("expired")) {
+            throw new AppError(
+              "Clerk session token has expired. Please refresh or sign in again.",
+              401,
+              "SESSION_EXPIRED",
+            );
+          }
+          throw new AppError(
+            "Invalid or expired Clerk session token.",
+            401,
+            "INVALID_SESSION",
+          );
+        }
+        return null;
+      }
+      verifiedUserId = auth.userId;
+    } else if (hasAuthorizationHeader) {
+      // Non-Express contexts (e.g., Socket.IO handshake) verify the Bearer JWT directly via Clerk.
+      const webReq = new globalThis.Request("https://aeropool.internal/socket", {
+        headers: { authorization: req.headers.authorization! },
+      });
+      const state = await this.clerkClient.authenticateRequest(webReq, {
+        authorizedParties:
+          this.authorizedParties.length > 0 ? this.authorizedParties : undefined,
+      });
+      const authUserId = state.toAuth()?.userId ?? null;
+      if (!state.isAuthenticated || !authUserId) {
+        const reason = String(state.reason ?? "");
         if (reason.toLowerCase().includes("expired")) {
           throw new AppError(
             "Clerk session token has expired. Please refresh or sign in again.",
@@ -50,16 +86,19 @@ export class LiveClerkIdentityResolver implements AuthIdentityResolver {
           "INVALID_SESSION",
         );
       }
+      verifiedUserId = authUserId;
+    } else {
       return null;
     }
 
     try {
-      const clerkUser = await this.clerkClient.users.getUser(auth.userId);
-      const primaryEmail =
-        clerkUser.emailAddresses.find((e) => e.id === clerkUser.primaryEmailAddressId)
-          ?.emailAddress ??
-        clerkUser.emailAddresses[0]?.emailAddress ??
+      const clerkUser = await this.clerkClient.users.getUser(verifiedUserId);
+      const primaryEmailObj =
+        clerkUser.emailAddresses.find((e) => e.id === clerkUser.primaryEmailAddressId) ??
+        clerkUser.emailAddresses[0] ??
         null;
+      const primaryEmail = primaryEmailObj?.emailAddress ?? null;
+      const emailVerified = primaryEmailObj?.verification?.status === "verified";
       const primaryPhone =
         clerkUser.phoneNumbers.find((p) => p.id === clerkUser.primaryPhoneNumberId)
           ?.phoneNumber ??
@@ -71,6 +110,7 @@ export class LiveClerkIdentityResolver implements AuthIdentityResolver {
       return {
         clerkUserId: clerkUser.id,
         email: primaryEmail ? primaryEmail.toLowerCase() : null,
+        emailVerified,
         fullName,
         phone: primaryPhone,
         isMock: false,
@@ -94,6 +134,10 @@ export class MockClerkIdentityResolver implements AuthIdentityResolver {
   public readonly mode = "mock" as const;
 
   public async resolveRequestIdentity(req: Request): Promise<ClerkIdentity | null> {
+    if (process.env.NODE_ENV === "production") {
+      throw new AppError("Mock authentication is disabled in production.", 500, "AUTH_CONFIG_ERROR");
+    }
+
     const authHeader = req.headers.authorization;
     if (!authHeader) return null;
 
@@ -133,6 +177,7 @@ export class MockClerkIdentityResolver implements AuthIdentityResolver {
     return {
       clerkUserId: `mock:${id}`,
       email,
+      emailVerified: true,
       fullName,
       phone: null,
       isMock: true,
@@ -152,7 +197,7 @@ export function createLiveClerkSetup(env: AppEnv): {
 
   return {
     clerkClient,
-    resolver: new LiveClerkIdentityResolver(clerkClient),
+    resolver: new LiveClerkIdentityResolver(clerkClient, env.corsOrigins),
   };
 }
 

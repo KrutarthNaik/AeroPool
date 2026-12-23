@@ -2,6 +2,7 @@ import {
   computeLuggageUnits,
   extractGeneralDestinationArea,
   MUMBAI_AIRPORT,
+  type AdminPricingRuleDto,
   type DepartureMode,
   type RideBookingDto,
   type RideBookingStatus,
@@ -56,6 +57,21 @@ export class RideBookingsService {
     private readonly config: BookingPricingConfig,
     private readonly nowFn: () => Date = () => new Date(),
   ) {}
+
+  public applyPricingRule(rule: AdminPricingRuleDto): void {
+    const existing = this.config.rateCards[rule.vehicleCategory];
+    this.config.rateCards[rule.vehicleCategory] = {
+      ...existing,
+      baseFarePaise: rule.baseFarePaise,
+      perKmPaise: rule.perKmPaise,
+      perMinPaise: rule.perMinutePaise,
+      airportPickupChargePaise: rule.airportPickupChargePaise,
+      tollEstimatePaise: rule.tollEstimatePaise,
+    };
+    this.config.platformCommissionBps = rule.platformCommissionBps;
+    this.config.minSavingsBps = rule.minSavingsBps;
+    this.config.reservationTtlMinutes = rule.reservationTtlMinutes;
+  }
 
   public async buildQuoteForTrips(
     trips: EligibleMatchingTrip[],

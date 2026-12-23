@@ -7,3 +7,4 @@ export * from "./schemas/bookings.js";
 export * from "./schemas/driver.js";
 export * from "./schemas/payments.js";
 export * from "./schemas/realtime-safety.js";
+export * from "./schemas/admin.js";

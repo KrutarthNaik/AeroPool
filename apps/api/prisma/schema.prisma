@@ -214,16 +214,21 @@ model DriverDocumentVerification {
 // Foundational PostGIS spatial anchor table for Mumbai Airport (BOM) terminals
 // and upcoming geospatial route/drop-off corridor matching.
 model AirportZone {
-  id           String                                 @id @default(cuid())
-  airportCode  String
-  terminalCode String
-  name         String
-  latitude     Float
-  longitude    Float
-  location     Unsupported("geography(Point, 4326)")?
-  createdAt    DateTime                               @default(now())
+  id              String                                 @id @default(cuid())
+  airportCode     String
+  terminalCode    String
+  name            String
+  terminalType    String                                 @default("INTERNATIONAL")
+  pickupZoneLabel String                                 @default("Arrivals Rideshare Zone")
+  latitude        Float
+  longitude       Float
+  location        Unsupported("geography(Point, 4326)")?
+  isActive        Boolean                                @default(true)
+  createdAt       DateTime                               @default(now())
+  updatedAt       DateTime                               @default(now()) @updatedAt
 
   @@unique([airportCode, terminalCode])
+  @@index([airportCode, isActive])
 }
 
 // Passenger arrival & ride-pooling request. Keeps proof of flight travel
@@ -760,4 +765,62 @@ model NotificationLog {
 
   @@index([userId, createdAt])
   @@index([rideBookingId])
+}
+
+enum PaymentDisputeStatus {
+  OPEN
+  UNDER_REVIEW
+  RESOLVED_REFUNDED
+  REJECTED
+}
+
+model PricingRuleConfig {
+  id                       String          @id @default(cuid())
+  vehicleCategory          VehicleCategory @unique
+  baseFarePaise            Int
+  perKmPaise               Int
+  perMinutePaise           Int
+  airportPickupChargePaise Int
+  tollEstimatePaise        Int
+  platformCommissionBps    Int
+  minSavingsBps            Int
+  reservationTtlMinutes    Int
+  updatedById              String?
+  createdAt                DateTime        @default(now())
+  updatedAt                DateTime        @updatedAt
+}
+
+model PaymentDispute {
+  id              String               @id @default(cuid())
+  paymentId       String
+  rideBookingId   String
+  status          PaymentDisputeStatus @default(OPEN)
+  reason          String
+  resolutionNotes String?
+  openedByUserId  String
+  resolvedById    String?
+  createdAt       DateTime             @default(now())
+  resolvedAt      DateTime?
+  updatedAt       DateTime             @updatedAt
+
+  @@index([status, createdAt])
+  @@index([paymentId])
+  @@index([rideBookingId])
+}
+
+model AdminAuditLog {
+  id           String   @id @default(cuid())
+  adminUserId  String
+  adminEmail   String?
+  action       String
+  entityType   String
+  entityId     String
+  reason       String?
+  metadataJson Json?
+  createdAt    DateTime @default(now())
+
+  @@index([createdAt])
+  @@index([entityType, entityId])
+  @@index([action])
+  @@index([adminUserId])
 }

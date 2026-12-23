@@ -3,6 +3,10 @@ import cors from "cors";
 import express, { type Express } from "express";
 import helmet from "helmet";
 import type { AppEnv } from "./config/env.js";
+import {
+  PrismaAdminOperationsRepository,
+  type AdminOperationsRepository,
+} from "./modules/admin/admin.repository.js";
 import { createAdminRouter } from "./modules/admin/admin.routes.js";
 import { PrismaAuthRepository, type AuthRepository } from "./modules/auth/auth.repository.js";
 import { createAuthRouter } from "./modules/auth/auth.routes.js";
@@ -85,6 +89,7 @@ export interface AppDependencies {
   paymentGateway?: PaymentGateway;
   safetyRepository?: SafetyRepository;
   notificationsRepository?: NotificationsRepository;
+  adminOperationsRepository?: AdminOperationsRepository;
   pushProvider?: PushProvider;
   realtimeHub?: RealtimeHub;
   allowMockRouteSettlement?: boolean;
@@ -104,6 +109,11 @@ export function createApp(env: AppEnv, deps: AppDependencies = {}): Express {
   const paymentsRepository = deps.paymentsRepository ?? new PrismaPaymentsRepository(prisma);
   const paymentGateway = deps.paymentGateway ?? createPaymentGateway(env);
   const safetyRepository = deps.safetyRepository ?? new PrismaSafetyRepository(prisma);
+  const enableAdminOps =
+    Boolean(deps.adminOperationsRepository) || env.NODE_ENV !== "test";
+  const adminOpsRepository = enableAdminOps
+    ? deps.adminOperationsRepository ?? new PrismaAdminOperationsRepository(prisma)
+    : undefined;
   const notificationsRepository =
     deps.notificationsRepository ?? new PrismaNotificationsRepository(prisma);
   const pushProvider = deps.pushProvider ?? createPushProvider(env);
@@ -305,6 +315,9 @@ export function createApp(env: AppEnv, deps: AppDependencies = {}): Express {
       paymentsService,
       safetyService,
       enableNotificationHooks ? notificationsService : undefined,
+      adminOpsRepository,
+      env.bookingPricingConfig,
+      bookingsService,
     ),
   );
 

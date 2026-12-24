@@ -171,6 +171,8 @@ export function createApp(env: AppEnv, deps: AppDependencies = {}): Express {
     cors({
       origin: env.corsOrigins,
       credentials: true,
+      methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+      allowedHeaders: ["Content-Type", "Authorization"],
     }),
   );
   app.use(

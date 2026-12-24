@@ -32,7 +32,7 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { apiFetch } from "@/lib/api-client";
+import { apiFetch, isAbortError } from "@/lib/api-client";
 
 function formatLocal(iso: string | null): string {
   if (!iso) return "N/A";
@@ -128,9 +128,11 @@ export function PassengerTripsManager({
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [routeBusy, setRouteBusy] = useState(false);
+  const [routeError, setRouteError] = useState<string | null>(null);
   const geocodeAbortRef = useRef<AbortController | null>(null);
   const routeAbortRef = useRef<AbortController | null>(null);
   const flightAbortRef = useRef<AbortController | null>(null);
+  const lastRouteKeyRef = useRef<string | null>(null);
 
   useEffect(() => {
     return () => {
@@ -178,17 +180,26 @@ export function PassengerTripsManager({
     term: "T1" | "T2",
     lat: number,
     lng: number,
-  ): Promise<void> {
+    options?: { force?: boolean },
+  ): Promise<boolean> {
+    const routeKey = `${term}:${lat.toFixed(5)}:${lng.toFixed(5)}`;
+    if (!options?.force && lastRouteKeyRef.current === routeKey && routeEstimate && !routeError) {
+      return true;
+    }
+
     routeAbortRef.current?.abort();
     const controller = new AbortController();
     routeAbortRef.current = controller;
     setRouteBusy(true);
+    setRouteError(null);
     try {
       const token = await getToken();
       const route = await apiFetch<RouteEstimateDto>("/maps/route", {
         method: "POST",
         token,
         signal: controller.signal,
+        timeoutMs: 12_000,
+        retries: 1,
         body: JSON.stringify({
           airportCode: "BOM",
           terminalCode: term,
@@ -198,10 +209,22 @@ export function PassengerTripsManager({
       });
       if (!controller.signal.aborted) {
         setRouteEstimate(route);
+        setRouteError(null);
+        lastRouteKeyRef.current = routeKey;
+        return true;
       }
+      return false;
     } catch (err) {
-      if (err instanceof DOMException && err.name === "AbortError") return;
-      throw err;
+      if (isAbortError(err) || controller.signal.aborted) return false;
+      // Never re-throw into unhandled promise rejections or show stale/fabricated routes.
+      setRouteEstimate(null);
+      lastRouteKeyRef.current = null;
+      setRouteError(
+        err instanceof Error
+          ? err.message
+          : "Unable to calculate the route right now. Please try again.",
+      );
+      return false;
     } finally {
       if (routeAbortRef.current === controller) {
         setRouteBusy(false);
@@ -327,6 +350,8 @@ export function PassengerTripsManager({
     setDestQuery("");
     setSelectedDest(null);
     setRouteEstimate(null);
+    setRouteError(null);
+    lastRouteKeyRef.current = null;
     setSeatCount("1");
     setLuggageCount("1");
     setLuggageSize("MEDIUM");
@@ -753,6 +778,8 @@ export function PassengerTripsManager({
                     if (selectedDest && e.target.value !== selectedDest.address) {
                       setSelectedDest(null);
                       setRouteEstimate(null);
+                      setRouteError(null);
+                      lastRouteKeyRef.current = null;
                     }
                   }}
                   placeholder="Type a Mumbai area (e.g. Bandra West, BKC, Powai, Andheri)..."
@@ -775,6 +802,34 @@ export function PassengerTripsManager({
                   </ul>
                 )}
               </div>
+
+              {selectedDest && routeError && (
+                <div
+                  role="alert"
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900"
+                >
+                  <span>
+                    <strong>Route unavailable:</strong> {routeError}
+                  </span>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={routeBusy}
+                    onClick={() =>
+                      void refreshRoute(
+                        terminalCode,
+                        selectedDest.latitude,
+                        selectedDest.longitude,
+                        { force: true },
+                      )
+                    }
+                  >
+                    <RefreshCw className="mr-1.5 h-3.5 w-3.5" aria-hidden="true" />
+                    {routeBusy ? "Retrying..." : "Retry Route"}
+                  </Button>
+                </div>
+              )}
 
               {selectedDest && routeEstimate && (
                 <div className="space-y-1.5 rounded-xl border border-[#00BFA6]/25 bg-[#E6F9F6] p-3.5 text-xs">

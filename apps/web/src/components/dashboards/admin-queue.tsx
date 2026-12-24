@@ -1,7 +1,7 @@
 "use client";
 
 import type { AdminVerificationQueueItem } from "@aeropool/shared";
-import { useAuth } from "@clerk/nextjs";
+import { useSupabaseAuth } from "@/components/auth/supabase-auth-provider";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { VerificationBadge } from "@/components/auth/verification-badge";
@@ -17,7 +17,7 @@ export function AdminQueue({
   items: AdminVerificationQueueItem[];
 }) {
   const router = useRouter();
-  const { getToken } = useAuth();
+  const { getToken } = useSupabaseAuth();
   const [error, setError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
 

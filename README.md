@@ -34,7 +34,7 @@ AeroPool/
 - **Frontend**: Next.js, React, TypeScript, Tailwind CSS, shadcn/ui, Web App Manifest (PWA)
 - **Backend**: Node.js, Express, TypeScript, Socket.IO
 - **Database**: PostgreSQL, PostGIS, Prisma (cloud target: **Neon**)
-- **Integrations**: Clerk Authentication, **Geoapify + Leaflet.js**, **Aviationstack**, **Razorpay** (Standard Checkout + Route settlements), **OneSignal** (Web Push v16, with optional FCM fallback)
+- **Integrations**: **Supabase Auth** (Email/Password, Google OAuth, SSR cookies), **Geoapify + Leaflet.js**, **Aviationstack**, **Razorpay** (Standard Checkout + Route settlements), **OneSignal** (Web Push v16, with optional FCM fallback)
 - **Deployment & Design**: Frontend on **Vercel** (`apps/web/vercel.json`), Backend on **Render** (`render.yaml`) or **Railway** (`railway.json`), Cloud DB on **Neon** (PostgreSQL + PostGIS), UI/UX via **Figma MCP**
 - **Guides**: [Deployment & Production Runbook](docs/DEPLOYMENT.md) • [OneSignal Web Push Setup](docs/ONESIGNAL_SETUP.md) • [Project Status](docs/PROJECT_STATUS.md)
 

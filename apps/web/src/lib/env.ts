@@ -9,6 +9,11 @@ export const webEnv = {
   apiInternalUrl: process.env.API_INTERNAL_URL ?? `${internalOrigin}/api/v1`,
   wsUrl: process.env.NEXT_PUBLIC_WS_URL ?? "http://localhost:4000",
   defaultAirportCode: process.env.NEXT_PUBLIC_DEFAULT_AIRPORT_CODE ?? "BOM",
+  supabaseUrl: process.env.NEXT_PUBLIC_SUPABASE_URL ?? "",
+  supabasePublishableKey:
+    process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ??
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ??
+    "",
   geoapifyMapsApiKey: process.env.NEXT_PUBLIC_GEOAPIFY_MAPS_API_KEY ?? "",
   oneSignalAppId: process.env.NEXT_PUBLIC_ONESIGNAL_APP_ID ?? "",
   oneSignalSafariWebId: process.env.NEXT_PUBLIC_ONESIGNAL_SAFARI_WEB_ID ?? "",

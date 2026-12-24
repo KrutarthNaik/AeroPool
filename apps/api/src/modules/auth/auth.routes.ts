@@ -3,8 +3,10 @@ import {
   ProvisionAdminSchema,
   RegisterDriverSchema,
   RegisterPassengerSchema,
+  RelinkAccountSchema,
   type AccountRole,
   type AuthUserDto,
+  type RelinkCandidateDto,
   type SessionResponseDto,
 } from "@aeropool/shared";
 import { Router } from "express";
@@ -13,11 +15,12 @@ import { AppError } from "../../shared/errors/app-error.js";
 import {
   createAuthMiddleware,
   resolveAndLinkUser,
+  resolveUserOrRelinkCandidate,
 } from "../../shared/middleware/auth.middleware.js";
 import { createRateLimiter } from "../../shared/middleware/rate-limiter.js";
 import { parseBody } from "../../shared/utils/validate.js";
 import type { AuthRepository } from "./auth.repository.js";
-import type { AuthIdentityResolver, ClerkIdentity } from "./clerk-verifier.js";
+import type { AuthIdentity, AuthIdentityResolver } from "./supabase-verifier.js";
 
 function timingSafeSecretEquals(provided: string | undefined, expected: string | undefined): boolean {
   if (!provided || !expected) return false;
@@ -32,7 +35,7 @@ export function createAuthRouter(
   env: AppEnv,
 ): Router {
   const router = Router();
-  const { requireClerkIdentity } = createAuthMiddleware(repository, resolver);
+  const { requireSupabaseIdentity } = createAuthMiddleware(repository, resolver);
   const authRateLimiter = createRateLimiter({
     windowMs: env.AUTH_RATE_LIMIT_WINDOW_MS,
     maxAttempts: env.AUTH_RATE_LIMIT_MAX_ATTEMPTS,
@@ -40,15 +43,19 @@ export function createAuthRouter(
   });
 
   function toSessionResponse(
-    identity: ClerkIdentity,
+    identity: AuthIdentity,
     user: AuthUserDto | null,
+    relinkCandidate: RelinkCandidateDto | null = null,
   ): SessionResponseDto {
     return {
       success: true,
       authenticated: true,
-      needsRegistration: !user,
+      needsRegistration: !user && !relinkCandidate,
+      needsAccountRelink: Boolean(relinkCandidate && !user),
+      relinkCandidate,
       authMode: resolver.mode,
-      clerkUserId: identity.clerkUserId,
+      authUserId: identity.supabaseUserId,
+      supabaseUserId: identity.supabaseUserId,
       email: user?.email ?? identity.email,
       fullName: user?.fullName ?? identity.fullName,
       user,
@@ -83,7 +90,7 @@ export function createAuthRouter(
   }
 
   function handleExistingRegistration(
-    identity: ClerkIdentity,
+    identity: AuthIdentity,
     existing: AuthUserDto,
     expectedRole: AccountRole,
   ): SessionResponseDto {
@@ -100,21 +107,23 @@ export function createAuthRouter(
     return toSessionResponse(identity, existing);
   }
 
-  router.get("/me", requireClerkIdentity, async (req, res, next) => {
+  router.get("/me", requireSupabaseIdentity, async (req, res, next) => {
     try {
       res.setHeader("Cache-Control", "no-store, private");
-      const identity = req.clerkIdentity!;
-      let user = await resolveAndLinkUser(repository, identity);
+      const identity = req.authIdentity!;
+      const resolved = await resolveUserOrRelinkCandidate(repository, identity);
+      let user = resolved.user;
+      const relinkCandidate = resolved.relinkCandidate;
 
       const isProvisionedAdmin =
         (identity.email &&
-          identity.emailVerified !== false &&
+          identity.emailVerified &&
           env.provisionedAdminEmails.includes(identity.email)) ||
         (identity.phone && env.provisionedAdminPhones.includes(identity.phone));
 
-      if (!user && isProvisionedAdmin) {
+      if (!user && !relinkCandidate && isProvisionedAdmin) {
         user = await repository.createAdminUser({
-          clerkUserId: identity.clerkUserId,
+          supabaseUserId: identity.supabaseUserId,
           email: identity.email ?? undefined,
           phone: identity.phone ?? undefined,
           fullName: identity.fullName ?? "Provisioned Administrator",
@@ -125,82 +134,153 @@ export function createAuthRouter(
         throw new AppError("Account has been disabled.", 403, "ACCOUNT_DISABLED");
       }
 
-      res.status(200).json(toSessionResponse(identity, user));
+      res.status(200).json(toSessionResponse(identity, user, relinkCandidate));
     } catch (error) {
       next(error);
     }
   });
 
-  router.post("/register/passenger", authRateLimiter, requireClerkIdentity, async (req, res, next) => {
+  // Explicit, verified-email confirmation endpoint to relink legacy Clerk/unlinked accounts
+  // to a Supabase Auth user ID without deleting existing bookings, payments, roles, or clerkUserId.
+  router.post("/relink", authRateLimiter, requireSupabaseIdentity, async (req, res, next) => {
     try {
       res.setHeader("Cache-Control", "no-store, private");
-      const data = parseBody(RegisterPassengerSchema, req.body);
-      const identity = req.clerkIdentity!;
+      const data = parseBody(RelinkAccountSchema, req.body);
+      const identity = req.authIdentity!;
 
-      const existing = await resolveAndLinkUser(repository, identity);
-      if (existing) {
-        res.status(200).json(handleExistingRegistration(identity, existing, "PASSENGER"));
+      if (!identity.email || !identity.emailVerified) {
+        throw new AppError(
+          "Your Supabase email address must be verified before relinking an existing AeroPool account.",
+          400,
+          "EMAIL_VERIFICATION_REQUIRED",
+        );
+      }
+
+      if (data.confirmEmail.toLowerCase() !== identity.email.toLowerCase()) {
+        throw new AppError(
+          "Confirmed email does not match your authenticated Supabase account.",
+          400,
+          "EMAIL_MISMATCH",
+        );
+      }
+
+      const existingBySupabase = await repository.findUserBySupabaseUserId(identity.supabaseUserId);
+      if (existingBySupabase) {
+        if (!existingBySupabase.isActive) {
+          throw new AppError("Account has been disabled.", 403, "ACCOUNT_DISABLED");
+        }
+        res.status(200).json(toSessionResponse(identity, existingBySupabase));
         return;
       }
 
-      const resolvedPhone = data.phone || identity.phone || undefined;
-      const resolvedEmail = data.email || identity.email || undefined;
-      await assertUniqueContacts(resolvedPhone, resolvedEmail);
-
-      const user = await repository.createPassengerUser({
-        clerkUserId: identity.clerkUserId,
-        phone: resolvedPhone,
-        fullName: data.fullName,
-        email: resolvedEmail,
-        emergencyContactName: data.emergencyContactName || undefined,
-        emergencyContactPhone: data.emergencyContactPhone || undefined,
-        preferredTerminal: data.preferredTerminal,
-        documentType: data.documentType,
-        documentReference: data.documentReference,
-      });
-
-      res.status(201).json(toSessionResponse(identity, user));
-    } catch (error) {
-      next(error);
-    }
-  });
-
-  router.post("/register/driver", authRateLimiter, requireClerkIdentity, async (req, res, next) => {
-    try {
-      res.setHeader("Cache-Control", "no-store, private");
-      const data = parseBody(RegisterDriverSchema, req.body);
-      const identity = req.clerkIdentity!;
-
-      const existing = await resolveAndLinkUser(repository, identity);
-      if (existing) {
-        res.status(200).json(handleExistingRegistration(identity, existing, "DRIVER"));
-        return;
+      const existingByEmail = await repository.findUserByEmail(identity.email);
+      if (!existingByEmail) {
+        throw new AppError(
+          "No existing AeroPool account was found for that verified email.",
+          404,
+          "ACCOUNT_NOT_FOUND",
+        );
       }
 
-      const resolvedPhone = data.phone || identity.phone || undefined;
-      const resolvedEmail = data.email || identity.email || undefined;
-      await assertUniqueContacts(resolvedPhone, resolvedEmail);
+      if (existingByEmail.supabaseUserId && existingByEmail.supabaseUserId !== identity.supabaseUserId) {
+        throw new AppError(
+          "This AeroPool account is already linked to a different Supabase user.",
+          409,
+          "CONFLICT",
+        );
+      }
 
-      const user = await repository.createDriverUser({
-        clerkUserId: identity.clerkUserId,
-        phone: resolvedPhone,
-        fullName: data.fullName,
-        email: resolvedEmail,
-        vehicleMakeModel: data.vehicleMakeModel,
-        vehiclePlateNumber: data.vehiclePlateNumber,
-        seatCapacity: data.seatCapacity,
-        luggageCapacity: data.luggageCapacity,
-        licenseNumber: data.licenseNumber,
-        licenseExpiryDate: new Date(data.licenseExpiryDate),
-        rcNumber: data.rcNumber,
-        commercialPermitRef: data.commercialPermitRef || undefined,
-      });
+      if (!existingByEmail.isActive) {
+        throw new AppError("Account has been disabled.", 403, "ACCOUNT_DISABLED");
+      }
 
-      res.status(201).json(toSessionResponse(identity, user));
+      const linked = await repository.linkSupabaseUserId(existingByEmail.id, identity.supabaseUserId);
+      res.status(200).json(toSessionResponse(identity, linked));
     } catch (error) {
       next(error);
     }
   });
+
+  router.post(
+    "/register/passenger",
+    authRateLimiter,
+    requireSupabaseIdentity,
+    async (req, res, next) => {
+      try {
+        res.setHeader("Cache-Control", "no-store, private");
+        const data = parseBody(RegisterPassengerSchema, req.body);
+        const identity = req.authIdentity!;
+
+        const existing = await resolveAndLinkUser(repository, identity);
+        if (existing) {
+          res.status(200).json(handleExistingRegistration(identity, existing, "PASSENGER"));
+          return;
+        }
+
+        const resolvedPhone = data.phone || identity.phone || undefined;
+        const resolvedEmail = data.email || identity.email || undefined;
+        await assertUniqueContacts(resolvedPhone, resolvedEmail);
+
+        const user = await repository.createPassengerUser({
+          supabaseUserId: identity.supabaseUserId,
+          phone: resolvedPhone,
+          fullName: data.fullName,
+          email: resolvedEmail,
+          emergencyContactName: data.emergencyContactName || undefined,
+          emergencyContactPhone: data.emergencyContactPhone || undefined,
+          preferredTerminal: data.preferredTerminal,
+          documentType: data.documentType,
+          documentReference: data.documentReference,
+        });
+
+        res.status(201).json(toSessionResponse(identity, user));
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
+
+  router.post(
+    "/register/driver",
+    authRateLimiter,
+    requireSupabaseIdentity,
+    async (req, res, next) => {
+      try {
+        res.setHeader("Cache-Control", "no-store, private");
+        const data = parseBody(RegisterDriverSchema, req.body);
+        const identity = req.authIdentity!;
+
+        const existing = await resolveAndLinkUser(repository, identity);
+        if (existing) {
+          res.status(200).json(handleExistingRegistration(identity, existing, "DRIVER"));
+          return;
+        }
+
+        const resolvedPhone = data.phone || identity.phone || undefined;
+        const resolvedEmail = data.email || identity.email || undefined;
+        await assertUniqueContacts(resolvedPhone, resolvedEmail);
+
+        const user = await repository.createDriverUser({
+          supabaseUserId: identity.supabaseUserId,
+          phone: resolvedPhone,
+          fullName: data.fullName,
+          email: resolvedEmail,
+          vehicleMakeModel: data.vehicleMakeModel,
+          vehiclePlateNumber: data.vehiclePlateNumber,
+          seatCapacity: data.seatCapacity,
+          luggageCapacity: data.luggageCapacity,
+          licenseNumber: data.licenseNumber,
+          licenseExpiryDate: new Date(data.licenseExpiryDate),
+          rcNumber: data.rcNumber,
+          commercialPermitRef: data.commercialPermitRef || undefined,
+        });
+
+        res.status(201).json(toSessionResponse(identity, user));
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
 
   // Explicitly block public self-registration as ADMIN
   router.post("/register/admin", (_req, _res, next) => {
@@ -214,38 +294,47 @@ export function createAuthRouter(
   });
 
   // Restricted administrator provisioning requiring server-configured secret header
-  router.post("/admin/provision", authRateLimiter, requireClerkIdentity, async (req, res, next) => {
-    try {
-      res.setHeader("Cache-Control", "no-store, private");
-      const providedSecret = req.header("x-admin-provision-secret");
-      if (!timingSafeSecretEquals(providedSecret, env.ADMIN_PROVISIONING_SECRET)) {
-        throw new AppError(
-          "Administrator provisioning is restricted to authorized provisioning credentials.",
-          403,
-          "ADMIN_PROVISIONING_FORBIDDEN",
-        );
+  router.post(
+    "/admin/provision",
+    authRateLimiter,
+    requireSupabaseIdentity,
+    async (req, res, next) => {
+      try {
+        res.setHeader("Cache-Control", "no-store, private");
+        const providedSecret = req.header("x-admin-provision-secret");
+        if (!timingSafeSecretEquals(providedSecret, env.ADMIN_PROVISIONING_SECRET)) {
+          throw new AppError(
+            "Administrator provisioning is restricted to authorized provisioning credentials.",
+            403,
+            "ADMIN_PROVISIONING_FORBIDDEN",
+          );
+        }
+
+        const data = parseBody(ProvisionAdminSchema, req.body);
+        const identity = req.authIdentity!;
+
+        const existing = await resolveAndLinkUser(repository, identity);
+        if (existing) {
+          throw new AppError(
+            "An account is already registered for this Supabase user.",
+            409,
+            "CONFLICT",
+          );
+        }
+
+        const user = await repository.createAdminUser({
+          supabaseUserId: identity.supabaseUserId,
+          phone: identity.phone ?? undefined,
+          fullName: data.fullName,
+          email: data.email || identity.email || undefined,
+        });
+
+        res.status(201).json(toSessionResponse(identity, user));
+      } catch (error) {
+        next(error);
       }
-
-      const data = parseBody(ProvisionAdminSchema, req.body);
-      const identity = req.clerkIdentity!;
-
-      const existing = await resolveAndLinkUser(repository, identity);
-      if (existing) {
-        throw new AppError("An account is already registered for this Clerk user.", 409, "CONFLICT");
-      }
-
-      const user = await repository.createAdminUser({
-        clerkUserId: identity.clerkUserId,
-        phone: identity.phone ?? undefined,
-        fullName: data.fullName,
-        email: data.email || identity.email || undefined,
-      });
-
-      res.status(201).json(toSessionResponse(identity, user));
-    } catch (error) {
-      next(error);
-    }
-  });
+    },
+  );
 
   return router;
 }

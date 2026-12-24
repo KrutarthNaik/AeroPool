@@ -50,9 +50,9 @@ async function main(): Promise<void> {
   // IMPORTANT: Mock/unreviewed identities are ALWAYS seeded as PENDING or REJECTED — never VERIFIED.
   await prisma.user.upsert({
     where: { email: "passenger.dev@aeropool.local" },
-    update: { clerkUserId: "mock:clerk_passenger_1" },
+    update: { supabaseUserId: "mock:supabase_passenger_1" },
     create: {
-      clerkUserId: "mock:clerk_passenger_1",
+      supabaseUserId: "mock:supabase_passenger_1",
       phone: "+919000000001",
       email: "passenger.dev@aeropool.local",
       fullName: "Dev Passenger (Pending)",
@@ -76,9 +76,9 @@ async function main(): Promise<void> {
 
   await prisma.user.upsert({
     where: { email: "driver.dev@aeropool.local" },
-    update: { clerkUserId: "mock:clerk_driver_1" },
+    update: { supabaseUserId: "mock:supabase_driver_1" },
     create: {
-      clerkUserId: "mock:clerk_driver_1",
+      supabaseUserId: "mock:supabase_driver_1",
       phone: "+919000000002",
       email: "driver.dev@aeropool.local",
       fullName: "Dev Driver (Pending)",
@@ -105,9 +105,9 @@ async function main(): Promise<void> {
 
   await prisma.user.upsert({
     where: { email: "driver.rejected@aeropool.local" },
-    update: { clerkUserId: "mock:clerk_driver_rejected_1" },
+    update: { supabaseUserId: "mock:supabase_driver_rejected_1" },
     create: {
-      clerkUserId: "mock:clerk_driver_rejected_1",
+      supabaseUserId: "mock:supabase_driver_rejected_1",
       phone: "+919000000003",
       email: "driver.rejected@aeropool.local",
       fullName: "Dev Driver (Rejected)",
@@ -134,9 +134,9 @@ async function main(): Promise<void> {
 
   await prisma.user.upsert({
     where: { email: "admin.dev@aeropool.local" },
-    update: { clerkUserId: "mock:clerk_admin_1" },
+    update: { supabaseUserId: "mock:supabase_admin_1" },
     create: {
-      clerkUserId: "mock:clerk_admin_1",
+      supabaseUserId: "mock:supabase_admin_1",
       phone: "+919000000099",
       email: "admin.dev@aeropool.local",
       fullName: "Dev Provisioned Admin",

@@ -1,24 +1,21 @@
 import type { AccountRole, AuthUserDto } from "@aeropool/shared";
 import { AppError } from "../../shared/errors/app-error.js";
 
-export interface ClerkUserLookupRecord {
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export interface AuthProviderUserRecord {
   id: string;
-  primaryEmailAddressId: string | null;
-  emailAddresses: Array<{
-    id: string;
-    emailAddress: string;
-    verification?: { status?: string | null } | null;
-  }>;
-  primaryPhoneNumberId: string | null;
-  phoneNumbers: Array<{ id: string; phoneNumber: string }>;
-  firstName: string | null;
-  lastName: string | null;
+  email: string | null;
+  emailVerified: boolean;
+  phone: string | null;
+  fullName: string | null;
 }
 
 export interface AdminProvisioningDeps {
-  getClerkUser(clerkUserId: string): Promise<ClerkUserLookupRecord>;
-  findUserByClerkUserId(clerkUserId: string): Promise<{
+  getSupabaseUser(supabaseUserId: string): Promise<AuthProviderUserRecord>;
+  findUserBySupabaseUserId(supabaseUserId: string): Promise<{
     id: string;
+    supabaseUserId: string | null;
     clerkUserId: string | null;
     email: string | null;
     role: AccountRole;
@@ -26,22 +23,24 @@ export interface AdminProvisioningDeps {
   } | null>;
   findUserByEmail(email: string): Promise<{
     id: string;
+    supabaseUserId: string | null;
     clerkUserId: string | null;
     email: string | null;
     role: AccountRole;
     isActive: boolean;
   } | null>;
   createAdminUser(input: {
-    clerkUserId: string;
+    supabaseUserId: string;
     email?: string;
     phone?: string;
     fullName: string;
   }): Promise<AuthUserDto>;
   updateUserRoleAndStatus(
     userId: string,
-    data: { role: AccountRole; isActive: boolean; clerkUserId?: string },
+    data: { role: AccountRole; isActive: boolean; supabaseUserId?: string },
   ): Promise<{
     id: string;
+    supabaseUserId: string | null;
     clerkUserId: string | null;
     email: string | null;
     role: AccountRole;
@@ -52,59 +51,48 @@ export interface AdminProvisioningDeps {
 export interface ProvisionAdminResult {
   action: "created" | "already_admin" | "promoted";
   userId: string;
-  clerkUserId: string;
+  supabaseUserId: string;
   email: string | null;
   role: "ADMIN";
   isActive: boolean;
 }
 
 /**
- * Idempotently provisions an authorized Clerk user ID as an AeroPool ADMIN.
- * Never accepts passwords or client-supplied roles; existing PASSENGER/DRIVER
- * accounts are protected unless `promoteExisting` is explicitly set by the operator.
+ * Idempotently provisions an authorized Supabase Auth user UUID as an AeroPool ADMIN.
+ * Never accepts passwords or client-supplied roles; preserves existing clerkUserId
+ * and protects existing PASSENGER/DRIVER roles unless `promoteExisting` is explicitly true.
  */
-export async function provisionAdminByClerkUserId(
+export async function provisionAdminBySupabaseUserId(
   deps: AdminProvisioningDeps,
-  input: { clerkUserId: string; promoteExisting?: boolean },
+  input: { supabaseUserId: string; promoteExisting?: boolean },
 ): Promise<ProvisionAdminResult> {
-  const clerkUserId = input.clerkUserId.trim();
-  if (!clerkUserId || clerkUserId.startsWith("mock:") || !clerkUserId.startsWith("user_")) {
+  const supabaseUserId = input.supabaseUserId.trim();
+  if (!supabaseUserId || supabaseUserId.startsWith("mock:") || !UUID_REGEX.test(supabaseUserId)) {
     throw new AppError(
-      "Invalid Clerk user ID. Expected an authoritative Clerk user ID starting with 'user_'.",
+      "Invalid Supabase user ID. Expected a valid UUID from Supabase Auth.",
       400,
-      "INVALID_CLERK_USER_ID",
+      "INVALID_SUPABASE_USER_ID",
     );
   }
 
-  const clerkUser = await deps.getClerkUser(clerkUserId);
-  const primaryEmailObj =
-    clerkUser.emailAddresses.find((e) => e.id === clerkUser.primaryEmailAddressId) ??
-    clerkUser.emailAddresses[0] ??
-    null;
-  const email = primaryEmailObj?.emailAddress ? primaryEmailObj.emailAddress.toLowerCase() : null;
-  const primaryPhone =
-    clerkUser.phoneNumbers.find((p) => p.id === clerkUser.primaryPhoneNumberId)?.phoneNumber ??
-    clerkUser.phoneNumbers[0]?.phoneNumber ??
-    null;
-  const fullName =
-    [clerkUser.firstName, clerkUser.lastName].filter(Boolean).join(" ").trim() ||
-    email ||
-    "AeroPool Administrator";
+  const supaUser = await deps.getSupabaseUser(supabaseUserId);
+  const email = supaUser.email ? supaUser.email.toLowerCase() : null;
+  const fullName = supaUser.fullName?.trim() || email || "AeroPool Administrator";
 
-  const existingByClerk = await deps.findUserByClerkUserId(clerkUserId);
-  if (existingByClerk) {
-    if (existingByClerk.role === "ADMIN") {
-      if (!existingByClerk.isActive) {
-        await deps.updateUserRoleAndStatus(existingByClerk.id, {
+  const existingBySupabase = await deps.findUserBySupabaseUserId(supabaseUserId);
+  if (existingBySupabase) {
+    if (existingBySupabase.role === "ADMIN") {
+      if (!existingBySupabase.isActive) {
+        await deps.updateUserRoleAndStatus(existingBySupabase.id, {
           role: "ADMIN",
           isActive: true,
         });
       }
       return {
         action: "already_admin",
-        userId: existingByClerk.id,
-        clerkUserId,
-        email: existingByClerk.email ?? email,
+        userId: existingBySupabase.id,
+        supabaseUserId,
+        email: existingBySupabase.email ?? email,
         role: "ADMIN",
         isActive: true,
       };
@@ -112,32 +100,36 @@ export async function provisionAdminByClerkUserId(
 
     if (!input.promoteExisting) {
       throw new AppError(
-        `Clerk user ${clerkUserId} already exists with role ${existingByClerk.role}. Re-run with --promote to explicitly promote while preserving existing records.`,
+        `Supabase user ${supabaseUserId} already exists with role ${existingBySupabase.role}. Re-run with --promote to explicitly promote while preserving existing records.`,
         409,
         "ROLE_CONFLICT",
       );
     }
 
-    const promoted = await deps.updateUserRoleAndStatus(existingByClerk.id, {
+    const promoted = await deps.updateUserRoleAndStatus(existingBySupabase.id, {
       role: "ADMIN",
       isActive: true,
     });
     return {
       action: "promoted",
       userId: promoted.id,
-      clerkUserId,
+      supabaseUserId,
       email: promoted.email ?? email,
       role: "ADMIN",
       isActive: promoted.isActive,
     };
   }
 
-  if (email) {
+  if (email && supaUser.emailVerified) {
     const existingByEmail = await deps.findUserByEmail(email);
     if (existingByEmail) {
-      if (existingByEmail.clerkUserId && existingByEmail.clerkUserId !== clerkUserId && !existingByEmail.clerkUserId.startsWith("mock:")) {
+      if (
+        existingByEmail.supabaseUserId &&
+        existingByEmail.supabaseUserId !== supabaseUserId &&
+        !existingByEmail.supabaseUserId.startsWith("mock:")
+      ) {
         throw new AppError(
-          `Email ${email} is already linked to a different live Clerk user (${existingByEmail.clerkUserId}).`,
+          `Email ${email} is already linked to a different live Supabase user (${existingByEmail.supabaseUserId}).`,
           409,
           "EMAIL_CONFLICT",
         );
@@ -152,12 +144,12 @@ export async function provisionAdminByClerkUserId(
       const updated = await deps.updateUserRoleAndStatus(existingByEmail.id, {
         role: "ADMIN",
         isActive: true,
-        clerkUserId,
+        supabaseUserId,
       });
       return {
         action: existingByEmail.role === "ADMIN" ? "already_admin" : "promoted",
         userId: updated.id,
-        clerkUserId,
+        supabaseUserId,
         email: updated.email ?? email,
         role: "ADMIN",
         isActive: updated.isActive,
@@ -166,16 +158,16 @@ export async function provisionAdminByClerkUserId(
   }
 
   const created = await deps.createAdminUser({
-    clerkUserId,
+    supabaseUserId,
     email: email ?? undefined,
-    phone: primaryPhone ?? undefined,
+    phone: supaUser.phone ?? undefined,
     fullName,
   });
 
   return {
     action: "created",
     userId: created.id,
-    clerkUserId,
+    supabaseUserId,
     email: created.email,
     role: "ADMIN",
     isActive: created.isActive,

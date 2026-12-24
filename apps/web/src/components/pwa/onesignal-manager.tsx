@@ -1,6 +1,6 @@
 "use client";
 
-import { useAuth } from "@clerk/nextjs";
+import { useSupabaseAuth } from "@/components/auth/supabase-auth-provider";
 import type { OneSignalIdentityDto } from "@aeropool/shared";
 import { Bell, BellOff, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -144,7 +144,7 @@ export async function requestOneSignalPushPermission(
 }
 
 export function OneSignalManager() {
-  const { isLoaded, isSignedIn, userId, getToken } = useAuth();
+  const { isLoaded, isSignedIn, userId, getToken } = useSupabaseAuth();
   const [promptState, setPromptState] = useState<PromptState>("hidden");
   // Store OneSignal SDK in a ref (not useState): OneSignal Web SDK v16 exposes a class
   // constructor (typeof === "function"), which React's useState setter would invoke as a

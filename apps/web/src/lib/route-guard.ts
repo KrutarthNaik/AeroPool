@@ -27,11 +27,12 @@ export function resolveRoleAccess(params: {
   meStatusCode?: number;
   meErrorCode?: string;
   needsRegistration?: boolean;
+  needsAccountRelink?: boolean;
   userRole?: AccountRole;
   requiredRole: AccountRole;
 }): RouteAccessDecision {
   const intendedPath = getDashboardPathForRole(params.requiredRole);
-  const signInWithRedirect = `/sign-in?redirect_url=${encodeURIComponent(intendedPath)}`;
+  const signInWithRedirect = `/sign-in?next=${encodeURIComponent(intendedPath)}`;
 
   if (!params.isSignedIn) {
     return { allow: false, redirectTo: signInWithRedirect };
@@ -41,7 +42,7 @@ export function resolveRoleAccess(params: {
     return { allow: false, redirectTo: signInWithRedirect };
   }
 
-  if (params.needsRegistration) {
+  if (params.needsRegistration || params.needsAccountRelink) {
     return { allow: false, redirectTo: "/register" };
   }
 
@@ -84,6 +85,7 @@ export function resolvePostAuthRedirect(params: {
   isSignedIn: boolean;
   meStatusCode?: number;
   needsRegistration?: boolean;
+  needsAccountRelink?: boolean;
   userRole?: AccountRole | null;
   requestedNext?: string | null;
 }): string {
@@ -93,7 +95,7 @@ export function resolvePostAuthRedirect(params: {
 
   const safeNext = sanitizeInternalRedirect(params.requestedNext, "");
 
-  if (params.needsRegistration) {
+  if (params.needsRegistration || params.needsAccountRelink) {
     if (safeNext && pathMatchesPrefix(safeNext, "/register")) {
       return safeNext;
     }

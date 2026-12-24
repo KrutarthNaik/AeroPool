@@ -14,7 +14,7 @@ import {
   type AdminVerificationRecordDto,
   type PaginatedResultDto,
 } from "@aeropool/shared";
-import { useAuth } from "@clerk/nextjs";
+import { useSupabaseAuth } from "@/components/auth/supabase-auth-provider";
 import {
   AlertTriangle,
   BarChart3,
@@ -109,7 +109,7 @@ export function AdminOperationsConsole({
   initialPassengerCounts: { PENDING: number; VERIFIED: number; REJECTED: number };
   initialDriverCounts: { PENDING: number; VERIFIED: number; REJECTED: number };
 }) {
-  const { getToken } = useAuth();
+  const { getToken } = useSupabaseAuth();
   const [tab, setTab] = useState<AdminTab>("analytics");
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);

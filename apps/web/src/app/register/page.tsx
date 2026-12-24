@@ -3,14 +3,15 @@
 import {
   IDENTITY_DOCUMENT_TYPES,
   type IdentityDocumentType,
+  type RelinkCandidateDto,
   type SessionResponseDto,
 } from "@aeropool/shared";
-import { useAuth, useUser } from "@clerk/nextjs";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState, type FormEvent } from "react";
-import { CarFront, Users } from "lucide-react";
+import { CarFront, ShieldCheck, Users } from "lucide-react";
 import { AccountSwitchButton } from "@/components/auth/account-switch-button";
+import { useSupabaseAuth } from "@/components/auth/supabase-auth-provider";
 import { StateBanner } from "@/components/ui/aero-primitives";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -31,11 +32,12 @@ function RegisterPageContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const requestedDriver = searchParams.get("role")?.toLowerCase() === "driver";
-  const { isLoaded, isSignedIn, getToken } = useAuth();
-  const { user: clerkUser } = useUser();
+  const { isLoaded, isSignedIn, user: authUser, getToken } = useSupabaseAuth();
 
   const [role, setRole] = useState<RegisterRole>(requestedDriver ? "DRIVER" : "PASSENGER");
   const [checkingExisting, setCheckingExisting] = useState(true);
+  const [relinkCandidate, setRelinkCandidate] = useState<RelinkCandidateDto | null>(null);
+  const [relinking, setRelinking] = useState(false);
   const [existingMismatch, setExistingMismatch] = useState<{
     role: "PASSENGER" | "DRIVER" | "ADMIN";
     email: string | null;
@@ -66,11 +68,16 @@ function RegisterPageContent() {
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
-    if (!clerkUser) return;
-    setFullName((prev) => prev || clerkUser.fullName || "");
-    setEmail((prev) => prev || clerkUser.primaryEmailAddress?.emailAddress || "");
-    setPhone((prev) => prev || clerkUser.primaryPhoneNumber?.phoneNumber || "");
-  }, [clerkUser]);
+    if (!authUser) return;
+    const meta = (authUser.user_metadata ?? {}) as Record<string, unknown>;
+    const metaName =
+      (typeof meta.full_name === "string" && meta.full_name.trim()) ||
+      (typeof meta.name === "string" && meta.name.trim()) ||
+      "";
+    setFullName((prev) => prev || metaName);
+    setEmail((prev) => prev || authUser.email || "");
+    setPhone((prev) => prev || authUser.phone || "");
+  }, [authUser]);
 
   useEffect(() => {
     let active = true;
@@ -88,6 +95,10 @@ function RegisterPageContent() {
           return;
         }
         const me = await apiFetch<SessionResponseDto>("/auth/me", { token });
+        if (me.needsAccountRelink && me.relinkCandidate && active) {
+          setRelinkCandidate(me.relinkCandidate);
+          return;
+        }
         if (me.user && active) {
           if (requestedDriver && me.user.role !== "DRIVER") {
             setExistingMismatch({ role: me.user.role, email: me.user.email });
@@ -123,7 +134,7 @@ function RegisterPageContent() {
     try {
       const token = await getToken();
       if (!token) {
-        throw new Error("Clerk session token missing. Please sign in again.");
+        throw new Error("Session token missing. Please sign in again.");
       }
 
       const endpoint =
@@ -179,6 +190,73 @@ function RegisterPageContent() {
     );
   }
 
+  async function handleRelinkExistingAccount() {
+    if (!relinkCandidate) return;
+    setError(null);
+    setRelinking(true);
+    try {
+      const token = await getToken();
+      if (!token) {
+        throw new Error("Session token missing. Please sign in again.");
+      }
+      const res = await apiFetch<SessionResponseDto>("/auth/relink", {
+        method: "POST",
+        token,
+        body: JSON.stringify({ confirmEmail: relinkCandidate.email }),
+      });
+      if (res.user) {
+        window.location.assign(getDashboardPathForRole(res.user.role));
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to relink existing account.");
+    } finally {
+      setRelinking(false);
+    }
+  }
+
+  if (relinkCandidate) {
+    return (
+      <main className="mx-auto max-w-md px-4 py-12">
+        <Card className="border-slate-200 bg-white shadow-aero-md">
+          <CardHeader className="space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <CardTitle className="flex items-center gap-2">
+                <ShieldCheck className="h-5 w-5 text-[#00897B]" aria-hidden="true" />
+                Relink Existing Account
+              </CardTitle>
+              <Badge variant="sky">{relinkCandidate.role}</Badge>
+            </div>
+            <CardDescription>
+              We found your existing AeroPool account for{" "}
+              <strong className="text-[#0B1426]">{relinkCandidate.email}</strong> (role:{" "}
+              <strong>{relinkCandidate.role}</strong>). Confirm to securely link it to your
+              verified Supabase sign-in while preserving all bookings, payments, roles, and history.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-3">
+            {error && <StateBanner kind="error" message={error} />}
+            <Button
+              type="button"
+              variant="teal"
+              size="lg"
+              className="w-full"
+              disabled={relinking}
+              onClick={() => void handleRelinkExistingAccount()}
+            >
+              {relinking ? "Relinking..." : `Confirm & Link ${relinkCandidate.role} Account`}
+            </Button>
+            <AccountSwitchButton
+              redirectUrl="/sign-in"
+              label="Sign Out & Use Another Account"
+              variant="outline"
+              className="w-full"
+            />
+          </CardContent>
+        </Card>
+      </main>
+    );
+  }
+
   if (existingMismatch) {
     return (
       <main className="mx-auto max-w-md px-4 py-12">
@@ -227,8 +305,8 @@ function RegisterPageContent() {
               {requestedDriver ? "Partner Driver Registration" : "Sign In First"}
             </CardTitle>
             <CardDescription>
-              Authenticate with Email or Google via Clerk before completing your AeroPool{" "}
-              {requestedDriver ? "Partner Driver" : "Passenger or Driver"} profile.
+              Authenticate with Email & Password or Google via Supabase Auth before completing your
+              AeroPool {requestedDriver ? "Partner Driver" : "Passenger or Driver"} profile.
             </CardDescription>
           </CardHeader>
           <CardContent className="flex flex-wrap gap-3">

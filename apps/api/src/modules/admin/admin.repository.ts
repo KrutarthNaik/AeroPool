@@ -69,9 +69,13 @@ function isUniqueConstraintError(error: unknown): boolean {
 }
 
 function isMockIdentity(
+  supabaseUserId: string | null | undefined,
   clerkUserId: string | null | undefined,
   firebaseUid: string | null | undefined,
 ): boolean {
+  if (supabaseUserId) {
+    return supabaseUserId.startsWith("mock:");
+  }
   return Boolean(clerkUserId?.startsWith("mock:") || firebaseUid?.startsWith("mock:"));
 }
 
@@ -424,7 +428,7 @@ export class PrismaAdminOperationsRepository implements AdminOperationsRepositor
           email: row.user.email,
           phoneMasked: row.user.phone ? maskPhoneNumber(row.user.phone) : null,
           isActive: row.user.isActive,
-          isMockIdentity: isMockIdentity(row.user.clerkUserId, row.user.firebaseUid),
+          isMockIdentity: isMockIdentity(row.user.supabaseUserId, row.user.clerkUserId, row.user.firebaseUid),
           status,
           documentLabel: row.verification.documentType ?? "UNKNOWN",
           documentReferenceMasked: maskDocumentReference(row.verification.documentReference),
@@ -469,7 +473,7 @@ export class PrismaAdminOperationsRepository implements AdminOperationsRepositor
         email: row.user.email,
         phoneMasked: row.user.phone ? maskPhoneNumber(row.user.phone) : null,
         isActive: row.user.isActive,
-        isMockIdentity: isMockIdentity(row.user.clerkUserId, row.user.firebaseUid),
+        isMockIdentity: isMockIdentity(row.user.supabaseUserId, row.user.clerkUserId, row.user.firebaseUid),
         status,
         documentLabel: "DRIVING_LICENSE_AND_RC",
         documentReferenceMasked: `DL ${maskDocumentReference(row.verification.licenseNumber)} / RC ${maskDocumentReference(row.verification.rcNumber)}`,
@@ -556,7 +560,7 @@ export class PrismaAdminOperationsRepository implements AdminOperationsRepositor
         userId: row.userId,
         driverName: row.user.fullName,
         driverActive: row.user.isActive,
-        isMockIdentity: isMockIdentity(row.user.clerkUserId, row.user.firebaseUid),
+        isMockIdentity: isMockIdentity(row.user.supabaseUserId, row.user.clerkUserId, row.user.firebaseUid),
         partnerOperatorName: row.partnerOperatorName,
         vehicleCategory: cat,
         vehicleMakeModel: row.vehicleMakeModel,
@@ -617,7 +621,7 @@ export class PrismaAdminOperationsRepository implements AdminOperationsRepositor
 
     const now = new Date();
     if (input.verificationStatus === "VERIFIED") {
-      if (isMockIdentity(existing.user.clerkUserId, existing.user.firebaseUid)) {
+      if (isMockIdentity(existing.user.supabaseUserId, existing.user.clerkUserId, existing.user.firebaseUid)) {
         throw new AppError(
           "Mock identities cannot be marked as verified.",
           400,
@@ -694,7 +698,7 @@ export class PrismaAdminOperationsRepository implements AdminOperationsRepositor
       userId: updated.userId,
       driverName: updated.user.fullName,
       driverActive: updated.user.isActive,
-      isMockIdentity: isMockIdentity(updated.user.clerkUserId, updated.user.firebaseUid),
+      isMockIdentity: isMockIdentity(updated.user.supabaseUserId, updated.user.clerkUserId, updated.user.firebaseUid),
       partnerOperatorName: updated.partnerOperatorName,
       vehicleCategory: updated.vehicleCategory as VehicleCategory,
       vehicleMakeModel: updated.vehicleMakeModel,
@@ -1704,7 +1708,7 @@ export class InMemoryAdminOperationsRepository implements AdminOperationsReposit
           email: u.email,
           phoneMasked: u.phone ? maskPhoneNumber(u.phone) : null,
           isActive: u.isActive,
-          isMockIdentity: isMockIdentity(u.clerkUserId, u.firebaseUid),
+          isMockIdentity: isMockIdentity(u.supabaseUserId, u.clerkUserId, u.firebaseUid),
           status: p.verification.status,
           documentLabel: p.verification.documentType ?? "UNKNOWN",
           documentReferenceMasked: maskDocumentReference(p.verification.documentReference),
@@ -1743,7 +1747,7 @@ export class InMemoryAdminOperationsRepository implements AdminOperationsReposit
         email: u.email,
         phoneMasked: u.phone ? maskPhoneNumber(u.phone) : null,
         isActive: u.isActive,
-        isMockIdentity: isMockIdentity(u.clerkUserId, u.firebaseUid),
+        isMockIdentity: isMockIdentity(u.supabaseUserId, u.clerkUserId, u.firebaseUid),
         status: d.verification.status,
         documentLabel: "DRIVING_LICENSE_AND_RC",
         documentReferenceMasked: `DL ${maskDocumentReference(d.verification.licenseNumber)} / RC ${maskDocumentReference(d.verification.rcNumber)}`,
@@ -1811,7 +1815,7 @@ export class InMemoryAdminOperationsRepository implements AdminOperationsReposit
         userId: u.id,
         driverName: u.fullName,
         driverActive: u.isActive,
-        isMockIdentity: isMockIdentity(u.clerkUserId, u.firebaseUid),
+        isMockIdentity: isMockIdentity(u.supabaseUserId, u.clerkUserId, u.firebaseUid),
         partnerOperatorName: d.partnerOperatorName,
         vehicleCategory: d.vehicleCategory,
         vehicleMakeModel: d.vehicleMakeModel,
@@ -1870,7 +1874,7 @@ export class InMemoryAdminOperationsRepository implements AdminOperationsReposit
 
     const now = new Date();
     if (input.verificationStatus === "VERIFIED") {
-      if (isMockIdentity(u.clerkUserId, u.firebaseUid)) {
+      if (isMockIdentity(u.supabaseUserId, u.clerkUserId, u.firebaseUid)) {
         throw new AppError(
           "Mock identities cannot be marked as verified.",
           400,
@@ -1920,7 +1924,7 @@ export class InMemoryAdminOperationsRepository implements AdminOperationsReposit
       userId: u.id,
       driverName: u.fullName,
       driverActive: u.isActive,
-      isMockIdentity: isMockIdentity(u.clerkUserId, u.firebaseUid),
+      isMockIdentity: isMockIdentity(u.supabaseUserId, u.clerkUserId, u.firebaseUid),
       partnerOperatorName: d.partnerOperatorName,
       vehicleCategory: d.vehicleCategory,
       vehicleMakeModel: d.vehicleMakeModel,

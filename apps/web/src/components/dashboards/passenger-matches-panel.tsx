@@ -9,7 +9,7 @@ import {
   type RideBookingDto,
   type VerificationStatus,
 } from "@aeropool/shared";
-import { useAuth } from "@clerk/nextjs";
+import { useSupabaseAuth } from "@/components/auth/supabase-auth-provider";
 import { CarFront, Clock, ShieldCheck, Users } from "lucide-react";
 import { useEffect, useState } from "react";
 import {
@@ -60,7 +60,7 @@ export function PassengerMatchesPanel({
   onMatchesChanged,
   onBookingCreated,
 }: PassengerMatchesPanelProps) {
-  const { getToken } = useAuth();
+  const { getToken } = useSupabaseAuth();
   const [matchGroups, setMatchGroups] = useState<MatchGroupDto[]>(initialMatchGroups);
   const [candidatesResult, setCandidatesResult] =
     useState<MatchCandidatesResponseDto | null>(null);

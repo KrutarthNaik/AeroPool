@@ -13,7 +13,7 @@ import type {
 import { createApp } from "../../app.js";
 import { loadEnv } from "../../config/env.js";
 import { InMemoryAuthRepository } from "../auth/auth.repository.js";
-import { MockClerkIdentityResolver } from "../auth/clerk-verifier.js";
+import { MockAuthIdentityResolver } from "../auth/supabase-verifier.js";
 import {
   AviationstackFlightAdapter,
   MockFlightAdapter,
@@ -52,7 +52,7 @@ describe("@aeropool/api passenger trips, Aviationstack & Geoapify integration", 
 
     const app = createApp(env, {
       authRepository: authRepo,
-      identityResolver: new MockClerkIdentityResolver(),
+      identityResolver: new MockAuthIdentityResolver(),
       tripsRepository: tripsRepo,
       matchingRepository: matchingRepo,
       flightProvider,
@@ -69,9 +69,9 @@ describe("@aeropool/api passenger trips, Aviationstack & Geoapify integration", 
     const baseUrl = `http://127.0.0.1:${address.port}/api/v1`;
 
     // Register a test passenger and map profileId in tripsRepo
-    const passengerToken = "mock-clerk:user_trip_p1:trip@example.com";
+    const passengerToken = "mock-auth:user_trip_p1:trip@example.com";
     const user = await authRepo.createPassengerUser({
-      clerkUserId: "mock:user_trip_p1",
+      supabaseUserId: "mock:user_trip_p1",
       email: "trip@example.com",
       fullName: "Trip Passenger",
       documentType: "PASSPORT",
@@ -81,9 +81,9 @@ describe("@aeropool/api passenger trips, Aviationstack & Geoapify integration", 
     tripsRepo.profileByUserId.set(user.id, profile.id);
 
     // Register a driver to verify RBAC blocks non-passengers
-    const driverToken = "mock-clerk:user_trip_d1:driver@example.com";
+    const driverToken = "mock-auth:user_trip_d1:driver@example.com";
     await authRepo.createDriverUser({
-      clerkUserId: "mock:user_trip_d1",
+      supabaseUserId: "mock:user_trip_d1",
       email: "driver@example.com",
       fullName: "Trip Driver",
       vehicleMakeModel: "Toyota Innova",

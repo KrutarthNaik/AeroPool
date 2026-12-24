@@ -28,7 +28,7 @@ import { AppError } from "../../shared/errors/app-error.js";
 import { createAuthMiddleware } from "../../shared/middleware/auth.middleware.js";
 import { parseBody } from "../../shared/utils/validate.js";
 import type { AuthRepository } from "../auth/auth.repository.js";
-import type { AuthIdentityResolver } from "../auth/clerk-verifier.js";
+import type { AuthIdentityResolver } from "../auth/supabase-verifier.js";
 import type { DriverDispatchService } from "../driver/dispatch.service.js";
 import type { NotificationsService } from "../notifications/notifications.service.js";
 import type { PaymentsService } from "../payments/payments.service.js";

@@ -1,8 +1,8 @@
-import { SignUp } from "@clerk/nextjs";
 import { CheckCircle2, PlaneLanding, ShieldCheck } from "lucide-react";
 import Link from "next/link";
 import { Suspense } from "react";
 import { AccountSwitchButton } from "@/components/auth/account-switch-button";
+import { SignUpForm } from "@/components/auth/sign-up-form";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { getDashboardPathForRole, sanitizeInternalRedirect } from "@/lib/route-guard";
@@ -32,13 +32,13 @@ async function SignUpCardContent({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <CardTitle>Active Session Detected</CardTitle>
             <Badge variant={activeRole ? "sky" : "warning"}>
-              {activeRole ?? "ONBOARDING PENDING"}
+              {activeRole ?? (session.needsAccountRelink ? "RELINK REQUIRED" : "ONBOARDING PENDING")}
             </Badge>
           </div>
           <CardDescription>
             You are currently signed in as{" "}
             <strong className="text-[#0B1426]">
-              {session.user?.email ?? session.user?.phone ?? "your active Clerk account"}
+              {session.user?.email ?? session.authEmail ?? "your active Supabase account"}
             </strong>
             . Sign out before creating a separate Passenger or Partner Driver account.
           </CardDescription>
@@ -48,7 +48,11 @@ async function SignUpCardContent({
             href={dashboardHref}
             className="inline-flex min-h-[42px] items-center justify-center rounded-lg bg-[#0B1426] px-4 text-sm font-semibold text-white hover:bg-[#14233F]"
           >
-            {activeRole ? `Continue to ${activeRole} Dashboard` : "Complete Onboarding"}
+            {activeRole
+              ? `Continue to ${activeRole} Dashboard`
+              : session.needsAccountRelink
+                ? "Relink Existing Account"
+                : "Complete Onboarding"}
           </Link>
           <AccountSwitchButton
             redirectUrl={switchTarget}
@@ -68,7 +72,7 @@ async function SignUpCardContent({
     );
   }
 
-  return <SignUp forceRedirectUrl={postAuthUrl} fallbackRedirectUrl={postAuthUrl} />;
+  return <SignUpForm postAuthUrl={postAuthUrl} safeNext={safeNext} />;
 }
 
 export default async function SignUpPage({

@@ -1,8 +1,8 @@
 import path from "node:path";
-import { createClerkClient } from "@clerk/express";
 import dotenv from "dotenv";
+import { provisionAdminBySupabaseUserId } from "../src/modules/auth/admin-provisioning.js";
 import { PrismaAuthRepository } from "../src/modules/auth/auth.repository.js";
-import { provisionAdminByClerkUserId } from "../src/modules/auth/admin-provisioning.js";
+import { createSupabaseAdminClient } from "../src/modules/auth/supabase-verifier.js";
 import { prisma } from "../src/shared/db/prisma.js";
 
 // Load backend-local .env first, then workspace root .env without overriding.
@@ -11,11 +11,11 @@ dotenv.config({ path: path.resolve(process.cwd(), "../../.env"), override: false
 
 function parseArgs(argv: string[]): {
   help: boolean;
-  clerkUserId: string | null;
+  supabaseUserId: string | null;
   promote: boolean;
 } {
   let help = false;
-  let clerkUserId: string | null = null;
+  let supabaseUserId: string | null = null;
   let promote = false;
 
   for (let i = 0; i < argv.length; i += 1) {
@@ -24,27 +24,27 @@ function parseArgs(argv: string[]): {
       help = true;
     } else if (arg === "--promote") {
       promote = true;
-    } else if (arg === "--clerk-user-id") {
-      clerkUserId = argv[i + 1] ?? null;
+    } else if (arg === "--supabase-user-id") {
+      supabaseUserId = argv[i + 1] ?? null;
       i += 1;
-    } else if (arg?.startsWith("--clerk-user-id=")) {
-      clerkUserId = arg.slice("--clerk-user-id=".length);
+    } else if (arg?.startsWith("--supabase-user-id=")) {
+      supabaseUserId = arg.slice("--supabase-user-id=".length);
     }
   }
 
-  return { help, clerkUserId, promote };
+  return { help, supabaseUserId, promote };
 }
 
 function printUsage(): void {
   console.log(
     [
-      "Usage: npm run admin:provision -- --clerk-user-id <user_...> [--promote]",
+      "Usage: npm run admin:provision -- --supabase-user-id <uuid> [--promote]",
       "",
       "Options:",
-      "  --clerk-user-id <id>   Authorized Clerk user ID (must start with 'user_').",
-      "  --promote              Explicitly promote an existing PASSENGER/DRIVER user to ADMIN",
-      "                         while preserving all existing database records.",
-      "  --help, -h             Show this help message.",
+      "  --supabase-user-id <uuid>   Authorized Supabase Auth user UUID.",
+      "  --promote                   Explicitly promote an existing PASSENGER/DRIVER user to ADMIN",
+      "                              while preserving all existing database records.",
+      "  --help, -h                  Show this help message.",
     ].join("\n"),
   );
 }
@@ -56,48 +56,84 @@ async function main(): Promise<void> {
     return;
   }
 
-  if (!args.clerkUserId) {
+  if (!args.supabaseUserId) {
     printUsage();
-    throw new Error("Missing required flag: --clerk-user-id <user_...>");
+    throw new Error("Missing required flag: --supabase-user-id <uuid>");
   }
 
-  const secretKey = process.env.CLERK_SECRET_KEY?.trim();
-  if (!secretKey || secretKey.includes("REPLACE_WITH") || secretKey.includes("PASTE_YOUR")) {
-    throw new Error("CLERK_SECRET_KEY is missing or still a placeholder.");
+  const supabaseUrl = process.env.SUPABASE_URL?.trim();
+  const secretKey =
+    process.env.SUPABASE_SECRET_KEY?.trim() || process.env.SUPABASE_SERVICE_ROLE_KEY?.trim();
+  if (!supabaseUrl || !secretKey || secretKey.includes("REPLACE_WITH") || secretKey.includes("PASTE_YOUR")) {
+    throw new Error("SUPABASE_URL and SUPABASE_SECRET_KEY are required.");
   }
   if (!process.env.DATABASE_URL?.trim()) {
     throw new Error("DATABASE_URL is missing.");
   }
 
-  const clerkClient = createClerkClient({
-    publishableKey: process.env.CLERK_PUBLISHABLE_KEY?.trim() || undefined,
-    secretKey,
-  });
+  const supabaseAdmin = createSupabaseAdminClient(supabaseUrl, secretKey);
   const authRepo = new PrismaAuthRepository(prisma);
 
-  const result = await provisionAdminByClerkUserId(
+  const result = await provisionAdminBySupabaseUserId(
     {
-      getClerkUser: (id) => clerkClient.users.getUser(id),
-      findUserByClerkUserId: (id) =>
+      getSupabaseUser: async (id) => {
+        const { data, error } = await supabaseAdmin.auth.admin.getUserById(id);
+        if (error || !data?.user) {
+          throw new Error(`Supabase user ${id} not found: ${error?.message ?? "unknown error"}`);
+        }
+        const meta = (data.user.user_metadata ?? {}) as Record<string, unknown>;
+        return {
+          id: data.user.id,
+          email: data.user.email ?? null,
+          emailVerified: Boolean(data.user.email_confirmed_at),
+          phone: data.user.phone ?? null,
+          fullName:
+            (typeof meta.full_name === "string" && meta.full_name.trim()) ||
+            (typeof meta.name === "string" && meta.name.trim()) ||
+            null,
+        };
+      },
+      findUserBySupabaseUserId: (id) =>
         prisma.user.findUnique({
-          where: { clerkUserId: id },
-          select: { id: true, clerkUserId: true, email: true, role: true, isActive: true },
+          where: { supabaseUserId: id },
+          select: {
+            id: true,
+            supabaseUserId: true,
+            clerkUserId: true,
+            email: true,
+            role: true,
+            isActive: true,
+          },
         }),
       findUserByEmail: (email) =>
         prisma.user.findUnique({
           where: { email: email.toLowerCase() },
-          select: { id: true, clerkUserId: true, email: true, role: true, isActive: true },
+          select: {
+            id: true,
+            supabaseUserId: true,
+            clerkUserId: true,
+            email: true,
+            role: true,
+            isActive: true,
+          },
         }),
       createAdminUser: (input) => authRepo.createAdminUser(input),
       updateUserRoleAndStatus: (userId, data) =>
         prisma.user.update({
           where: { id: userId },
           data,
-          select: { id: true, clerkUserId: true, email: true, role: true, isActive: true },
+          select: {
+            id: true,
+            supabaseUserId: true,
+            clerkUserId: true,
+            email: true,
+            role: true,
+            isActive: true,
+          },
         }),
     },
     {
-      clerkUserId: args.clerkUserId,
+      supabaseUserId: args.supabaseUserId,
       promoteExisting: args.promote,
     },
   );
@@ -108,7 +144,7 @@ async function main(): Promise<void> {
         success: true,
         action: result.action,
         userId: result.userId,
-        clerkUserId: result.clerkUserId,
+        supabaseUserId: result.supabaseUserId,
         email: result.email,
         role: result.role,
         isActive: result.isActive,

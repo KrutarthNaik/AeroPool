@@ -1,6 +1,5 @@
 import fs from "node:fs";
 import path from "node:path";
-import { createClerkClient } from "@clerk/express";
 import dotenv from "dotenv";
 import { PrismaAuthRepository } from "../src/modules/auth/auth.repository.js";
 import {
@@ -8,6 +7,7 @@ import {
   seedDevelopmentTestAccounts,
   type StoredDevCredentialsFile,
 } from "../src/modules/auth/dev-accounts-seeder.js";
+import { createSupabaseAdminClient } from "../src/modules/auth/supabase-verifier.js";
 import { prisma } from "../src/shared/db/prisma.js";
 
 // Load backend-local .env first, then workspace root .env without overriding.
@@ -48,9 +48,9 @@ async function main(): Promise<void> {
       [
         "Usage: npm run dev:seed-accounts -- --confirm-dev [--rotate-passwords]",
         "",
-        "Safely seeds the 3 development Clerk test accounts and links them to verified",
-        "AeroPool profiles in the development Neon database.",
-        "Refuses to run against production environments, live Clerk keys, or prod DBs.",
+        "Safely seeds the 3 development Supabase Auth test accounts and links them to",
+        "verified AeroPool profiles in the development Neon database.",
+        "Refuses to run against production environments or prod DBs.",
         "Passwords are saved only to gitignored .dev-credentials.local.json.",
       ].join("\n"),
     );
@@ -59,57 +59,121 @@ async function main(): Promise<void> {
 
   assertSafeDevSeedingEnvironment(process.env, { confirmDev: args.confirmDev });
 
-  const clerkClient = createClerkClient({
-    publishableKey: process.env.CLERK_PUBLISHABLE_KEY!.trim(),
-    secretKey: process.env.CLERK_SECRET_KEY!.trim(),
-  });
+  const supabaseUrl = process.env.SUPABASE_URL!.trim();
+  const secretKey = (
+    process.env.SUPABASE_SECRET_KEY?.trim() || process.env.SUPABASE_SERVICE_ROLE_KEY?.trim()
+  )!;
+  const supabaseAdmin = createSupabaseAdminClient(supabaseUrl, secretKey);
   const authRepo = new PrismaAuthRepository(prisma);
   const existingCredentials = readExistingCredentials();
 
+  async function listAllSupabaseUsers() {
+    const out = [];
+    let page = 1;
+    while (page <= 10) {
+      const { data, error } = await supabaseAdmin.auth.admin.listUsers({ page, perPage: 200 });
+      if (error) throw new Error(`Failed to list Supabase users: ${error.message}`);
+      out.push(...data.users);
+      if (data.users.length < 200) break;
+      page += 1;
+    }
+    return out;
+  }
+
+  const cachedUsers = await listAllSupabaseUsers();
+
+  const mapUser = (u: (typeof cachedUsers)[number]) => {
+    const meta = (u.user_metadata ?? {}) as Record<string, unknown>;
+    return {
+      id: u.id,
+      email: u.email ?? null,
+      emailVerified: Boolean(u.email_confirmed_at),
+      phone: u.phone ?? null,
+      fullName:
+        (typeof meta.full_name === "string" && meta.full_name.trim()) ||
+        (typeof meta.name === "string" && meta.name.trim()) ||
+        null,
+    };
+  };
+
   const result = await seedDevelopmentTestAccounts(
     {
-      async findClerkUserByEmail(email) {
-        const list = await clerkClient.users.getUserList({
-          emailAddress: [email.toLowerCase()],
-          limit: 5,
-        });
-        return list.data[0] ?? null;
+      async findSupabaseUserByEmail(email) {
+        const found = cachedUsers.find((u) => u.email?.toLowerCase() === email.toLowerCase());
+        return found ? mapUser(found) : null;
       },
-      async createClerkUser(input) {
-        return clerkClient.users.createUser({
-          emailAddress: [input.email.toLowerCase()],
-          firstName: input.firstName,
-          lastName: input.lastName,
+      async createSupabaseUser(input) {
+        const { data, error } = await supabaseAdmin.auth.admin.createUser({
+          email: input.email.toLowerCase(),
           password: input.password,
-          skipPasswordChecks: false,
+          email_confirm: true,
+          user_metadata: { full_name: input.fullName },
         });
+        if (error || !data?.user) {
+          throw new Error(`Failed to create Supabase user ${input.email}: ${error?.message ?? "unknown error"}`);
+        }
+        cachedUsers.push(data.user);
+        return mapUser(data.user);
       },
-      async updateClerkUserPassword(clerkUserId, password) {
-        await clerkClient.users.updateUser(clerkUserId, { password });
+      async updateSupabaseUserPassword(supabaseUserId, password) {
+        const { error } = await supabaseAdmin.auth.admin.updateUserById(supabaseUserId, {
+          password,
+          email_confirm: true,
+        });
+        if (error) {
+          throw new Error(`Failed to update password for ${supabaseUserId}: ${error.message}`);
+        }
       },
       adminProvisioning: {
-        getClerkUser: (id) => clerkClient.users.getUser(id),
-        findUserByClerkUserId: (id) =>
+        getSupabaseUser: async (id) => {
+          const { data, error } = await supabaseAdmin.auth.admin.getUserById(id);
+          if (error || !data?.user) {
+            throw new Error(`Supabase user ${id} not found: ${error?.message ?? "unknown"}`);
+          }
+          return mapUser(data.user);
+        },
+        findUserBySupabaseUserId: (id) =>
           prisma.user.findUnique({
-            where: { clerkUserId: id },
-            select: { id: true, clerkUserId: true, email: true, role: true, isActive: true },
+            where: { supabaseUserId: id },
+            select: {
+              id: true,
+              supabaseUserId: true,
+              clerkUserId: true,
+              email: true,
+              role: true,
+              isActive: true,
+            },
           }),
         findUserByEmail: (email) =>
           prisma.user.findUnique({
             where: { email: email.toLowerCase() },
-            select: { id: true, clerkUserId: true, email: true, role: true, isActive: true },
+            select: {
+              id: true,
+              supabaseUserId: true,
+              clerkUserId: true,
+              email: true,
+              role: true,
+              isActive: true,
+            },
           }),
         createAdminUser: (input) => authRepo.createAdminUser(input),
         updateUserRoleAndStatus: (userId, data) =>
           prisma.user.update({
             where: { id: userId },
             data,
-            select: { id: true, clerkUserId: true, email: true, role: true, isActive: true },
+            select: {
+              id: true,
+              supabaseUserId: true,
+              clerkUserId: true,
+              email: true,
+              role: true,
+              isActive: true,
+            },
           }),
       },
       async upsertVerifiedPassenger(input) {
         const existing =
-          (await prisma.user.findUnique({ where: { clerkUserId: input.clerkUserId } })) ??
+          (await prisma.user.findUnique({ where: { supabaseUserId: input.supabaseUserId } })) ??
           (await prisma.user.findUnique({ where: { email: input.email.toLowerCase() } }));
 
         if (existing && existing.role !== "PASSENGER") {
@@ -122,7 +186,7 @@ async function main(): Promise<void> {
           ? await prisma.user.update({
               where: { id: existing.id },
               data: {
-                clerkUserId: input.clerkUserId,
+                supabaseUserId: input.supabaseUserId,
                 email: input.email.toLowerCase(),
                 fullName: input.fullName,
                 role: "PASSENGER",
@@ -131,7 +195,7 @@ async function main(): Promise<void> {
             })
           : await prisma.user.create({
               data: {
-                clerkUserId: input.clerkUserId,
+                supabaseUserId: input.supabaseUserId,
                 email: input.email.toLowerCase(),
                 fullName: input.fullName,
                 role: "PASSENGER",
@@ -174,7 +238,7 @@ async function main(): Promise<void> {
       },
       async upsertApprovedDriver(input) {
         const existing =
-          (await prisma.user.findUnique({ where: { clerkUserId: input.clerkUserId } })) ??
+          (await prisma.user.findUnique({ where: { supabaseUserId: input.supabaseUserId } })) ??
           (await prisma.user.findUnique({ where: { email: input.email.toLowerCase() } }));
 
         if (existing && existing.role !== "DRIVER") {
@@ -187,7 +251,7 @@ async function main(): Promise<void> {
           ? await prisma.user.update({
               where: { id: existing.id },
               data: {
-                clerkUserId: input.clerkUserId,
+                supabaseUserId: input.supabaseUserId,
                 email: input.email.toLowerCase(),
                 fullName: input.fullName,
                 role: "DRIVER",
@@ -196,7 +260,7 @@ async function main(): Promise<void> {
             })
           : await prisma.user.create({
               data: {
-                clerkUserId: input.clerkUserId,
+                supabaseUserId: input.supabaseUserId,
                 email: input.email.toLowerCase(),
                 fullName: input.fullName,
                 role: "DRIVER",
@@ -276,6 +340,7 @@ async function main(): Promise<void> {
       },
     },
     {
+      supabaseUrl,
       existingCredentials,
       rotatePasswords: args.rotatePasswords,
     },

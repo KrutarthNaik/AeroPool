@@ -14,10 +14,10 @@ import { loadEnv } from "../../config/env.js";
 import { InMemoryAuthRepository } from "../auth/auth.repository.js";
 import type { Request } from "express";
 import {
-  MockClerkIdentityResolver,
+  MockAuthIdentityResolver,
   type AuthIdentityResolver,
-  type ClerkIdentity,
-} from "../auth/clerk-verifier.js";
+  type AuthIdentity,
+} from "../auth/supabase-verifier.js";
 import { MockFlightAdapter } from "../flights/aviationstack.adapter.js";
 import { InMemoryApiUsageBudgetStore } from "../flights/usage-budget.js";
 import { InMemoryMatchingRepository } from "../matching/matching.repository.js";
@@ -76,14 +76,14 @@ class CorridorMapsAdapter extends MockMapsAdapter {
 
 class CustomTokenResolver implements AuthIdentityResolver {
   public readonly mode = "mock" as const;
-  private readonly fallback = new MockClerkIdentityResolver();
-  private readonly tokens = new Map<string, ClerkIdentity>();
+  private readonly fallback = new MockAuthIdentityResolver();
+  private readonly tokens = new Map<string, AuthIdentity>();
 
-  register(token: string, identity: ClerkIdentity) {
+  register(token: string, identity: AuthIdentity) {
     this.tokens.set(token, identity);
   }
 
-  public async resolveRequestIdentity(req: Request): Promise<ClerkIdentity | null> {
+  public async resolveRequestIdentity(req: Request): Promise<AuthIdentity | null> {
     const header = req.headers.authorization;
     if (header?.startsWith("Bearer ")) {
       const token = header.slice(7).trim();
@@ -144,14 +144,14 @@ describe("@aeropool/api driver management, compliance & automated cab allocation
 
     // Admin user
     const adminUser = await authRepo.createAdminUser({
-      clerkUserId: "user_admin_dispatch",
+      supabaseUserId: "user_admin_dispatch",
       email: "admin-dispatch@aeropool.test",
       phone: "+919899990000",
       fullName: "Dispatch Admin",
     });
     const adminToken = "tok-admin-dispatch";
     resolver.register(adminToken, {
-      clerkUserId: adminUser.clerkUserId!,
+      supabaseUserId: adminUser.supabaseUserId!,
       email: adminUser.email!,
       phone: adminUser.phone,
       fullName: adminUser.fullName,
@@ -160,7 +160,7 @@ describe("@aeropool/api driver management, compliance & automated cab allocation
 
     async function makePassenger(id: string, email: string, phone: string) {
       const user = await authRepo.createPassengerUser({
-        clerkUserId: `mock:${id}`,
+        supabaseUserId: `mock:${id}`,
         email,
         phone,
         fullName: `Dispatch Rider ${id}`,
@@ -171,7 +171,7 @@ describe("@aeropool/api driver management, compliance & automated cab allocation
       profile.verification.status = "VERIFIED";
       profile.verification.reviewedAt = new Date();
       tripsRepo.profileByUserId.set(user.id, profile.id);
-      return { token: `mock-clerk:${id}:${email}`, profileId: profile.id };
+      return { token: `mock-auth:${id}:${email}`, profileId: profile.id };
     }
 
     async function makeDriver(opts: {
@@ -237,7 +237,7 @@ describe("@aeropool/api driver management, compliance & automated cab allocation
         }
       }
       const token = clerkUserId.startsWith("mock:")
-        ? `mock-clerk:${opts.id}:${opts.email}`
+        ? `mock-auth:${opts.id}:${opts.email}`
         : `tok-${opts.id}`;
       if (!clerkUserId.startsWith("mock:")) {
         resolver.register(token, {
@@ -375,7 +375,7 @@ describe("@aeropool/api driver management, compliance & automated cab allocation
       id: "drvexp",
       email: "expired@driver.test",
       phone: "+919811110001",
-      clerkUserId: "user_drv_expired_live",
+      supabaseUserId: "user_drv_expired_live",
       status: "PENDING",
       licenseExpiryDaysOffset: -5,
     });

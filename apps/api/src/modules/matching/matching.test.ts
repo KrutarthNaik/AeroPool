@@ -13,7 +13,7 @@ import type {
 import { createApp } from "../../app.js";
 import { loadEnv } from "../../config/env.js";
 import { InMemoryAuthRepository } from "../auth/auth.repository.js";
-import { MockClerkIdentityResolver } from "../auth/clerk-verifier.js";
+import { MockAuthIdentityResolver } from "../auth/supabase-verifier.js";
 import { MockFlightAdapter } from "../flights/aviationstack.adapter.js";
 import { InMemoryApiUsageBudgetStore } from "../flights/usage-budget.js";
 import {
@@ -138,7 +138,7 @@ describe("@aeropool/api deterministic flight-aware passenger matching engine", (
 
     const app = createApp(env, {
       authRepository: authRepo,
-      identityResolver: new MockClerkIdentityResolver(),
+      identityResolver: new MockAuthIdentityResolver(),
       tripsRepository: tripsRepo,
       matchingRepository: matchingRepo,
       flightProvider,
@@ -161,7 +161,7 @@ describe("@aeropool/api deterministic flight-aware passenger matching engine", (
       verified?: boolean;
     }) {
       const user = await authRepo.createPassengerUser({
-        clerkUserId: `mock:${opts.id}`,
+        supabaseUserId: `mock:${opts.id}`,
         email: opts.email,
         phone: opts.phone,
         fullName: `Passenger ${opts.id}`,
@@ -175,7 +175,7 @@ describe("@aeropool/api deterministic flight-aware passenger matching engine", (
       }
       tripsRepo.profileByUserId.set(user.id, profile.id);
       return {
-        token: `mock-clerk:${opts.id}:${opts.email}`,
+        token: `mock-auth:${opts.id}:${opts.email}`,
         profileId: profile.id,
         userId: user.id,
       };

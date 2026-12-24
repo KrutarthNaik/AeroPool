@@ -89,26 +89,26 @@ describe("@aeropool/api configuration and health endpoint", () => {
         loadEnv({
           NODE_ENV: "test",
           AUTH_PROVIDER_MODE: "live",
-          CLERK_PUBLISHABLE_KEY: "pk_test_valid",
-          CLERK_SECRET_KEY: "sk_test_PASTE_YOUR_CLERK_SECRET_KEY_HERE",
+          SUPABASE_URL: "https://example.supabase.co",
+          SUPABASE_SECRET_KEY: "REPLACE_WITH_SUPABASE_SECRET_KEY",
         }),
-      /CLERK_SECRET_KEY/,
+      /SUPABASE_SECRET_KEY/,
     );
   });
 
-  it("auto-enables live auth mode when valid Clerk keys are present and AUTH_PROVIDER_MODE is omitted", () => {
+  it("auto-enables live auth mode when valid Supabase keys are present and AUTH_PROVIDER_MODE is omitted", () => {
     const autoLive = loadEnv({
       NODE_ENV: "development",
-      CLERK_PUBLISHABLE_KEY: "pk_test_configured_key",
-      CLERK_SECRET_KEY: "sk_test_configured_secret_value",
+      SUPABASE_URL: "https://demo.supabase.co",
+      SUPABASE_SECRET_KEY: "sb_secret_configured_value",
     });
     assert.equal(autoLive.AUTH_PROVIDER_MODE, "live");
     assert.equal(autoLive.integrations.auth, "live");
 
     const explicitMock = loadEnv({
       NODE_ENV: "test",
-      CLERK_PUBLISHABLE_KEY: "pk_test_configured_key",
-      CLERK_SECRET_KEY: "sk_test_configured_secret_value",
+      SUPABASE_URL: "https://demo.supabase.co",
+      SUPABASE_SECRET_KEY: "sb_secret_configured_value",
       AUTH_PROVIDER_MODE: "mock",
     });
     assert.equal(explicitMock.AUTH_PROVIDER_MODE, "mock");
@@ -244,8 +244,8 @@ describe("@aeropool/api configuration and health endpoint", () => {
         loadEnv({
           NODE_ENV: "production",
           DATABASE_URL: "postgresql://user:pass@db.example.com:5432/aeropool?sslmode=require",
-          CLERK_PUBLISHABLE_KEY: "pk_live_valid",
-          CLERK_SECRET_KEY: "sk_live_valid",
+          SUPABASE_URL: "https://demo.supabase.co",
+          SUPABASE_SECRET_KEY: "sb_secret_live_valid",
           CORS_ORIGIN: "http://localhost:3000",
         }),
       /localhost/,

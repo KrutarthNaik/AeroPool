@@ -24,11 +24,11 @@ services:
         sync: false
       - key: DIRECT_URL
         sync: false
-      - key: CLERK_PUBLISHABLE_KEY
+      - key: SUPABASE_URL
         sync: false
-      - key: CLERK_SECRET_KEY
+      - key: SUPABASE_PUBLISHABLE_KEY
         sync: false
-      - key: CLERK_JWT_KEY
+      - key: SUPABASE_SECRET_KEY
         sync: false
       - key: ADMIN_PROVISIONING_SECRET
         sync: false

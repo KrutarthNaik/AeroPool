@@ -9,7 +9,7 @@ import {
   type SafetySosAlertDto,
   type TripShareLinkDto,
 } from "@aeropool/shared";
-import { useAuth } from "@clerk/nextjs";
+import { useSupabaseAuth } from "@/components/auth/supabase-auth-provider";
 import {
   AlertTriangle,
   Bell,
@@ -40,7 +40,7 @@ export function LiveRideSafetyPanel({
   bookingStatus: string;
   onStatusEvent?: () => void;
 }) {
-  const { getToken, userId } = useAuth();
+  const { getToken, userId } = useSupabaseAuth();
   const [tracking, setTracking] = useState<LiveRideTrackingDto | null>(null);
   const [connectionState, setConnectionState] = useState<
     "connecting" | "connected" | "reconnecting" | "disconnected"

@@ -21,6 +21,7 @@ import { AppError } from "../../shared/errors/app-error.js";
 
 export interface StoredUserRecord {
   id: string;
+  supabaseUserId: string | null;
   clerkUserId: string | null;
   firebaseUid: string | null;
   phone: string | null;
@@ -33,7 +34,7 @@ export interface StoredUserRecord {
 }
 
 export interface CreatePassengerInput {
-  clerkUserId: string;
+  supabaseUserId: string;
   phone?: string;
   fullName: string;
   email?: string;
@@ -45,7 +46,7 @@ export interface CreatePassengerInput {
 }
 
 export interface CreateDriverInput {
-  clerkUserId: string;
+  supabaseUserId: string;
   phone?: string;
   fullName: string;
   email?: string;
@@ -60,7 +61,7 @@ export interface CreateDriverInput {
 }
 
 export interface CreateAdminInput {
-  clerkUserId: string;
+  supabaseUserId: string;
   phone?: string;
   fullName: string;
   email?: string;
@@ -119,10 +120,10 @@ export interface ReviewVerificationInput {
 }
 
 export interface AuthRepository {
-  findUserByClerkUserId(clerkUserId: string): Promise<AuthUserDto | null>;
+  findUserBySupabaseUserId(supabaseUserId: string): Promise<AuthUserDto | null>;
   findUserByEmail(email: string): Promise<AuthUserDto | null>;
   findUserByPhone(phone: string): Promise<AuthUserDto | null>;
-  linkClerkUserId(userId: string, clerkUserId: string): Promise<AuthUserDto>;
+  linkSupabaseUserId(userId: string, supabaseUserId: string): Promise<AuthUserDto>;
   createPassengerUser(input: CreatePassengerInput): Promise<AuthUserDto>;
   createDriverUser(input: CreateDriverInput): Promise<AuthUserDto>;
   createAdminUser(input: CreateAdminInput): Promise<AuthUserDto>;
@@ -143,20 +144,31 @@ export interface AuthRepository {
   ): Promise<VerificationStatus>;
 }
 
-function isMockIdentity(clerkUserId: string | null, firebaseUid: string | null): boolean {
+function isMockIdentity(
+  supabaseUserId: string | null | undefined,
+  clerkUserId: string | null | undefined,
+  firebaseUid: string | null | undefined,
+): boolean {
+  if (supabaseUserId) {
+    return supabaseUserId.startsWith("mock:");
+  }
   return Boolean(
     clerkUserId?.startsWith("mock:") || firebaseUid?.startsWith("mock:"),
   );
 }
 
 function assertVerificationReviewAllowed(
-  clerkUserId: string | null,
-  firebaseUid: string | null,
+  supabaseUserId: string | null | undefined,
+  clerkUserId: string | null | undefined,
+  firebaseUid: string | null | undefined,
   requestedStatus: "VERIFIED" | "REJECTED",
 ): void {
-  if (requestedStatus === "VERIFIED" && isMockIdentity(clerkUserId, firebaseUid)) {
+  if (
+    requestedStatus === "VERIFIED" &&
+    isMockIdentity(supabaseUserId, clerkUserId, firebaseUid)
+  ) {
     throw new AppError(
-      "Mock identities cannot be marked as verified. Live Clerk authentication and human document review are required.",
+      "Mock identities cannot be marked as verified. Live Supabase authentication and human document review are required.",
       400,
       "MOCK_IDENTITY_CANNOT_BE_VERIFIED",
     );
@@ -170,6 +182,7 @@ function emptyCounts(): Record<VerificationStatus, number> {
 function toAuthUserDto(
   user: {
     id: string;
+    supabaseUserId: string | null;
     clerkUserId: string | null;
     firebaseUid: string | null;
     phone: string | null;
@@ -182,6 +195,7 @@ function toAuthUserDto(
 ): AuthUserDto {
   return {
     id: user.id,
+    supabaseUserId: user.supabaseUserId,
     clerkUserId: user.clerkUserId,
     firebaseUid: user.firebaseUid,
     phone: user.phone,
@@ -189,7 +203,7 @@ function toAuthUserDto(
     fullName: user.fullName,
     role: user.role as AccountRole,
     isActive: user.isActive,
-    isMockIdentity: isMockIdentity(user.clerkUserId, user.firebaseUid),
+    isMockIdentity: isMockIdentity(user.supabaseUserId, user.clerkUserId, user.firebaseUid),
     verificationStatus,
   };
 }
@@ -217,9 +231,9 @@ export class PrismaAuthRepository implements AuthRepository {
     return toAuthUserDto(user, verificationStatus);
   }
 
-  public async findUserByClerkUserId(clerkUserId: string): Promise<AuthUserDto | null> {
+  public async findUserBySupabaseUserId(supabaseUserId: string): Promise<AuthUserDto | null> {
     const user = await this.prisma.user.findUnique({
-      where: { clerkUserId },
+      where: { supabaseUserId },
       select: { id: true },
     });
     return user ? this.mapUserWithStatus(user.id) : null;
@@ -241,10 +255,10 @@ export class PrismaAuthRepository implements AuthRepository {
     return user ? this.mapUserWithStatus(user.id) : null;
   }
 
-  public async linkClerkUserId(userId: string, clerkUserId: string): Promise<AuthUserDto> {
+  public async linkSupabaseUserId(userId: string, supabaseUserId: string): Promise<AuthUserDto> {
     await this.prisma.user.update({
       where: { id: userId },
-      data: { clerkUserId },
+      data: { supabaseUserId },
     });
     const dto = await this.mapUserWithStatus(userId);
     if (!dto) throw new AppError("Failed to load linked user.", 500, "INTERNAL_ERROR");
@@ -254,7 +268,7 @@ export class PrismaAuthRepository implements AuthRepository {
   public async createPassengerUser(input: CreatePassengerInput): Promise<AuthUserDto> {
     const created = await this.prisma.user.create({
       data: {
-        clerkUserId: input.clerkUserId,
+        supabaseUserId: input.supabaseUserId,
         phone: input.phone || null,
         email: input.email ? input.email.toLowerCase() : null,
         fullName: input.fullName,
@@ -284,7 +298,7 @@ export class PrismaAuthRepository implements AuthRepository {
   public async createDriverUser(input: CreateDriverInput): Promise<AuthUserDto> {
     const created = await this.prisma.user.create({
       data: {
-        clerkUserId: input.clerkUserId,
+        supabaseUserId: input.supabaseUserId,
         phone: input.phone || null,
         email: input.email ? input.email.toLowerCase() : null,
         fullName: input.fullName,
@@ -317,7 +331,7 @@ export class PrismaAuthRepository implements AuthRepository {
   public async createAdminUser(input: CreateAdminInput): Promise<AuthUserDto> {
     const created = await this.prisma.user.create({
       data: {
-        clerkUserId: input.clerkUserId,
+        supabaseUserId: input.supabaseUserId,
         phone: input.phone || null,
         email: input.email ? input.email.toLowerCase() : null,
         fullName: input.fullName,
@@ -499,7 +513,7 @@ export class PrismaAuthRepository implements AuthRepository {
         fullName: row.user.fullName,
         phone: row.user.phone,
         email: row.user.email,
-        isMockIdentity: isMockIdentity(row.user.clerkUserId, row.user.firebaseUid),
+        isMockIdentity: isMockIdentity(row.user.supabaseUserId, row.user.clerkUserId, row.user.firebaseUid),
         status,
         submittedAt: v.submittedAt.toISOString(),
         reviewedAt: v.reviewedAt ? v.reviewedAt.toISOString() : null,
@@ -521,7 +535,7 @@ export class PrismaAuthRepository implements AuthRepository {
         fullName: row.user.fullName,
         phone: row.user.phone,
         email: row.user.email,
-        isMockIdentity: isMockIdentity(row.user.clerkUserId, row.user.firebaseUid),
+        isMockIdentity: isMockIdentity(row.user.supabaseUserId, row.user.clerkUserId, row.user.firebaseUid),
         status,
         submittedAt: v.submittedAt.toISOString(),
         reviewedAt: v.reviewedAt ? v.reviewedAt.toISOString() : null,
@@ -554,6 +568,7 @@ export class PrismaAuthRepository implements AuthRepository {
     }
 
     assertVerificationReviewAllowed(
+      profile.user.supabaseUserId,
       profile.user.clerkUserId,
       profile.user.firebaseUid,
       input.status,
@@ -586,6 +601,7 @@ export class PrismaAuthRepository implements AuthRepository {
     }
 
     assertVerificationReviewAllowed(
+      profile.user.supabaseUserId,
       profile.user.clerkUserId,
       profile.user.firebaseUid,
       input.status,
@@ -674,8 +690,8 @@ export class InMemoryAuthRepository implements AuthRepository {
     return toAuthUserDto(user, verificationStatus);
   }
 
-  public async findUserByClerkUserId(clerkUserId: string): Promise<AuthUserDto | null> {
-    const found = [...this.users.values()].find((u) => u.clerkUserId === clerkUserId);
+  public async findUserBySupabaseUserId(supabaseUserId: string): Promise<AuthUserDto | null> {
+    const found = [...this.users.values()].find((u) => u.supabaseUserId === supabaseUserId);
     return found ? this.mapUser(found) : null;
   }
 
@@ -690,10 +706,10 @@ export class InMemoryAuthRepository implements AuthRepository {
     return found ? this.mapUser(found) : null;
   }
 
-  public async linkClerkUserId(userId: string, clerkUserId: string): Promise<AuthUserDto> {
+  public async linkSupabaseUserId(userId: string, supabaseUserId: string): Promise<AuthUserDto> {
     const user = this.users.get(userId);
     if (!user) throw new AppError("User not found.", 404, "NOT_FOUND");
-    user.clerkUserId = clerkUserId;
+    user.supabaseUserId = supabaseUserId;
     user.updatedAt = new Date();
     return this.mapUser(user);
   }
@@ -702,7 +718,8 @@ export class InMemoryAuthRepository implements AuthRepository {
     const now = new Date();
     const user: StoredUserRecord = {
       id: crypto.randomUUID(),
-      clerkUserId: input.clerkUserId,
+      supabaseUserId: input.supabaseUserId,
+      clerkUserId: null,
       firebaseUid: null,
       phone: input.phone || null,
       email: input.email ? input.email.toLowerCase() : null,
@@ -746,7 +763,8 @@ export class InMemoryAuthRepository implements AuthRepository {
     const now = new Date();
     const user: StoredUserRecord = {
       id: crypto.randomUUID(),
-      clerkUserId: input.clerkUserId,
+      supabaseUserId: input.supabaseUserId,
+      clerkUserId: null,
       firebaseUid: null,
       phone: input.phone || null,
       email: input.email ? input.email.toLowerCase() : null,
@@ -795,7 +813,8 @@ export class InMemoryAuthRepository implements AuthRepository {
     const now = new Date();
     const user: StoredUserRecord = {
       id: crypto.randomUUID(),
-      clerkUserId: input.clerkUserId,
+      supabaseUserId: input.supabaseUserId,
+      clerkUserId: null,
       firebaseUid: null,
       phone: input.phone || null,
       email: input.email ? input.email.toLowerCase() : null,
@@ -930,7 +949,7 @@ export class InMemoryAuthRepository implements AuthRepository {
         fullName: u.fullName,
         phone: u.phone,
         email: u.email,
-        isMockIdentity: isMockIdentity(u.clerkUserId, u.firebaseUid),
+        isMockIdentity: isMockIdentity(u.supabaseUserId, u.clerkUserId, u.firebaseUid),
         status: p.verification.status,
         submittedAt: p.verification.submittedAt.toISOString(),
         reviewedAt: p.verification.reviewedAt ? p.verification.reviewedAt.toISOString() : null,
@@ -951,7 +970,7 @@ export class InMemoryAuthRepository implements AuthRepository {
         fullName: u.fullName,
         phone: u.phone,
         email: u.email,
-        isMockIdentity: isMockIdentity(u.clerkUserId, u.firebaseUid),
+        isMockIdentity: isMockIdentity(u.supabaseUserId, u.clerkUserId, u.firebaseUid),
         status: d.verification.status,
         submittedAt: d.verification.submittedAt.toISOString(),
         reviewedAt: d.verification.reviewedAt ? d.verification.reviewedAt.toISOString() : null,
@@ -981,7 +1000,7 @@ export class InMemoryAuthRepository implements AuthRepository {
       throw new AppError("Passenger verification record not found.", 404, "NOT_FOUND");
     }
 
-    assertVerificationReviewAllowed(user.clerkUserId, user.firebaseUid, input.status);
+    assertVerificationReviewAllowed(user.supabaseUserId, user.clerkUserId, user.firebaseUid, input.status);
 
     profile.verification.status = input.status;
     profile.verification.rejectionReason =
@@ -1002,7 +1021,7 @@ export class InMemoryAuthRepository implements AuthRepository {
       throw new AppError("Driver verification record not found.", 404, "NOT_FOUND");
     }
 
-    assertVerificationReviewAllowed(user.clerkUserId, user.firebaseUid, input.status);
+    assertVerificationReviewAllowed(user.supabaseUserId, user.clerkUserId, user.firebaseUid, input.status);
     assertDriverDocsNotExpired(profile.verification, input.status);
 
     profile.verification.status = input.status;

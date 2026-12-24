@@ -1,8 +1,8 @@
-import { SignIn } from "@clerk/nextjs";
 import { CheckCircle2, PlaneLanding, ShieldCheck } from "lucide-react";
 import Link from "next/link";
 import { Suspense } from "react";
 import { AccountSwitchButton } from "@/components/auth/account-switch-button";
+import { SignInForm } from "@/components/auth/sign-in-form";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { getDashboardPathForRole, sanitizeInternalRedirect } from "@/lib/route-guard";
@@ -13,9 +13,11 @@ export const dynamic = "force-dynamic";
 async function SignInCardContent({
   safeNext,
   postAuthUrl,
+  initialError,
 }: {
   safeNext: string;
   postAuthUrl: string;
+  initialError?: string;
 }) {
   const session = await getServerSession();
 
@@ -32,16 +34,16 @@ async function SignInCardContent({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <CardTitle>Active Session Detected</CardTitle>
             <Badge variant={activeRole ? "sky" : "warning"}>
-              {activeRole ?? "ONBOARDING PENDING"}
+              {activeRole ?? (session.needsAccountRelink ? "RELINK REQUIRED" : "ONBOARDING PENDING")}
             </Badge>
           </div>
           <CardDescription>
             You are already signed in as{" "}
             <strong className="text-[#0B1426]">
-              {session.user?.email ?? session.user?.phone ?? "your active Clerk account"}
+              {session.user?.email ?? session.authEmail ?? "your active Supabase account"}
             </strong>
-            . To log in to a Driver or Administrator account, sign out first so your current
-            session is not reused.
+            . To log in to a different Passenger, Driver, or Administrator account, sign out first
+            so your current session is not reused.
           </CardDescription>
         </CardHeader>
         <CardContent className="flex flex-col gap-2.5">
@@ -49,7 +51,11 @@ async function SignInCardContent({
             href={dashboardHref}
             className="inline-flex min-h-[42px] items-center justify-center rounded-lg bg-[#0B1426] px-4 text-sm font-semibold text-white hover:bg-[#14233F]"
           >
-            {activeRole ? `Continue to ${activeRole} Dashboard` : "Complete Onboarding"}
+            {activeRole
+              ? `Continue to ${activeRole} Dashboard`
+              : session.needsAccountRelink
+                ? "Relink Existing Account"
+                : "Complete Onboarding"}
           </Link>
           <AccountSwitchButton
             redirectUrl={switchTarget}
@@ -69,13 +75,13 @@ async function SignInCardContent({
     );
   }
 
-  return <SignIn forceRedirectUrl={postAuthUrl} fallbackRedirectUrl={postAuthUrl} />;
+  return <SignInForm postAuthUrl={postAuthUrl} safeNext={safeNext} initialError={initialError} />;
 }
 
 export default async function SignInPage({
   searchParams,
 }: {
-  searchParams: Promise<{ next?: string; redirect_url?: string }>;
+  searchParams: Promise<{ next?: string; redirect_url?: string; error?: string }>;
 }) {
   const params = await searchParams;
   const safeNext = sanitizeInternalRedirect(params.next ?? params.redirect_url, "");
@@ -102,7 +108,7 @@ export default async function SignInPage({
         <ul className="mt-8 space-y-3 text-xs text-slate-200">
           <li className="flex items-center gap-2">
             <CheckCircle2 className="h-4 w-4 text-[#00BFA6]" aria-hidden="true" />
-            Server-side Clerk authentication with role-based access
+            Server-verified Supabase Auth with PostgreSQL role-based access
           </li>
           <li className="flex items-center gap-2">
             <ShieldCheck className="h-4 w-4 text-[#38BDF8]" aria-hidden="true" />
@@ -112,7 +118,11 @@ export default async function SignInPage({
       </section>
       <div className="flex justify-center">
         <Suspense fallback={<p className="text-sm text-muted-foreground">Loading sign-in...</p>}>
-          <SignInCardContent safeNext={safeNext} postAuthUrl={postAuthUrl} />
+          <SignInCardContent
+            safeNext={safeNext}
+            postAuthUrl={postAuthUrl}
+            initialError={params.error}
+          />
         </Suspense>
       </div>
     </main>

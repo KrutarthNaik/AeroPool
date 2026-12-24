@@ -15,7 +15,7 @@ import {
   type RouteEstimateDto,
   type VerificationStatus,
 } from "@aeropool/shared";
-import { useAuth } from "@clerk/nextjs";
+import { useSupabaseAuth } from "@/components/auth/supabase-auth-provider";
 import { Clock, MapPin, PlaneLanding, RefreshCw, Route, Trash2, Users } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { PassengerBookingsPanel } from "@/components/dashboards/passenger-bookings-panel";
@@ -74,7 +74,7 @@ export function PassengerTripsManager({
     seats?: string;
   };
 }) {
-  const { getToken } = useAuth();
+  const { getToken } = useSupabaseAuth();
   const [trips, setTrips] = useState<PassengerTripDto[]>(initialTrips);
   const [matchGroups, setMatchGroups] = useState<MatchGroupDto[]>(initialMatchGroups);
   const [bookings, setBookings] = useState<RideBookingDto[]>(initialBookings);

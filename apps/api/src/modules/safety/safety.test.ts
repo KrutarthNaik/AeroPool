@@ -18,10 +18,10 @@ import { loadEnv } from "../../config/env.js";
 import { createSocketServer, RealtimeHub, type SocketServerDeps } from "../../realtime/socket.js";
 import { InMemoryAuthRepository } from "../auth/auth.repository.js";
 import {
-  MockClerkIdentityResolver,
+  MockAuthIdentityResolver,
   type AuthIdentityResolver,
-  type ClerkIdentity,
-} from "../auth/clerk-verifier.js";
+  type AuthIdentity,
+} from "../auth/supabase-verifier.js";
 import { InMemoryDriverDispatchRepository } from "../driver/dispatch.repository.js";
 import { MockFlightAdapter } from "../flights/aviationstack.adapter.js";
 import { InMemoryApiUsageBudgetStore } from "../flights/usage-budget.js";
@@ -84,14 +84,14 @@ class CorridorMapsAdapter extends MockMapsAdapter {
 
 class CustomTokenResolver implements AuthIdentityResolver {
   public readonly mode = "mock" as const;
-  private readonly fallback = new MockClerkIdentityResolver();
-  private readonly tokens = new Map<string, ClerkIdentity>();
+  private readonly fallback = new MockAuthIdentityResolver();
+  private readonly tokens = new Map<string, AuthIdentity>();
 
-  register(token: string, identity: ClerkIdentity) {
+  register(token: string, identity: AuthIdentity) {
     this.tokens.set(token, identity);
   }
 
-  public async resolveRequestIdentity(req: Request): Promise<ClerkIdentity | null> {
+  public async resolveRequestIdentity(req: Request): Promise<AuthIdentity | null> {
     const header = req.headers.authorization;
     if (header?.startsWith("Bearer ")) {
       const token = header.slice(7).trim();
@@ -173,14 +173,14 @@ describe("@aeropool/api live ride tracking, passenger safety, Socket.IO & women-
     const wsUrl = `http://127.0.0.1:${port}`;
 
     const admin = await authRepo.createAdminUser({
-      clerkUserId: "user_admin_safety",
+      supabaseUserId: "user_admin_safety",
       email: "admin-safety@aeropool.test",
       phone: "+919899998888",
       fullName: "Safety Admin",
     });
     const adminToken = "tok-admin-safety";
     resolver.register(adminToken, {
-      clerkUserId: admin.clerkUserId!,
+      supabaseUserId: admin.supabaseUserId!,
       email: admin.email!,
       phone: admin.phone,
       fullName: admin.fullName,
@@ -191,7 +191,7 @@ describe("@aeropool/api live ride tracking, passenger safety, Socket.IO & women-
       const email = `${id}@safe.test`;
       const phone = `+9194${Math.floor(10000000 + Math.random() * 89999999)}`;
       const u = await authRepo.createPassengerUser({
-        clerkUserId: `mock:${id}`,
+        supabaseUserId: `mock:${id}`,
         email,
         phone,
         fullName: `Asha ${id}`,
@@ -202,14 +202,14 @@ describe("@aeropool/api live ride tracking, passenger safety, Socket.IO & women-
       prof.verification.status = "VERIFIED";
       prof.verification.reviewedAt = new Date();
       tripsRepo.profileByUserId.set(u.id, prof.id);
-      return { userId: u.id, profileId: prof.id, token: `mock-clerk:${id}:${email}` };
+      return { userId: u.id, profileId: prof.id, token: `mock-auth:${id}:${email}` };
     }
 
     async function makeDriver(id: string) {
       const email = `${id}@drv.test`;
       const phone = `+9193${Math.floor(10000000 + Math.random() * 89999999)}`;
       const u = await authRepo.createDriverUser({
-        clerkUserId: `mock:${id}`,
+        supabaseUserId: `mock:${id}`,
         email,
         phone,
         fullName: `Rohan ${id}`,
@@ -227,7 +227,7 @@ describe("@aeropool/api live ride tracking, passenger safety, Socket.IO & women-
       prof.availabilityStatus = "ONLINE";
       prof.currentLatitude = 19.097;
       prof.currentLongitude = 72.874;
-      return { userId: u.id, profileId: prof.id, token: `mock-clerk:${id}:${email}` };
+      return { userId: u.id, profileId: prof.id, token: `mock-auth:${id}:${email}` };
     }
 
     async function makeTrip(profileId: string, womenOnly = false, lat = 19.06, lng = 72.83) {

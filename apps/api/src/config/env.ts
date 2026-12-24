@@ -35,9 +35,11 @@ const EnvSchema = z.object({
   PAYMENT_PROVIDER_MODE: z.enum(["mock", "sandbox", "live"]).default("mock"),
   NOTIFICATIONS_PROVIDER_MODE: z.enum(["mock", "live"]).optional(),
 
-  CLERK_PUBLISHABLE_KEY: z.string().optional(),
-  CLERK_SECRET_KEY: z.string().optional(),
-  CLERK_JWT_KEY: z.string().optional(),
+  SUPABASE_URL: z.string().optional(),
+  SUPABASE_PUBLISHABLE_KEY: z.string().optional(),
+  SUPABASE_ANON_KEY: z.string().optional(),
+  SUPABASE_SECRET_KEY: z.string().optional(),
+  SUPABASE_SERVICE_ROLE_KEY: z.string().optional(),
 
   // OneSignal or Firebase FCM Push Notifications
   ONESIGNAL_APP_ID: z.string().optional(),
@@ -142,6 +144,9 @@ export type AppEnv = Omit<
 > & {
   AUTH_PROVIDER_MODE: "mock" | "live";
   NOTIFICATIONS_PROVIDER_MODE: "mock" | "live";
+  supabaseUrl: string;
+  supabasePublishableKey: string;
+  supabaseSecretKey: string;
   corsOrigins: string[];
   provisionedAdminEmails: string[];
   provisionedAdminPhones: string[];
@@ -182,13 +187,25 @@ function assertRequiredKeys(
 export function loadEnv(source: Record<string, string | undefined> = process.env): AppEnv {
   const parsed = EnvSchema.parse(source);
 
-  const hasLiveClerkKeys =
-    !isPlaceholderSecret(source.CLERK_PUBLISHABLE_KEY) &&
-    !isPlaceholderSecret(source.CLERK_SECRET_KEY);
+  const supabaseUrl = !isPlaceholderSecret(source.SUPABASE_URL)
+    ? source.SUPABASE_URL!.trim()
+    : "";
+  const supabasePublishableKey = !isPlaceholderSecret(source.SUPABASE_PUBLISHABLE_KEY)
+    ? source.SUPABASE_PUBLISHABLE_KEY!.trim()
+    : !isPlaceholderSecret(source.SUPABASE_ANON_KEY)
+      ? source.SUPABASE_ANON_KEY!.trim()
+      : "";
+  const supabaseSecretKey = !isPlaceholderSecret(source.SUPABASE_SECRET_KEY)
+    ? source.SUPABASE_SECRET_KEY!.trim()
+    : !isPlaceholderSecret(source.SUPABASE_SERVICE_ROLE_KEY)
+      ? source.SUPABASE_SERVICE_ROLE_KEY!.trim()
+      : "";
+
+  const hasLiveSupabaseKeys = Boolean(supabaseUrl && supabaseSecretKey);
 
   const authProviderMode: "mock" | "live" =
     parsed.AUTH_PROVIDER_MODE ??
-    (parsed.NODE_ENV === "production" || hasLiveClerkKeys ? "live" : "mock");
+    (parsed.NODE_ENV === "production" || hasLiveSupabaseKeys ? "live" : "mock");
 
   if (parsed.NODE_ENV === "production" && authProviderMode === "mock") {
     throw new Error(
@@ -243,10 +260,29 @@ export function loadEnv(source: Record<string, string | undefined> = process.env
     );
   }
 
-  assertRequiredKeys(source, "AUTH_PROVIDER_MODE", authProviderMode, [
-    "CLERK_PUBLISHABLE_KEY",
-    "CLERK_SECRET_KEY",
-  ]);
+  if (authProviderMode === "live") {
+    const missing: string[] = [];
+    if (!supabaseUrl) missing.push("SUPABASE_URL");
+    if (!supabaseSecretKey) missing.push("SUPABASE_SECRET_KEY");
+    if (missing.length > 0) {
+      throw new Error(
+        `Invalid configuration: AUTH_PROVIDER_MODE is set to "live" but missing or placeholder environment variables: ${missing.join(", ")}`,
+      );
+    }
+    try {
+      const parsedSupaUrl = new URL(supabaseUrl);
+      if (parsedSupaUrl.protocol !== "https:" && parsed.NODE_ENV === "production") {
+        throw new Error(
+          "Invalid configuration: SUPABASE_URL must use HTTPS when NODE_ENV=production.",
+        );
+      }
+    } catch (err) {
+      if (err instanceof Error && err.message.startsWith("Invalid configuration:")) {
+        throw err;
+      }
+      throw new Error("Invalid configuration: SUPABASE_URL must be a valid URL.");
+    }
+  }
 
   const hasOneSignalKeys =
     !isPlaceholderSecret(source.ONESIGNAL_APP_ID) &&
@@ -397,6 +433,9 @@ export function loadEnv(source: Record<string, string | undefined> = process.env
     API_PORT: effectivePort,
     AUTH_PROVIDER_MODE: authProviderMode,
     NOTIFICATIONS_PROVIDER_MODE: notificationsProviderMode,
+    supabaseUrl,
+    supabasePublishableKey,
+    supabaseSecretKey,
     corsOrigins,
     provisionedAdminEmails,
     provisionedAdminPhones,

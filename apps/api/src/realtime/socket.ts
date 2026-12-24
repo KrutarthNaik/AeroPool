@@ -9,7 +9,7 @@ import {
 import type { Request } from "express";
 import { Server as SocketIOServer } from "socket.io";
 import type { AuthRepository } from "../modules/auth/auth.repository.js";
-import type { AuthIdentityResolver } from "../modules/auth/clerk-verifier.js";
+import type { AuthIdentityResolver } from "../modules/auth/supabase-verifier.js";
 
 export interface SocketSafetyBridge {
   getLiveTrackingSnapshot(user: AuthUserDto, bookingId: string): Promise<LiveRideTrackingDto>;
@@ -73,7 +73,7 @@ export class RealtimeHub {
             next(new Error("UNAUTHORIZED"));
             return;
           }
-          const user = await deps.authRepository.findUserByClerkUserId(identity.clerkUserId);
+          const user = await deps.authRepository.findUserBySupabaseUserId(identity.supabaseUserId);
           if (!user || !user.isActive) {
             next(new Error("UNAUTHORIZED"));
             return;

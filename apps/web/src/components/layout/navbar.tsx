@@ -1,4 +1,3 @@
-import { Show, SignInButton, SignUpButton, UserButton } from "@clerk/nextjs";
 import { Plane } from "lucide-react";
 import Link from "next/link";
 import { Suspense } from "react";
@@ -13,63 +12,67 @@ async function NavbarAuthControls() {
 
   return (
     <nav aria-label="Primary navigation" className="flex flex-wrap items-center gap-2 text-sm">
-      <Show when="signed-out">
-        <SignInButton mode="modal" forceRedirectUrl="/auth/redirect">
-          <button
-            type="button"
-            className="min-h-[38px] rounded-lg px-3.5 py-1.5 font-medium text-slate-200 transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#38BDF8]"
+      {!session.isSignedIn ? (
+        <>
+          <Link
+            href="/sign-in"
+            className="inline-flex min-h-[38px] items-center rounded-lg px-3.5 py-1.5 font-medium text-slate-200 transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#38BDF8]"
           >
             Sign In
-          </button>
-        </SignInButton>
-        <SignUpButton mode="modal" forceRedirectUrl="/auth/redirect">
-          <button
-            type="button"
-            className="min-h-[38px] rounded-lg bg-[#00BFA6] px-4 py-1.5 font-semibold text-[#0B1426] shadow-sm transition-colors hover:bg-[#00A892] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#38BDF8]"
+          </Link>
+          <Link
+            href="/sign-up"
+            className="inline-flex min-h-[38px] items-center rounded-lg bg-[#00BFA6] px-4 py-1.5 font-semibold text-[#0B1426] shadow-sm transition-colors hover:bg-[#00A892] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#38BDF8]"
           >
             Get Started
-          </button>
-        </SignUpButton>
-      </Show>
-
-      <Show when="signed-in">
-        {user ? (
-          <>
-            <Link
-              href={getDashboardPathForRole(user.role)}
-              className="min-h-[38px] inline-flex items-center rounded-lg px-3.5 py-1.5 font-medium text-slate-100 transition-colors hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#38BDF8]"
-            >
-              Dashboard
-            </Link>
-            <span className="hidden rounded-full border border-[#38BDF8]/35 bg-[#38BDF8]/15 px-2.5 py-0.5 text-[11px] font-semibold tracking-wide text-[#38BDF8] sm:inline-flex">
-              {user.role}
-            </span>
-            {user.email && (
-              <span
-                className="hidden max-w-[180px] truncate text-xs text-slate-300 md:inline"
-                title={user.email}
-              >
-                {user.email}
-              </span>
-            )}
-          </>
-        ) : (
-          <Link
-            href="/register"
-            className="min-h-[38px] inline-flex items-center rounded-lg bg-[#00BFA6] px-4 py-1.5 font-semibold text-[#0B1426] transition-colors hover:bg-[#00A892] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#38BDF8]"
-          >
-            Complete Profile
           </Link>
-        )}
-        <AccountSwitchButton
-          redirectUrl="/sign-in"
-          label="Switch Account"
-          variant="ghost"
-          size="sm"
-          className="text-slate-200 hover:bg-white/10 hover:text-white"
-        />
-        <UserButton />
-      </Show>
+        </>
+      ) : (
+        <>
+          {user ? (
+            <>
+              <Link
+                href={getDashboardPathForRole(user.role)}
+                className="inline-flex min-h-[38px] items-center rounded-lg px-3.5 py-1.5 font-medium text-slate-100 transition-colors hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#38BDF8]"
+              >
+                Dashboard
+              </Link>
+              <span className="hidden rounded-full border border-[#38BDF8]/35 bg-[#38BDF8]/15 px-2.5 py-0.5 text-[11px] font-semibold tracking-wide text-[#38BDF8] sm:inline-flex">
+                {user.role}
+              </span>
+              {(user.email ?? session.authEmail) && (
+                <span
+                  className="hidden max-w-[180px] truncate text-xs text-slate-300 md:inline"
+                  title={user.email ?? session.authEmail ?? undefined}
+                >
+                  {user.email ?? session.authEmail}
+                </span>
+              )}
+            </>
+          ) : (
+            <Link
+              href="/register"
+              className="inline-flex min-h-[38px] items-center rounded-lg bg-[#00BFA6] px-4 py-1.5 font-semibold text-[#0B1426] transition-colors hover:bg-[#00A892] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#38BDF8]"
+            >
+              {session.needsAccountRelink ? "Relink Account" : "Complete Profile"}
+            </Link>
+          )}
+          <AccountSwitchButton
+            redirectUrl="/sign-in"
+            label="Switch Account"
+            variant="ghost"
+            size="sm"
+            className="text-slate-200 hover:bg-white/10 hover:text-white"
+          />
+          <AccountSwitchButton
+            redirectUrl="/"
+            label="Sign Out"
+            variant="ghost"
+            size="sm"
+            className="text-slate-300 hover:bg-white/10 hover:text-white"
+          />
+        </>
+      )}
     </nav>
   );
 }

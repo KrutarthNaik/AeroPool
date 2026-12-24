@@ -1,22 +1,22 @@
-import type { AccountRole, AuthUserDto } from "@aeropool/shared";
+import type { AccountRole, AuthUserDto, RelinkCandidateDto } from "@aeropool/shared";
 import type { NextFunction, Request, Response } from "express";
 import type { AuthRepository } from "../../modules/auth/auth.repository.js";
 import type {
+  AuthIdentity,
   AuthIdentityResolver,
-  ClerkIdentity,
-} from "../../modules/auth/clerk-verifier.js";
+} from "../../modules/auth/supabase-verifier.js";
 import { AppError } from "../errors/app-error.js";
 
 export interface AuthenticatedContext {
   user: AuthUserDto;
-  clerkIdentity: ClerkIdentity;
+  authIdentity: AuthIdentity;
 }
 
 declare global {
   // eslint-disable-next-line @typescript-eslint/no-namespace
   namespace Express {
     interface Request {
-      clerkIdentity?: ClerkIdentity;
+      authIdentity?: AuthIdentity;
       aeroAuth?: AuthenticatedContext;
     }
   }
@@ -25,7 +25,10 @@ declare global {
 export function isDevelopmentTestAccountEmail(email: string | null | undefined): boolean {
   const normalized = email?.trim().toLowerCase();
   if (!normalized) return false;
-  return normalized.endsWith("+clerk_test@example.com") || normalized.endsWith("@aeropool.local");
+  return (
+    normalized.endsWith("@example.com") ||
+    normalized.endsWith("@aeropool.local")
+  );
 }
 
 function assertTestAccountAllowedInEnv(email: string | null | undefined): void {
@@ -38,32 +41,55 @@ function assertTestAccountAllowedInEnv(email: string | null | undefined): void {
   }
 }
 
-export async function resolveAndLinkUser(
+export async function resolveUserOrRelinkCandidate(
   repository: AuthRepository,
-  identity: ClerkIdentity,
-): Promise<AuthUserDto | null> {
-  const byClerk = await repository.findUserByClerkUserId(identity.clerkUserId);
-  if (byClerk) return byClerk;
+  identity: AuthIdentity,
+): Promise<{
+  user: AuthUserDto | null;
+  relinkCandidate: RelinkCandidateDto | null;
+}> {
+  const bySupabase = await repository.findUserBySupabaseUserId(identity.supabaseUserId);
+  if (bySupabase) {
+    return { user: bySupabase, relinkCandidate: null };
+  }
 
-  if (identity.email && identity.emailVerified !== false) {
+  if (identity.email && identity.emailVerified) {
     const byEmail = await repository.findUserByEmail(identity.email);
-    if (byEmail) {
-      // Only link unlinked or legacy mock accounts; never overwrite a distinct live Clerk user ID.
+    if (byEmail && !byEmail.supabaseUserId) {
+      // Safe auto-link only for unlinked or legacy mock records; never silently bind
+      // a live Clerk account without explicit user confirmation on /register.
       if (!byEmail.clerkUserId || byEmail.clerkUserId.startsWith("mock:")) {
-        return repository.linkClerkUserId(byEmail.id, identity.clerkUserId);
+        const linked = await repository.linkSupabaseUserId(byEmail.id, identity.supabaseUserId);
+        return { user: linked, relinkCandidate: null };
       }
-      return null;
+
+      return {
+        user: null,
+        relinkCandidate: {
+          email: byEmail.email ?? identity.email,
+          role: byEmail.role,
+          hasLegacyAccount: true,
+        },
+      };
     }
   }
 
-  return null;
+  return { user: null, relinkCandidate: null };
+}
+
+export async function resolveAndLinkUser(
+  repository: AuthRepository,
+  identity: AuthIdentity,
+): Promise<AuthUserDto | null> {
+  const { user } = await resolveUserOrRelinkCandidate(repository, identity);
+  return user;
 }
 
 export function createAuthMiddleware(
   repository: AuthRepository,
   resolver?: AuthIdentityResolver,
 ) {
-  async function requireClerkIdentity(
+  async function requireSupabaseIdentity(
     req: Request,
     _res: Response,
     next: NextFunction,
@@ -77,7 +103,7 @@ export function createAuthMiddleware(
         throw new AppError("Authentication required.", 401, "AUTH_REQUIRED");
       }
       assertTestAccountAllowedInEnv(identity.email);
-      req.clerkIdentity = identity;
+      req.authIdentity = identity;
       next();
     } catch (error) {
       next(error);
@@ -89,17 +115,17 @@ export function createAuthMiddleware(
       if (!resolver) {
         throw new AppError("Authentication resolver is not configured.", 500, "INTERNAL_ERROR");
       }
-      const identity = req.clerkIdentity ?? (await resolver.resolveRequestIdentity(req));
+      const identity = req.authIdentity ?? (await resolver.resolveRequestIdentity(req));
       if (!identity) {
         throw new AppError("Authentication required.", 401, "AUTH_REQUIRED");
       }
       assertTestAccountAllowedInEnv(identity.email);
-      req.clerkIdentity = identity;
+      req.authIdentity = identity;
 
       const user = await resolveAndLinkUser(repository, identity);
       if (!user) {
         throw new AppError(
-          "AeroPool registration is required before accessing role portals.",
+          "AeroPool registration or account relinking is required before accessing role portals.",
           403,
           "REGISTRATION_REQUIRED",
         );
@@ -109,7 +135,7 @@ export function createAuthMiddleware(
         throw new AppError("Account has been disabled.", 403, "ACCOUNT_DISABLED");
       }
 
-      req.aeroAuth = { user, clerkIdentity: identity };
+      req.aeroAuth = { user, authIdentity: identity };
       next();
     } catch (error) {
       next(error);
@@ -138,5 +164,5 @@ export function createAuthMiddleware(
     };
   }
 
-  return { requireClerkIdentity, requireAuth, requireRole };
+  return { requireSupabaseIdentity, requireAuth, requireRole };
 }

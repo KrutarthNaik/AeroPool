@@ -131,6 +131,12 @@ export const UpdateDriverVerificationSchema = z
   })
   .strict();
 
+export const RelinkAccountSchema = z
+  .object({
+    confirmEmail: z.string().trim().email("Please confirm your verified email address"),
+  })
+  .strict();
+
 export const ProvisionAdminSchema = z
   .object({
     fullName: z.string().trim().min(2).max(100),
@@ -161,6 +167,7 @@ export interface VerificationSummaryDto {
 
 export interface AuthUserDto {
   id: string;
+  supabaseUserId: string | null;
   clerkUserId: string | null;
   firebaseUid: string | null;
   phone: string | null;
@@ -172,12 +179,21 @@ export interface AuthUserDto {
   verificationStatus: VerificationStatus | null;
 }
 
+export interface RelinkCandidateDto {
+  email: string;
+  role: AccountRole;
+  hasLegacyAccount: boolean;
+}
+
 export interface SessionResponseDto {
   success: true;
   authenticated: boolean;
   needsRegistration: boolean;
+  needsAccountRelink?: boolean;
+  relinkCandidate?: RelinkCandidateDto | null;
   authMode: "mock" | "live";
-  clerkUserId: string;
+  authUserId: string;
+  supabaseUserId: string;
   email: string | null;
   fullName: string | null;
   user: AuthUserDto | null;

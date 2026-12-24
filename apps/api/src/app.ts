@@ -1,4 +1,3 @@
-import { clerkMiddleware } from "@clerk/express";
 import cors from "cors";
 import express, { type Express } from "express";
 import helmet from "helmet";
@@ -12,9 +11,8 @@ import { PrismaAuthRepository, type AuthRepository } from "./modules/auth/auth.r
 import { createAuthRouter } from "./modules/auth/auth.routes.js";
 import {
   createAuthIdentityResolver,
-  createLiveClerkSetup,
   type AuthIdentityResolver,
-} from "./modules/auth/clerk-verifier.js";
+} from "./modules/auth/supabase-verifier.js";
 import {
   PrismaDriverDispatchRepository,
   type DriverDispatchRepository,
@@ -75,7 +73,6 @@ import {
 import { createPassengerTripsRouter } from "./modules/trips/trips.routes.js";
 import { createHealthRouter, type DbHealthChecker } from "./routes/health.routes.js";
 import { prisma } from "./shared/db/prisma.js";
-import { AppError } from "./shared/errors/app-error.js";
 import { errorHandler, notFoundHandler } from "./shared/middleware/error-handler.js";
 
 export interface AppDependencies {
@@ -165,18 +162,8 @@ export function createApp(env: AppEnv, deps: AppDependencies = {}): Express {
     env.PAYMENT_PROVIDER_MODE !== "mock" ||
     env.NODE_ENV !== "test";
 
-  let identityResolver: AuthIdentityResolver;
-  let liveClerkClient: ReturnType<typeof createLiveClerkSetup>["clerkClient"] | null = null;
-
-  if (deps.identityResolver) {
-    identityResolver = deps.identityResolver;
-  } else if (env.AUTH_PROVIDER_MODE === "live") {
-    const liveSetup = createLiveClerkSetup(env);
-    liveClerkClient = liveSetup.clerkClient;
-    identityResolver = liveSetup.resolver;
-  } else {
-    identityResolver = createAuthIdentityResolver(env);
-  }
+  const identityResolver: AuthIdentityResolver =
+    deps.identityResolver ?? createAuthIdentityResolver(env);
 
   app.set("trust proxy", 1);
   app.use(helmet());
@@ -194,28 +181,6 @@ export function createApp(env: AppEnv, deps: AppDependencies = {}): Express {
       },
     }),
   );
-
-  if (liveClerkClient) {
-    const middleware = clerkMiddleware({
-      clerkClient: liveClerkClient,
-      authorizedParties: env.corsOrigins,
-    });
-    app.use((req, res, next) => {
-      middleware(req, res, (err: unknown) => {
-        if (err) {
-          next(
-            new AppError(
-              "Invalid or malformed authentication token.",
-              401,
-              "INVALID_SESSION",
-            ),
-          );
-          return;
-        }
-        next();
-      });
-    });
-  }
 
   app.locals.realtimeHub = realtimeHub;
   app.locals.socketDeps = {

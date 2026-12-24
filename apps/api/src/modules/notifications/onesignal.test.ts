@@ -13,10 +13,10 @@ import { loadEnv } from "../../config/env.js";
 import { RealtimeHub } from "../../realtime/socket.js";
 import { InMemoryAuthRepository } from "../auth/auth.repository.js";
 import {
-  MockClerkIdentityResolver,
+  MockAuthIdentityResolver,
   type AuthIdentityResolver,
-  type ClerkIdentity,
-} from "../auth/clerk-verifier.js";
+  type AuthIdentity,
+} from "../auth/supabase-verifier.js";
 import { InMemoryDriverDispatchRepository } from "../driver/dispatch.repository.js";
 import { MockFlightAdapter } from "../flights/aviationstack.adapter.js";
 import { InMemoryApiUsageBudgetStore } from "../flights/usage-budget.js";
@@ -87,14 +87,14 @@ class CorridorMapsAdapter extends MockMapsAdapter {
 
 class CustomTokenResolver implements AuthIdentityResolver {
   public readonly mode = "mock" as const;
-  private readonly fallback = new MockClerkIdentityResolver();
-  private readonly tokens = new Map<string, ClerkIdentity>();
+  private readonly fallback = new MockAuthIdentityResolver();
+  private readonly tokens = new Map<string, AuthIdentity>();
 
-  register(token: string, identity: ClerkIdentity) {
+  register(token: string, identity: AuthIdentity) {
     this.tokens.set(token, identity);
   }
 
-  public async resolveRequestIdentity(req: Request): Promise<ClerkIdentity | null> {
+  public async resolveRequestIdentity(req: Request): Promise<AuthIdentity | null> {
     const header = req.headers.authorization;
     if (header?.startsWith("Bearer ")) {
       const token = header.slice(7).trim();
@@ -372,14 +372,14 @@ describe("OneSignal Web Push Integration", () => {
 
     const { baseUrl, resolver, authRepo } = await startServer();
     resolver.register("tok_unconf", {
-      clerkUserId: "clk_unconf",
+      supabaseUserId: "clk_unconf",
       email: "unconf@example.com",
       phone: "+919820000101",
       fullName: "Unconf User",
       isMock: false,
     });
     await authRepo.createPassengerUser({
-      clerkUserId: "clk_unconf",
+      supabaseUserId: "clk_unconf",
       email: "unconf@example.com",
       phone: "+919820000101",
       fullName: "Unconf User",
@@ -409,14 +409,14 @@ describe("OneSignal Web Push Integration", () => {
       ONESIGNAL_JWT_SECRET: secret,
     });
     resolver.register("tok_jwt", {
-      clerkUserId: "clk_jwt",
+      supabaseUserId: "clk_jwt",
       email: "jwt@example.com",
       phone: "+919820000102",
       fullName: "JWT User",
       isMock: false,
     });
     const createdUser = await authRepo.createPassengerUser({
-      clerkUserId: "clk_jwt",
+      supabaseUserId: "clk_jwt",
       email: "jwt@example.com",
       phone: "+919820000102",
       fullName: "JWT User",
@@ -458,13 +458,13 @@ describe("OneSignal Web Push Integration", () => {
     });
 
     await ctx.authRepo.createAdminUser({
-      clerkUserId: "clk_admin_os",
+      supabaseUserId: "clk_admin_os",
       email: "admin-os@example.com",
       phone: "+919820000999",
       fullName: "Ops Admin",
     });
     ctx.resolver.register("tok_admin", {
-      clerkUserId: "clk_admin_os",
+      supabaseUserId: "clk_admin_os",
       email: "admin-os@example.com",
       phone: "+919820000999",
       fullName: "Ops Admin",
@@ -473,14 +473,14 @@ describe("OneSignal Web Push Integration", () => {
 
     const createPassenger = async (suffix: string, token: string, phone: string) => {
       ctx.resolver.register(token, {
-        clerkUserId: `clk_p_${suffix}`,
+        supabaseUserId: `clk_p_${suffix}`,
         email: `p_${suffix}@example.com`,
         phone,
         fullName: `Passenger ${suffix}`,
         isMock: false,
       });
       const user = await ctx.authRepo.createPassengerUser({
-        clerkUserId: `clk_p_${suffix}`,
+        supabaseUserId: `clk_p_${suffix}`,
         email: `p_${suffix}@example.com`,
         phone,
         fullName: `Passenger ${suffix}`,

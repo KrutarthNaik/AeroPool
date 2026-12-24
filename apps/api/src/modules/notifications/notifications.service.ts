@@ -13,7 +13,7 @@ import { AppError } from "../../shared/errors/app-error.js";
 import { createAuthMiddleware } from "../../shared/middleware/auth.middleware.js";
 import { parseBody } from "../../shared/utils/validate.js";
 import type { AuthRepository } from "../auth/auth.repository.js";
-import type { AuthIdentityResolver } from "../auth/clerk-verifier.js";
+import type { AuthIdentityResolver } from "../auth/supabase-verifier.js";
 
 export type PushDeliveryStatus =
   | "SENT"

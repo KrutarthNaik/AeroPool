@@ -17,10 +17,10 @@ import { createApp } from "../../app.js";
 import { loadEnv } from "../../config/env.js";
 import { InMemoryAuthRepository } from "../auth/auth.repository.js";
 import {
-  MockClerkIdentityResolver,
+  MockAuthIdentityResolver,
   type AuthIdentityResolver,
-  type ClerkIdentity,
-} from "../auth/clerk-verifier.js";
+  type AuthIdentity,
+} from "../auth/supabase-verifier.js";
 import { InMemoryDriverDispatchRepository } from "../driver/dispatch.repository.js";
 import { MockFlightAdapter } from "../flights/aviationstack.adapter.js";
 import { InMemoryApiUsageBudgetStore } from "../flights/usage-budget.js";
@@ -89,14 +89,14 @@ class CorridorMapsAdapter extends MockMapsAdapter {
 
 class CustomTokenResolver implements AuthIdentityResolver {
   public readonly mode = "mock" as const;
-  private readonly fallback = new MockClerkIdentityResolver();
-  private readonly tokens = new Map<string, ClerkIdentity>();
+  private readonly fallback = new MockAuthIdentityResolver();
+  private readonly tokens = new Map<string, AuthIdentity>();
 
-  register(token: string, identity: ClerkIdentity) {
+  register(token: string, identity: AuthIdentity) {
     this.tokens.set(token, identity);
   }
 
-  public async resolveRequestIdentity(req: Request): Promise<ClerkIdentity | null> {
+  public async resolveRequestIdentity(req: Request): Promise<AuthIdentity | null> {
     const header = req.headers.authorization;
     if (header?.startsWith("Bearer ")) {
       const token = header.slice(7).trim();
@@ -174,14 +174,14 @@ describe("@aeropool/api Razorpay payments, webhooks, refunds & Route settlements
     const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/v1`;
 
     const admin = await authRepo.createAdminUser({
-      clerkUserId: "user_admin_pay",
+      supabaseUserId: "user_admin_pay",
       email: "admin-pay@aeropool.test",
       phone: "+919800001111",
       fullName: "Payments Admin",
     });
     const adminToken = "tok-admin-pay";
     resolver.register(adminToken, {
-      clerkUserId: admin.clerkUserId!,
+      supabaseUserId: admin.supabaseUserId!,
       email: admin.email!,
       phone: admin.phone,
       fullName: admin.fullName,
@@ -192,7 +192,7 @@ describe("@aeropool/api Razorpay payments, webhooks, refunds & Route settlements
       const email = `${id}@pay.test`;
       const phone = `+9197${Math.floor(10000000 + Math.random() * 89999999)}`;
       const user = await authRepo.createPassengerUser({
-        clerkUserId: `mock:${id}`,
+        supabaseUserId: `mock:${id}`,
         email,
         phone,
         fullName: `Pay Rider ${id}`,
@@ -203,14 +203,14 @@ describe("@aeropool/api Razorpay payments, webhooks, refunds & Route settlements
       profile.verification.status = "VERIFIED";
       profile.verification.reviewedAt = new Date();
       tripsRepo.profileByUserId.set(user.id, profile.id);
-      return { token: `mock-clerk:${id}:${email}`, profileId: profile.id, userId: user.id };
+      return { token: `mock-auth:${id}:${email}`, profileId: profile.id, userId: user.id };
     }
 
     async function makeDriver(id: string, routeApproved = false) {
       const email = `${id}@drv.test`;
       const phone = `+9196${Math.floor(10000000 + Math.random() * 89999999)}`;
       const user = await authRepo.createDriverUser({
-        clerkUserId: `mock:${id}`,
+        supabaseUserId: `mock:${id}`,
         email,
         phone,
         fullName: `Driver ${id}`,
@@ -230,7 +230,7 @@ describe("@aeropool/api Razorpay payments, webhooks, refunds & Route settlements
       profile.currentLongitude = 72.874;
       profile.razorpayAccountId = routeApproved ? `acc_${id.replace(/[^a-zA-Z0-9]/g, "")}1234` : null;
       profile.razorpayAccountApproved = routeApproved;
-      return { token: `mock-clerk:${id}:${email}`, profileId: profile.id };
+      return { token: `mock-auth:${id}:${email}`, profileId: profile.id };
     }
 
     async function makeAcceptedAwaitingPaymentBooking() {
@@ -879,7 +879,7 @@ describe("@aeropool/api Razorpay payments, webhooks, refunds & Route settlements
 
     const app = createApp(env, {
       authRepository: authRepo,
-      identityResolver: new MockClerkIdentityResolver(),
+      identityResolver: new MockAuthIdentityResolver(),
       tripsRepository: tripsRepo,
       matchingRepository: matchingRepo,
       bookingsRepository: bookingsRepo,
@@ -899,7 +899,7 @@ describe("@aeropool/api Razorpay payments, webhooks, refunds & Route settlements
       const email = `${id}@sandbox.test`;
       const phone = `+9195${Math.floor(10000000 + Math.random() * 89999999)}`;
       const u = await authRepo.createPassengerUser({
-        clerkUserId: `mock:${id}`,
+        supabaseUserId: `mock:${id}`,
         email,
         phone,
         fullName: `Sandbox ${id}`,
@@ -910,7 +910,7 @@ describe("@aeropool/api Razorpay payments, webhooks, refunds & Route settlements
       prof.verification.status = "VERIFIED";
       prof.verification.reviewedAt = new Date();
       tripsRepo.profileByUserId.set(u.id, prof.id);
-      return { token: `mock-clerk:${id}:${email}`, profileId: prof.id };
+      return { token: `mock-auth:${id}:${email}`, profileId: prof.id };
     };
 
     const p1 = await mkUser("sb1");

@@ -13,7 +13,7 @@ import { createApp } from "../../app.js";
 import { loadEnv } from "../../config/env.js";
 import { errorHandler } from "../../shared/middleware/error-handler.js";
 import { InMemoryAuthRepository } from "../auth/auth.repository.js";
-import { MockClerkIdentityResolver } from "../auth/clerk-verifier.js";
+import { MockAuthIdentityResolver } from "../auth/supabase-verifier.js";
 import { MockFlightAdapter } from "../flights/aviationstack.adapter.js";
 import { InMemoryApiUsageBudgetStore } from "../flights/usage-budget.js";
 import { InMemoryMatchingRepository } from "../matching/matching.repository.js";
@@ -106,7 +106,7 @@ describe("@aeropool/api shared ride bookings, smart waiting & lifecycle", () => 
 
     const app = createApp(env, {
       authRepository: authRepo,
-      identityResolver: new MockClerkIdentityResolver(),
+      identityResolver: new MockAuthIdentityResolver(),
       tripsRepository: tripsRepo,
       matchingRepository: matchingRepo,
       bookingsRepository: bookingsRepo,
@@ -124,7 +124,7 @@ describe("@aeropool/api shared ride bookings, smart waiting & lifecycle", () => 
 
     async function makePassenger(id: string, email: string, phone: string) {
       const user = await authRepo.createPassengerUser({
-        clerkUserId: `mock:${id}`,
+        supabaseUserId: `mock:${id}`,
         email,
         phone,
         fullName: `Booking Rider ${id}`,
@@ -135,7 +135,7 @@ describe("@aeropool/api shared ride bookings, smart waiting & lifecycle", () => 
       profile.verification.status = "VERIFIED";
       profile.verification.reviewedAt = new Date();
       tripsRepo.profileByUserId.set(user.id, profile.id);
-      return { token: `mock-clerk:${id}:${email}`, profileId: profile.id };
+      return { token: `mock-auth:${id}:${email}`, profileId: profile.id };
     }
 
     async function makeTrip(
@@ -448,7 +448,7 @@ describe("@aeropool/api shared ride bookings, smart waiting & lifecycle", () => 
     const bookingsRepo = new InMemoryRideBookingsRepository(tripsRepo, authRepo);
 
     const guardUser = await authRepo.createPassengerUser({
-      clerkUserId: "mock:guard_p1",
+      supabaseUserId: "mock:guard_p1",
       email: "gp1@example.com",
       phone: "+919877777701",
       fullName: "Guard Rider",
@@ -470,7 +470,7 @@ describe("@aeropool/api shared ride bookings, smart waiting & lifecycle", () => 
       "/api/v1/passenger/bookings",
       createPassengerBookingsRouter(
         authRepo,
-        new MockClerkIdentityResolver(),
+        new MockAuthIdentityResolver(),
         tripsRepo,
         bookingsService,
         undefined,
@@ -493,7 +493,7 @@ describe("@aeropool/api shared ride bookings, smart waiting & lifecycle", () => 
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          Authorization: "Bearer mock-clerk:guard_p1:gp1@example.com",
+          Authorization: "Bearer mock-auth:guard_p1:gp1@example.com",
         },
         body: JSON.stringify({ targetStatus }),
       });

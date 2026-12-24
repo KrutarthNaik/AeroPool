@@ -8,7 +8,7 @@ import {
   type DriverDispatchConsoleDto,
   type VehicleCategory,
 } from "@aeropool/shared";
-import { useAuth } from "@clerk/nextjs";
+import { useSupabaseAuth } from "@/components/auth/supabase-auth-provider";
 import {
   CarFront,
   CheckCircle2,
@@ -58,7 +58,7 @@ export function DriverConsolePanel({
   initialConsole: DriverDispatchConsoleDto;
   initialVehicleMakeModel: string;
 }) {
-  const { getToken } = useAuth();
+  const { getToken } = useSupabaseAuth();
   const [state, setState] = useState<DriverDispatchConsoleDto>(initialConsole);
 
   // Vehicle profile form

@@ -4,7 +4,7 @@ import {
   formatPaiseToInr,
   type AdminPaymentReconciliationDto,
 } from "@aeropool/shared";
-import { useAuth } from "@clerk/nextjs";
+import { useSupabaseAuth } from "@/components/auth/supabase-auth-provider";
 import { AlertTriangle, RefreshCw, RotateCcw, Send } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { MetricTile, StateBanner } from "@/components/ui/aero-primitives";
@@ -20,7 +20,7 @@ import {
 import { apiFetch } from "@/lib/api-client";
 
 export function AdminReconciliationPanel() {
-  const { getToken } = useAuth();
+  const { getToken } = useSupabaseAuth();
   const [data, setData] = useState<AdminPaymentReconciliationDto | null>(null);
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);

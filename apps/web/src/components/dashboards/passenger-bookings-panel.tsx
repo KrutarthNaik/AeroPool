@@ -9,7 +9,7 @@ import {
   type PaymentRefundDto,
   type RideBookingDto,
 } from "@aeropool/shared";
-import { useAuth } from "@clerk/nextjs";
+import { useSupabaseAuth } from "@/components/auth/supabase-auth-provider";
 import {
   CarFront,
   CheckCircle2,
@@ -131,7 +131,7 @@ export function PassengerBookingsPanel({
   initialBookings,
   onBookingsChanged,
 }: PassengerBookingsPanelProps) {
-  const { getToken } = useAuth();
+  const { getToken } = useSupabaseAuth();
   const [bookings, setBookings] = useState<RideBookingDto[]>(initialBookings);
   const [payments, setPayments] = useState<PassengerPaymentDto[]>([]);
   const [receiptByPaymentId, setReceiptByPaymentId] = useState<Record<string, PaymentReceiptDto>>(

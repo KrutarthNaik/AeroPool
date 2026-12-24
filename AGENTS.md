@@ -28,7 +28,7 @@
 - **Backend**: Node.js, Express, TypeScript, Socket.IO.
 - **Database**: PostgreSQL, PostGIS, Prisma (cloud target: **Neon**).
 - **External Services & Free-Tier Architecture**:
-  - **Clerk** Authentication
+  - **Supabase Auth** (`@supabase/supabase-js` + `@supabase/ssr`: Email/Password, Google OAuth, PKCE SSR cookies, server-side `getUser()` verification; Neon PostgreSQL remains the application database & role source of truth)
   - **Geoapify + Leaflet.js** (Address Autocomplete, Geocoding, Reverse Geocoding, Routing, Route Matrix & interactive maps with Geoapify/OpenStreetMap attribution)
   - **Aviationstack** (HTTPS flights endpoint with monthly quota budget, caching, deduplication & manual arrival fallback)
   - **Razorpay** (future payment integration)

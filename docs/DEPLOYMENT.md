@@ -34,7 +34,7 @@
 2. Set every secret marked `sync: false` in the Render dashboard:
    - `CORS_ORIGIN`: Exact production frontend origin(s), comma-separated (e.g. `https://aeropool.example.com`). **No `*` wildcard and no `localhost`/`127.0.0.1` allowed in production.**
    - `DATABASE_URL`, `DIRECT_URL`
-   - `CLERK_PUBLISHABLE_KEY`, `CLERK_SECRET_KEY`, optional `CLERK_JWT_KEY`
+   - `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`, `SUPABASE_SECRET_KEY` (`sb_secret_...` server-side only; never expose to the browser)
    - `ADMIN_PROVISIONING_SECRET` (minimum 16 chars), `PROVISIONED_ADMIN_EMAILS` / `PROVISIONED_ADMIN_PHONES`
    - Provider keys when switching modes from `mock` → `sandbox`/`live`
 3. Render automatically injects `PORT`; the API binds `0.0.0.0:$PORT` and trusts 1 proxy hop (`trust proxy: 1`) so client IP rate limiting works accurately.
@@ -54,20 +54,23 @@
    - `API_INTERNAL_ORIGIN=https://<api-domain>` (no trailing slash needed; `API_INTERNAL_URL` derives automatically)
    - `NEXT_PUBLIC_WS_URL=https://<api-domain>`
    - `NEXT_PUBLIC_APP_MODE=live`
-   - `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY`, `CLERK_SECRET_KEY` (server-side for Next.js middleware)
-   - `NEXT_PUBLIC_CLERK_SIGN_IN_URL=/sign-in`, `NEXT_PUBLIC_CLERK_SIGN_UP_URL=/sign-up`
-   - `NEXT_PUBLIC_CLERK_SIGN_IN_FALLBACK_REDIRECT_URL=/register`, `NEXT_PUBLIC_CLERK_SIGN_UP_FALLBACK_REDIRECT_URL=/register`
+   - `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` (publishable key only — never put `SUPABASE_SECRET_KEY` in Vercel client env vars)
    - Optional: `NEXT_PUBLIC_RAZORPAY_KEY_ID`, `NEXT_PUBLIC_GEOAPIFY_MAPS_API_KEY`, `NEXT_PUBLIC_ONESIGNAL_APP_ID`, `NEXT_PUBLIC_ONESIGNAL_SAFARI_WEB_ID`
-3. **Never** put `DATABASE_URL`, `DIRECT_URL`, `GEOAPIFY_API_KEY`, `AVIATIONSTACK_API_KEY`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET`, `ONESIGNAL_REST_API_KEY`, or `ADMIN_PROVISIONING_SECRET` in Vercel client env vars.
+3. **Never** put `DATABASE_URL`, `DIRECT_URL`, `SUPABASE_SECRET_KEY`, `GEOAPIFY_API_KEY`, `AVIATIONSTACK_API_KEY`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET`, `ONESIGNAL_REST_API_KEY`, or `ADMIN_PROVISIONING_SECRET` in Vercel client env vars.
 
 ## 5. External Services Configuration
 
-### Clerk Authentication
-- Switch to a Clerk **Production** instance on your custom domain (`CLERK_PUBLISHABLE_KEY=pk_live_...`, `CLERK_SECRET_KEY=sk_live_...`).
-- Enable Email and Google OAuth in the Clerk Dashboard.
-- Add `https://<frontend-domain>` to allowed origins / redirect URLs so `authorizedParties` matches `CORS_ORIGIN`.
+### Supabase Auth (Neon PostgreSQL Retained for App Data)
+- Set **Site URL** in Supabase Dashboard (*Authentication → URL Configuration*) to `https://<frontend-domain>`.
+- Add **Redirect URLs**:
+  - `https://<frontend-domain>/auth/callback`
+  - `https://<frontend-domain>/reset-password`
+  - (Local dev: `http://localhost:3000/auth/callback`, `http://localhost:3000/reset-password`)
+- Enable **Email** (with password) and **Google OAuth** providers in *Authentication → Providers*.
+- Configure custom SMTP for production confirmation & password-reset emails (Supabase default email rate limits apply otherwise).
 - `AUTH_PROVIDER_MODE=mock` is blocked at startup when `NODE_ENV=production`.
-- Email-based linking and `PROVISIONED_ADMIN_EMAILS` require Clerk-verified emails and never overwrite an existing live `clerkUserId`.
+- Legacy Clerk users (`clerkUserId` retained non-destructively in Neon) are never silently auto-linked by email — after signing in with a verified Supabase email matching an existing live Clerk record, `/register` prompts explicit confirmation via `POST /api/v1/auth/relink`, preserving all roles, bookings, payments, and history.
+- Development test accounts (`*@example.com`, `*@aeropool.local`) are blocked when `NODE_ENV=production` (`403 DEV_TEST_ACCOUNT_FORBIDDEN`).
 
 ### Razorpay Payments & Webhooks
 - **Test mode**: `PAYMENT_PROVIDER_MODE=sandbox` with `RAZORPAY_KEY_ID=rzp_test_...`
@@ -90,7 +93,7 @@
 
 ### OneSignal Web Push & Firebase FCM (Optional)
 - See [ONESIGNAL_SETUP.md](ONESIGNAL_SETUP.md) for OneSignal Web SDK v16 setup (`/push/onesignal/` isolated worker scope) and optional HS256 Identity Verification (`ONESIGNAL_IDENTITY_VERIFICATION_ENABLED=true` + `ONESIGNAL_JWT_SECRET`).
-- **Firebase Note:** Firebase Auth is fully replaced by Clerk. Only optional **Firebase Cloud Messaging (FCM)** HTTP v1 fallback remains (`FCM_PROJECT_ID`, `FCM_ACCESS_TOKEN`) when OneSignal is not configured.
+- **Firebase Note:** Firebase Auth and Clerk Auth are fully replaced by Supabase Auth. Only optional **Firebase Cloud Messaging (FCM)** HTTP v1 fallback remains (`FCM_PROJECT_ID`, `FCM_ACCESS_TOKEN`) when OneSignal is not configured.
 
 ## 6. Rollback Procedures
 
@@ -104,7 +107,7 @@
 
 | Area | Status | Notes |
 | --- | --- | --- |
-| Auth, RBAC, Admin Provisioning, Socket.IO Live Auth | **Verified in code/tests** | Requires Clerk Production instance & domain config |
+| Auth, RBAC, Admin Provisioning, Socket.IO Live Auth | **Verified in code/tests** | Supabase Auth (`getUser()` + PKCE SSR cookies); configure prod redirect URLs, Google OAuth & SMTP |
 | Matching, Detour, Capacity, Fare Splitting, OTP | **Verified in code/tests** | Integer-paise math & transactional concurrency tested |
 | Payment Signatures, Webhooks, Refunds, Admin Ops | **Verified in code/tests** | Requires Razorpay live KYC & Route approval |
 | Live Tracking, Safety, Share Links, PWA | **Verified in code/tests** | Requires browser HTTPS; foreground GPS limit disclosed |

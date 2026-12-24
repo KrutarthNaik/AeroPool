@@ -1,7 +1,7 @@
 "use client";
 
 import { Radio, Square } from "lucide-react";
-import { useAuth } from "@clerk/nextjs";
+import { useSupabaseAuth } from "@/components/auth/supabase-auth-provider";
 import { useEffect, useRef, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -15,7 +15,7 @@ export function DriverLiveGpsControl({
   bookingId: string;
   bookingStatus: string;
 }) {
-  const { getToken } = useAuth();
+  const { getToken } = useSupabaseAuth();
   const [sharing, setSharing] = useState(false);
   const [lastSent, setLastSent] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);

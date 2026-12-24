@@ -2,19 +2,16 @@ import crypto from "node:crypto";
 import type { AccountRole, VehicleCategory } from "@aeropool/shared";
 import { AppError } from "../../shared/errors/app-error.js";
 import {
-  provisionAdminByClerkUserId,
+  provisionAdminBySupabaseUserId,
   type AdminProvisioningDeps,
-  type ClerkUserLookupRecord,
+  type AuthProviderUserRecord,
 } from "./admin-provisioning.js";
 
 export interface DevTestAccountSpec {
   key: "PASSENGER" | "DRIVER" | "ADMIN";
   email: string;
-  firstName: string;
-  lastName: string;
   fullName: string;
   role: AccountRole;
-  phone?: string;
   preferredTerminal?: "T1" | "T2";
   documentType?: "PASSPORT";
   documentReference?: string;
@@ -36,39 +33,33 @@ export interface DevTestAccountSpec {
 export const DEV_TEST_ACCOUNTS: readonly DevTestAccountSpec[] = [
   {
     key: "ADMIN",
-    email: "admin+clerk_test@example.com",
-    firstName: "Test",
-    lastName: "Admin",
+    email: "admin@example.com",
     fullName: "Test Admin",
     role: "ADMIN",
   },
   {
     key: "PASSENGER",
-    email: "passenger+clerk_test@example.com",
-    firstName: "Test",
-    lastName: "Passenger",
+    email: "passenger@example.com",
     fullName: "Test Passenger",
     role: "PASSENGER",
     preferredTerminal: "T2",
     documentType: "PASSPORT",
-    documentReference: "DEV-TEST-PASS-01",
+    documentReference: "DEV-SUPA-PASS-01",
   },
   {
     key: "DRIVER",
-    email: "driver+clerk_test@example.com",
-    firstName: "Test",
-    lastName: "Driver",
+    email: "driver@example.com",
     fullName: "Test Driver",
     role: "DRIVER",
     preferredTerminal: "T2",
     vehicleCategory: "SUV",
     vehicleMakeModel: "Toyota Innova Hycross",
-    vehiclePlateNumber: "MH02AP1002",
+    vehiclePlateNumber: "MH02SB2002",
     seatCapacity: 4,
     luggageCapacity: 4,
-    licenseNumber: "MH02-DEV-2026-1002",
-    rcNumber: "RC-MH02-DEV-1002",
-    commercialPermitRef: "BOM-PERMIT-DEV-1002",
+    licenseNumber: "MH02-DEV-2026-2002",
+    rcNumber: "RC-MH02-DEV-2002",
+    commercialPermitRef: "BOM-PERMIT-DEV-2002",
     licenseExpiryDate: new Date("2030-12-31T00:00:00.000Z"),
     insuranceExpiryDate: new Date("2030-12-31T00:00:00.000Z"),
     permitExpiryDate: new Date("2030-12-31T00:00:00.000Z"),
@@ -80,21 +71,22 @@ export const DEV_TEST_ACCOUNTS: readonly DevTestAccountSpec[] = [
 export interface StoredDevCredentialEntry {
   email: string;
   role: AccountRole;
-  clerkUserId: string;
+  supabaseUserId: string;
   password: string;
-  otpTestCode: "424242";
   updatedAt: string;
 }
 
 export interface StoredDevCredentialsFile {
   warning: string;
+  provider: "supabase";
+  supabaseUrl: string;
   updatedAt: string;
   accounts: Record<string, StoredDevCredentialEntry>;
 }
 
 /**
- * Strictly refuses to run against production environments, live Clerk keys,
- * or databases whose host/path resembles production.
+ * Strictly refuses to run against production environments, placeholder Supabase
+ * credentials, or databases whose host/path resembles production.
  */
 export function assertSafeDevSeedingEnvironment(
   env: Record<string, string | undefined>,
@@ -120,13 +112,30 @@ export function assertSafeDevSeedingEnvironment(
     );
   }
 
-  const secretKey = env.CLERK_SECRET_KEY?.trim() ?? "";
-  const publishableKey = env.CLERK_PUBLISHABLE_KEY?.trim() ?? "";
-  if (!secretKey.startsWith("sk_test_") || !publishableKey.startsWith("pk_test_")) {
+  const supabaseUrl = env.SUPABASE_URL?.trim() ?? "";
+  const secretKey =
+    env.SUPABASE_SECRET_KEY?.trim() || env.SUPABASE_SERVICE_ROLE_KEY?.trim() || "";
+  if (
+    !supabaseUrl ||
+    !supabaseUrl.startsWith("https://") ||
+    supabaseUrl.includes("REPLACE_WITH")
+  ) {
     throw new AppError(
-      "Refusing to seed dev test accounts: Clerk keys must be test-mode development keys (pk_test_ / sk_test_).",
-      403,
-      "CLERK_LIVE_KEY_REFUSED",
+      "Refusing to seed dev test accounts: valid HTTPS SUPABASE_URL is required.",
+      400,
+      "SUPABASE_URL_INVALID",
+    );
+  }
+  if (
+    !secretKey ||
+    secretKey.includes("REPLACE_WITH") ||
+    secretKey.includes("PASTE_YOUR") ||
+    secretKey.startsWith("your_secret_key")
+  ) {
+    throw new AppError(
+      "Refusing to seed dev test accounts: valid SUPABASE_SECRET_KEY (or SUPABASE_SERVICE_ROLE_KEY) is required.",
+      400,
+      "SUPABASE_SECRET_MISSING",
     );
   }
 
@@ -161,8 +170,8 @@ export function assertSafeDevSeedingEnvironment(
 }
 
 /**
- * Generates a cryptographically strong random password meeting Clerk length
- * (min 15 chars) and complexity rules without relying on hardcoded defaults.
+ * Generates a cryptographically strong random password meeting Supabase Auth rules
+ * without relying on hardcoded defaults.
  */
 export function generateSecureRandomPassword(length = 22): string {
   const safeLen = Math.max(18, length);
@@ -187,17 +196,16 @@ export function generateSecureRandomPassword(length = 22): string {
 }
 
 export interface SeedDevAccountsDeps {
-  findClerkUserByEmail(email: string): Promise<ClerkUserLookupRecord | null>;
-  createClerkUser(input: {
+  findSupabaseUserByEmail(email: string): Promise<AuthProviderUserRecord | null>;
+  createSupabaseUser(input: {
     email: string;
-    firstName: string;
-    lastName: string;
+    fullName: string;
     password: string;
-  }): Promise<ClerkUserLookupRecord>;
-  updateClerkUserPassword(clerkUserId: string, password: string): Promise<void>;
+  }): Promise<AuthProviderUserRecord>;
+  updateSupabaseUserPassword(supabaseUserId: string, password: string): Promise<void>;
   adminProvisioning: AdminProvisioningDeps;
   upsertVerifiedPassenger(input: {
-    clerkUserId: string;
+    supabaseUserId: string;
     email: string;
     fullName: string;
     preferredTerminal: "T1" | "T2";
@@ -207,7 +215,7 @@ export interface SeedDevAccountsDeps {
     reviewedAt: Date;
   }): Promise<{ userId: string; verificationStatus: string }>;
   upsertApprovedDriver(input: {
-    clerkUserId: string;
+    supabaseUserId: string;
     email: string;
     fullName: string;
     preferredTerminal: "T1" | "T2";
@@ -232,9 +240,9 @@ export interface SeedDevAccountsDeps {
 export interface SeededAccountSummary {
   email: string;
   role: AccountRole;
-  clerkUserId: string;
+  supabaseUserId: string;
   dbUserId: string;
-  clerkAction: "created" | "existing";
+  authAction: "created" | "existing";
   passwordStatus: "generated" | "rotated" | "preserved";
   verificationStatus: string;
   vehiclePlateNumber?: string;
@@ -246,25 +254,26 @@ export interface SeedDevAccountsResult {
 }
 
 /**
- * Idempotently ensures the 3 Clerk dev test accounts exist and are accurately
+ * Idempotently ensures the 3 Supabase dev test accounts exist and are accurately
  * linked to verified/approved AeroPool profiles in the development Neon database.
- * Never modifies unrelated existing users.
+ * Never modifies unrelated existing or legacy Clerk users.
  */
 export async function seedDevelopmentTestAccounts(
   deps: SeedDevAccountsDeps,
   options: {
+    supabaseUrl?: string;
     existingCredentials?: StoredDevCredentialsFile | null;
     rotatePasswords?: boolean;
     now?: Date;
   } = {},
 ): Promise<SeedDevAccountsResult> {
   const now = options.now ?? new Date();
-  const nextAccounts: Record<string, StoredDevCredentialEntry> = {
-    ...(options.existingCredentials?.accounts ?? {}),
-  };
+  const nextAccounts: Record<string, StoredDevCredentialEntry> =
+    options.existingCredentials?.provider === "supabase"
+      ? { ...options.existingCredentials.accounts }
+      : {};
   const summaries: SeededAccountSummary[] = [];
 
-  // Process ADMIN first so its DB user ID can be recorded as reviewedById for test PASSENGER/DRIVER.
   const orderedSpecs = [
     DEV_TEST_ACCOUNTS.find((a) => a.key === "ADMIN")!,
     DEV_TEST_ACCOUNTS.find((a) => a.key === "PASSENGER")!,
@@ -275,24 +284,23 @@ export async function seedDevelopmentTestAccounts(
 
   for (const spec of orderedSpecs) {
     const existingCred = nextAccounts[spec.email];
-    let clerkUser = await deps.findClerkUserByEmail(spec.email);
-    let clerkAction: "created" | "existing" = "existing";
+    let supaUser = await deps.findSupabaseUserByEmail(spec.email);
+    let authAction: "created" | "existing" = "existing";
     let passwordStatus: "generated" | "rotated" | "preserved" = "preserved";
     let activePassword = existingCred?.password ?? "";
 
-    if (!clerkUser) {
+    if (!supaUser) {
       activePassword = generateSecureRandomPassword();
-      clerkUser = await deps.createClerkUser({
+      supaUser = await deps.createSupabaseUser({
         email: spec.email,
-        firstName: spec.firstName,
-        lastName: spec.lastName,
+        fullName: spec.fullName,
         password: activePassword,
       });
-      clerkAction = "created";
+      authAction = "created";
       passwordStatus = "generated";
     } else if (options.rotatePasswords || !activePassword) {
       activePassword = generateSecureRandomPassword();
-      await deps.updateClerkUserPassword(clerkUser.id, activePassword);
+      await deps.updateSupabaseUserPassword(supaUser.id, activePassword);
       passwordStatus = existingCred?.password ? "rotated" : "generated";
     }
 
@@ -301,8 +309,8 @@ export async function seedDevelopmentTestAccounts(
     let vehiclePlateNumber: string | undefined;
 
     if (spec.role === "ADMIN") {
-      const adminRes = await provisionAdminByClerkUserId(deps.adminProvisioning, {
-        clerkUserId: clerkUser.id,
+      const adminRes = await provisionAdminBySupabaseUserId(deps.adminProvisioning, {
+        supabaseUserId: supaUser.id,
         promoteExisting: false,
       });
       dbUserId = adminRes.userId;
@@ -313,12 +321,12 @@ export async function seedDevelopmentTestAccounts(
         throw new Error("Admin test account must be provisioned before passenger verification.");
       }
       const passRes = await deps.upsertVerifiedPassenger({
-        clerkUserId: clerkUser.id,
+        supabaseUserId: supaUser.id,
         email: spec.email,
         fullName: spec.fullName,
         preferredTerminal: spec.preferredTerminal ?? "T2",
         documentType: spec.documentType ?? "PASSPORT",
-        documentReference: spec.documentReference ?? "DEV-TEST-PASS-01",
+        documentReference: spec.documentReference ?? "DEV-SUPA-PASS-01",
         reviewerAdminUserId: adminDbUserId,
         reviewedAt: now,
       });
@@ -329,18 +337,18 @@ export async function seedDevelopmentTestAccounts(
         throw new Error("Admin test account must be provisioned before driver approval.");
       }
       const drvRes = await deps.upsertApprovedDriver({
-        clerkUserId: clerkUser.id,
+        supabaseUserId: supaUser.id,
         email: spec.email,
         fullName: spec.fullName,
         preferredTerminal: spec.preferredTerminal ?? "T2",
         vehicleCategory: spec.vehicleCategory ?? "SUV",
         vehicleMakeModel: spec.vehicleMakeModel ?? "Toyota Innova Hycross",
-        vehiclePlateNumber: spec.vehiclePlateNumber ?? "MH02AP1002",
+        vehiclePlateNumber: spec.vehiclePlateNumber ?? "MH02SB2002",
         seatCapacity: spec.seatCapacity ?? 4,
         luggageCapacity: spec.luggageCapacity ?? 4,
-        licenseNumber: spec.licenseNumber ?? "MH02-DEV-2026-1002",
-        rcNumber: spec.rcNumber ?? "RC-MH02-DEV-1002",
-        commercialPermitRef: spec.commercialPermitRef ?? "BOM-PERMIT-DEV-1002",
+        licenseNumber: spec.licenseNumber ?? "MH02-DEV-2026-2002",
+        rcNumber: spec.rcNumber ?? "RC-MH02-DEV-2002",
+        commercialPermitRef: spec.commercialPermitRef ?? "BOM-PERMIT-DEV-2002",
         licenseExpiryDate: spec.licenseExpiryDate ?? new Date("2030-12-31T00:00:00.000Z"),
         insuranceExpiryDate: spec.insuranceExpiryDate ?? new Date("2030-12-31T00:00:00.000Z"),
         permitExpiryDate: spec.permitExpiryDate ?? new Date("2030-12-31T00:00:00.000Z"),
@@ -357,9 +365,8 @@ export async function seedDevelopmentTestAccounts(
     nextAccounts[spec.email] = {
       email: spec.email,
       role: spec.role,
-      clerkUserId: clerkUser.id,
+      supabaseUserId: supaUser.id,
       password: activePassword,
-      otpTestCode: "424242",
       updatedAt:
         passwordStatus === "preserved" && existingCred?.updatedAt
           ? existingCred.updatedAt
@@ -369,9 +376,9 @@ export async function seedDevelopmentTestAccounts(
     summaries.push({
       email: spec.email,
       role: spec.role,
-      clerkUserId: clerkUser.id,
+      supabaseUserId: supaUser.id,
       dbUserId,
-      clerkAction,
+      authAction,
       passwordStatus,
       verificationStatus,
       ...(vehiclePlateNumber ? { vehiclePlateNumber } : {}),
@@ -383,6 +390,8 @@ export async function seedDevelopmentTestAccounts(
     credentialsFile: {
       warning:
         "LOCAL DEVELOPMENT ONLY — GITIGNORED. Never commit, share, or use these credentials in production.",
+      provider: "supabase",
+      supabaseUrl: options.supabaseUrl ?? "",
       updatedAt: now.toISOString(),
       accounts: nextAccounts,
     },

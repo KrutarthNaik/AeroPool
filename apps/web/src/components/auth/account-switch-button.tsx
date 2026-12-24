@@ -1,13 +1,13 @@
 "use client";
 
-import { useClerk } from "@clerk/nextjs";
 import { LogOut } from "lucide-react";
 import { useState } from "react";
+import { useSupabaseAuth } from "@/components/auth/supabase-auth-provider";
 import { Button } from "@/components/ui/button";
 import { resetClientAuthState } from "@/lib/auth-session-cleanup";
 
 /**
- * Explicitly clears client state & sockets, signs out the active Clerk session,
+ * Explicitly clears client state & sockets, signs out the active Supabase session,
  * and forces a hard navigation so stale sessions and Next.js RSC caches cannot
  * be reused when switching between Passenger, Driver, and Admin accounts.
  */
@@ -24,7 +24,7 @@ export function AccountSwitchButton({
   size?: "default" | "sm" | "lg";
   className?: string;
 }) {
-  const { signOut } = useClerk();
+  const { signOut } = useSupabaseAuth();
   const [busy, setBusy] = useState(false);
 
   async function handleSwitch() {

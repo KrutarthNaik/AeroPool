@@ -8,18 +8,18 @@ import {
 } from "./route-guard.js";
 
 describe("@aeropool/web route protection helpers", () => {
-  it("redirects unauthenticated users to Clerk sign-in preserving target portal", () => {
+  it("redirects unauthenticated users to sign-in preserving target portal", () => {
     const res = resolveRoleAccess({
       isSignedIn: false,
       requiredRole: "PASSENGER",
     });
     assert.deepEqual(res, {
       allow: false,
-      redirectTo: "/sign-in?redirect_url=%2Fpassenger",
+      redirectTo: "/sign-in?next=%2Fpassenger",
     });
   });
 
-  it("redirects invalid/expired Clerk tokens to sign-in with portal redirect and unregistered users to /register", () => {
+  it("redirects invalid/expired tokens to sign-in with portal redirect and unregistered/relink users to /register", () => {
     assert.deepEqual(
       resolveRoleAccess({
         isSignedIn: true,
@@ -27,7 +27,7 @@ describe("@aeropool/web route protection helpers", () => {
         meErrorCode: "INVALID_SESSION",
         requiredRole: "DRIVER",
       }),
-      { allow: false, redirectTo: "/sign-in?redirect_url=%2Fdriver" },
+      { allow: false, redirectTo: "/sign-in?next=%2Fdriver" },
     );
 
     assert.deepEqual(
@@ -36,6 +36,16 @@ describe("@aeropool/web route protection helpers", () => {
         meStatusCode: 200,
         needsRegistration: true,
         requiredRole: "PASSENGER",
+      }),
+      { allow: false, redirectTo: "/register" },
+    );
+
+    assert.deepEqual(
+      resolveRoleAccess({
+        isSignedIn: true,
+        meStatusCode: 200,
+        needsAccountRelink: true,
+        requiredRole: "ADMIN",
       }),
       { allow: false, redirectTo: "/register" },
     );
@@ -135,6 +145,16 @@ describe("@aeropool/web route protection helpers", () => {
         meStatusCode: 200,
         needsRegistration: true,
         requestedNext: "/driver",
+      }),
+      "/register",
+    );
+
+    assert.equal(
+      resolvePostAuthRedirect({
+        isSignedIn: true,
+        meStatusCode: 200,
+        needsAccountRelink: true,
+        requestedNext: "/admin",
       }),
       "/register",
     );

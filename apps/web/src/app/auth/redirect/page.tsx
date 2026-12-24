@@ -14,6 +14,7 @@ export default async function PostAuthRedirectPage({
     isSignedIn: session.isSignedIn,
     meStatusCode: session.statusCode,
     needsRegistration: session.needsRegistration,
+    needsAccountRelink: session.needsAccountRelink,
     userRole: session.user?.role,
     requestedNext: params.next ?? params.redirect_url ?? null,
   });

@@ -10,7 +10,7 @@ import { createAuthMiddleware } from "../../shared/middleware/auth.middleware.js
 import { createRateLimiter } from "../../shared/middleware/rate-limiter.js";
 import { parseBody } from "../../shared/utils/validate.js";
 import type { AuthRepository } from "../auth/auth.repository.js";
-import type { AuthIdentityResolver } from "../auth/clerk-verifier.js";
+import type { AuthIdentityResolver } from "../auth/supabase-verifier.js";
 import type { SafetyTrackingService } from "./safety.service.js";
 
 export function createSafetyRouter(

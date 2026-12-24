@@ -5,7 +5,7 @@ import {
   type IdentityDocumentType,
   type VerificationStatus,
 } from "@aeropool/shared";
-import { useAuth } from "@clerk/nextjs";
+import { useSupabaseAuth } from "@/components/auth/supabase-auth-provider";
 import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
@@ -22,7 +22,7 @@ export function PassengerVerificationForm({
   initialDocumentReference: string | null;
 }) {
   const router = useRouter();
-  const { getToken } = useAuth();
+  const { getToken } = useSupabaseAuth();
   const [documentType, setDocumentType] = useState<IdentityDocumentType>(
     initialDocumentType ?? "PASSPORT",
   );

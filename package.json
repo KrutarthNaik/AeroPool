@@ -21,7 +21,8 @@
     "db:migrate:dev": "npm run db:migrate:dev -w @aeropool/api",
     "db:seed": "npm run db:seed -w @aeropool/api",
     "admin:provision": "npm run admin:provision -w @aeropool/api --",
-    "dev:seed-accounts": "npm run dev:seed-accounts -w @aeropool/api --"
+    "dev:seed-accounts": "npm run dev:seed-accounts -w @aeropool/api --",
+    "dev:seed-demo": "npm run dev:seed-demo -w @aeropool/api --"
   },
   "devDependencies": {
     "typescript": "^5.7.3"

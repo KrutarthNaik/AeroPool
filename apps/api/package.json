@@ -15,7 +15,8 @@
     "db:migrate:dev": "prisma migrate dev",
     "db:seed": "tsx prisma/seed.ts",
     "admin:provision": "tsx scripts/provision-admin.ts",
-    "dev:seed-accounts": "tsx scripts/seed-dev-accounts.ts"
+    "dev:seed-accounts": "tsx scripts/seed-dev-accounts.ts",
+    "dev:seed-demo": "tsx scripts/seed-demo-data.ts"
   },
   "dependencies": {
     "@aeropool/shared": "*",

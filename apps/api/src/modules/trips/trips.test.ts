@@ -307,6 +307,7 @@ describe("@aeropool/api passenger trips, Aviationstack & Geoapify integration", 
         fetchCount += 1;
         const url = String(input);
         assert.ok(url.startsWith("https://api.aviationstack.com/v1/flights?"));
+        assert.ok(url.includes("arr_iata=BOM"));
         return new Response(
           JSON.stringify({
             data: [
@@ -474,6 +475,43 @@ describe("@aeropool/api passenger trips, Aviationstack & Geoapify integration", 
       arrivalDate: "2026-12-20",
     });
     assert.equal(jsonQuotaRes.fallbackReason, "QUOTA_EXCEEDED");
+
+    const invalidKeyAdapter = new AviationstackFlightAdapter(
+      env,
+      new InMemoryApiUsageBudgetStore(),
+      async () =>
+        new Response(
+          JSON.stringify({ error: { code: "invalid_access_key", message: "Invalid key test-as-key" } }),
+          { status: 200 },
+        ),
+      () => fixedNow,
+    );
+    const invalidKeyRes = await invalidKeyAdapter.lookupFlight({
+      airportCode: "BOM",
+      flightNumber: "AI101",
+      arrivalDate: "2026-12-20",
+    });
+    assert.equal(invalidKeyRes.fallbackReason, "API_ERROR");
+    assert.match(invalidKeyRes.message, /API key was rejected/i);
+    assert.equal(invalidKeyRes.message.includes("test-as-key"), false);
+
+    const httpsRestrictedAdapter = new AviationstackFlightAdapter(
+      env,
+      new InMemoryApiUsageBudgetStore(),
+      async () =>
+        new Response(
+          JSON.stringify({ error: { code: "https_access_restricted", message: "HTTPS restricted" } }),
+          { status: 200 },
+        ),
+      () => fixedNow,
+    );
+    const httpsRestrictedRes = await httpsRestrictedAdapter.lookupFlight({
+      airportCode: "BOM",
+      flightNumber: "AI101",
+      arrivalDate: "2026-12-20",
+    });
+    assert.equal(httpsRestrictedRes.fallbackReason, "API_ERROR");
+    assert.match(httpsRestrictedRes.message, /restricts this HTTPS endpoint/i);
 
     // Network throw returns API_ERROR without leaking access_key
     const netErrFlightAdapter = new AviationstackFlightAdapter(

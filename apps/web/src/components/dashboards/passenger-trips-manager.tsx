@@ -641,7 +641,19 @@ export function PassengerTripsManager({
                     <strong className="font-display text-[#0B1426]">
                       {flightResult.flightNumber} ({flightResult.flightStatus})
                     </strong>
-                    <Badge variant="sky">{flightResult.providerMode.toUpperCase()}</Badge>
+                    <Badge
+                      variant={
+                        flightResult.available && flightResult.providerMode === "live"
+                          ? "emerald"
+                          : flightResult.providerMode === "mock"
+                            ? "warning"
+                            : "sky"
+                      }
+                    >
+                      {flightResult.available && flightResult.providerMode === "live"
+                        ? "LIVE · AVIATIONSTACK"
+                        : flightResult.providerMode.toUpperCase()}
+                    </Badge>
                     {flightResult.cached && <Badge variant="secondary">CACHED</Badge>}
                     {flightResult.fallbackReason && (
                       <Badge variant="warning">{flightResult.fallbackReason}</Badge>
@@ -673,6 +685,17 @@ export function PassengerTripsManager({
                           .join(" • ")
                       : flightResult.message}
                   </p>
+                  {flightResult.available && flightResult.message && (
+                    <p
+                      className={
+                        flightResult.providerMode === "live"
+                          ? "text-[11px] font-medium text-[#15803D]"
+                          : "text-[11px] font-medium text-amber-700"
+                      }
+                    >
+                      {flightResult.message}
+                    </p>
+                  )}
                   {flightResult.available &&
                     flightResult.estimatedArrivalAt &&
                     (() => {

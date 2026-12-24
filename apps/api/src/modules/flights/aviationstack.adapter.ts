@@ -250,6 +250,7 @@ export class AviationstackFlightAdapter implements FlightDataProvider {
     const qs = new URLSearchParams({
       access_key: apiKey,
       flight_iata: params.flightNumber,
+      arr_iata: params.airportCode,
       limit: "5",
     });
     const url = `${baseUrl}/flights?${qs.toString()}`;
@@ -290,15 +291,27 @@ export class AviationstackFlightAdapter implements FlightDataProvider {
         const isQuota =
           errCode.includes("limit") ||
           errCode.includes("quota") ||
-          errCode.includes("usage_limit");
+          errCode.includes("usage_limit") ||
+          errCode.includes("rate_limit");
+        const isInvalidKey =
+          errCode.includes("invalid_access_key") ||
+          errCode.includes("missing_access_key");
+        const isHttpsRestricted =
+          errCode.includes("https_access_restricted") ||
+          errCode.includes("function_access_restricted");
+        const errorMessage = isQuota
+          ? "Aviationstack monthly API quota reached. Please enter arrival time manually."
+          : isInvalidKey
+            ? "Aviationstack API key was rejected. Verify AVIATIONSTACK_API_KEY in backend env or enter arrival time manually."
+            : isHttpsRestricted
+              ? "Aviationstack plan restricts this HTTPS endpoint. Please enter arrival time manually."
+              : "Aviationstack could not process this flight lookup. Please enter arrival time manually.";
         return unavailableResult(
           params,
           this.mode,
           "aviationstack",
           isQuota ? "QUOTA_EXCEEDED" : "API_ERROR",
-          isQuota
-            ? "Aviationstack monthly API quota reached. Please enter arrival time manually."
-            : "Aviationstack could not process this flight lookup. Please enter arrival time manually.",
+          errorMessage,
           { remaining: isQuota ? 0 : budget.remaining, limit: budget.limit },
         );
       }
@@ -382,7 +395,7 @@ export class AviationstackFlightAdapter implements FlightDataProvider {
         quotaRemaining: budget.remaining,
         quotaLimit: budget.limit,
         fallbackReason: null,
-        message: "Flight status retrieved from Aviationstack.",
+        message: "Live flight status retrieved from Aviationstack (BOM).",
       };
 
       this.cache.set(cacheKey, result);

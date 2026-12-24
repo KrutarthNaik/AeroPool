@@ -7,6 +7,7 @@ import type {
   CreatePaymentOrderResponseDto,
   DriverAssignmentDto,
   DriverSettlementDto,
+  PassengerPaymentDto,
   PaymentReceiptDto,
   PaymentRefundDto,
   RideBookingDto,
@@ -30,6 +31,7 @@ import { MockMapsAdapter, type CoordinatePoint } from "../routing/maps.adapter.j
 import { InMemoryTripsRepository } from "../trips/trips.repository.js";
 import { InMemoryPaymentsRepository } from "./payments.repository.js";
 import {
+  PaymentsService,
   allocateMemberFinancialSplit,
   calculateCancellationRefundPaise,
 } from "./payments.service.js";
@@ -671,10 +673,102 @@ describe("@aeropool/api Razorpay payments, webhooks, refunds & Route settlements
     const cancelBody = (await cancelRes.json()) as {
       booking: RideBookingDto;
       refunds: PaymentRefundDto[];
+      coPassengerRefundsInitiated: number;
     };
     assert.equal(cancelBody.booking.status, "CANCELLED");
-    assert.equal(cancelBody.refunds.length, 2);
-    assert.ok(cancelBody.refunds.every((r) => r.status === "PROCESSED"));
+    // Passenger isolation: cancelling passenger receives ONLY their own refund record (not co-passenger's).
+    assert.equal(cancelBody.refunds.length, 1);
+    assert.equal(cancelBody.coPassengerRefundsInitiated, 1);
+    assert.equal(cancelBody.refunds[0]?.status, "PROCESSED");
+    const p2PaymentsRes = await fetch(`${hCancel.baseUrl}/payments/my`, {
+      headers: { Authorization: `Bearer ${cBooking.p2.token}` },
+    });
+    const p2Payments = (await p2PaymentsRes.json()) as { payments: PassengerPaymentDto[] };
+    assert.equal(p2Payments.payments[0]?.refunds.length, 1);
+    assert.equal(p2Payments.payments[0]?.refunds[0]?.status, "PROCESSED");
+    assert.notEqual(
+      p2Payments.payments[0]?.refunds[0]?.id,
+      cancelBody.refunds[0]?.id,
+    );
+
+    // Repeating cancellation on an already-cancelled booking fails with 409 without duplicate refunds.
+    const repeatCancel = await fetch(
+      `${hCancel.baseUrl}/payments/bookings/${cBooking.booking.id}/cancel-with-refund`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${cBooking.p1.token}` },
+        body: JSON.stringify({ reason: "Duplicate click" }),
+      },
+    );
+    assert.equal(repeatCancel.status, 409);
+    assert.equal(hCancel.paymentsRepo.refunds.size, 2);
+
+    // Cancelling an UNPAID booking initiates 0 refunds.
+    const hUnpaid = await setupHarness();
+    const uBooking = await hUnpaid.makeAcceptedAwaitingPaymentBooking();
+    const unpaidCancelRes = await fetch(
+      `${hUnpaid.baseUrl}/payments/bookings/${uBooking.booking.id}/cancel-with-refund`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${uBooking.p1.token}` },
+        body: JSON.stringify({ reason: "Changed plans before paying" }),
+      },
+    );
+    assert.equal(unpaidCancelRes.status, 200);
+    const unpaidCancelBody = (await unpaidCancelRes.json()) as {
+      booking: RideBookingDto;
+      refunds: PaymentRefundDto[];
+      coPassengerRefundsInitiated: number;
+    };
+    assert.equal(unpaidCancelBody.booking.status, "CANCELLED");
+    assert.equal(unpaidCancelBody.refunds.length, 0);
+    assert.equal(unpaidCancelBody.coPassengerRefundsInitiated, 0);
+    assert.equal(hUnpaid.paymentsRepo.refunds.size, 0);
+
+    // Duplicate/concurrent initiateRefund calls with the same idempotencyKey hit gateway only once.
+    const hIdem = await setupHarness();
+    const iBooking = await hIdem.makeAcceptedAwaitingPaymentBooking();
+    const ip1 = await hIdem.payAndVerify(iBooking.p1.token, iBooking.booking.id, "pay_idem_1");
+    let gatewayRefundCalls = 0;
+    const origCreateRefund = hIdem.gateway.createRefund.bind(hIdem.gateway);
+    hIdem.gateway.createRefund = async (args) => {
+      gatewayRefundCalls += 1;
+      return origCreateRefund(args);
+    };
+    const idemService = new PaymentsService(hIdem.paymentsRepo, hIdem.gateway, {
+      keySecret: TEST_KEY_SECRET,
+      webhookSecret: TEST_WEBHOOK_SECRET,
+      orderTtlMinutes: 15,
+      webhookReplayToleranceSeconds: 900,
+      routeEnabled: false,
+    });
+    const [rfA, rfB] = await Promise.all([
+      idemService.initiateRefund({
+        paymentId: ip1.orderBody.payment.id,
+        initiatedByUserId: iBooking.p1.userId,
+        amountPaise: ip1.orderBody.payment.amountPaise,
+        reason: "Idempotent refund check",
+        idempotencyKey: "idem_key_test_1",
+      }),
+      idemService.initiateRefund({
+        paymentId: ip1.orderBody.payment.id,
+        initiatedByUserId: iBooking.p1.userId,
+        amountPaise: ip1.orderBody.payment.amountPaise,
+        reason: "Idempotent refund check",
+        idempotencyKey: "idem_key_test_1",
+      }),
+    ]);
+    const rfRepeat = await idemService.initiateRefund({
+      paymentId: ip1.orderBody.payment.id,
+      initiatedByUserId: iBooking.p1.userId,
+      amountPaise: ip1.orderBody.payment.amountPaise,
+      reason: "Idempotent refund check",
+      idempotencyKey: "idem_key_test_1",
+    });
+    assert.equal(rfA.id, rfB.id);
+    assert.equal(rfA.id, rfRepeat.id);
+    assert.equal(gatewayRefundCalls, 1);
+    assert.equal(hIdem.paymentsRepo.refunds.size, 1);
 
     // 2. Gateway refund failure recorded without marking payment REFUNDED
     const hFail = await setupHarness();

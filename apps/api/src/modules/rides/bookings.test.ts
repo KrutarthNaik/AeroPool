@@ -502,4 +502,94 @@ describe("@aeropool/api shared ride bookings, smart waiting & lifecycle", () => 
       assert.equal(body.error.code, "FORBIDDEN_STATE_TRANSITION");
     }
   });
+
+  it("auto-normalizes full-seat WAIT_FOR_MORE bookings, blocks invalid DECLINE/departure updates, and enforces explicit re-acceptance", async () => {
+    const h = await setupHarness();
+    const p1 = await h.makePassenger("lc_p1", "lcp1@example.com", "+919866666601");
+    const p2 = await h.makePassenger("lc_p2", "lcp2@example.com", "+919866666602");
+    const p3 = await h.makePassenger("lc_p3", "lcp3@example.com", "+919866666603");
+
+    const t1 = await h.makeTrip(p1.profileId, { address: "Bandra West, Mumbai", lat: 19.06, lng: 72.83, seatCount: 1 });
+    const t2 = await h.makeTrip(p2.profileId, { address: "Worli, Mumbai", lat: 19.018, lng: 72.816, seatCount: 1 });
+    const t3 = await h.makeTrip(p3.profileId, { address: "Lower Parel, Mumbai", lat: 18.998, lng: 72.838, seatCount: 1 });
+
+    // 3/3 seats in a SEDAN auto-normalizes WAIT_FOR_MORE -> DEPART_IMMEDIATELY
+    const fullRes = await fetch(`${h.baseUrl}/passenger/bookings`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${p1.token}` },
+      body: JSON.stringify({
+        tripId: t1.id,
+        candidateTripIds: [t2.id, t3.id],
+        departureMode: "WAIT_FOR_MORE",
+      }),
+    });
+    assert.equal(fullRes.status, 201);
+    const { booking: full } = (await fullRes.json()) as { booking: RideBookingDto };
+    assert.equal(full.totalSeatsUsed, 3);
+    assert.equal(full.maxSeats, 3);
+    assert.equal(full.departureMode, "DEPART_IMMEDIATELY");
+
+    // Switching a full vehicle back to WAIT_FOR_MORE is rejected with 409 CAPACITY_FULL
+    const revertWait = await fetch(`${h.baseUrl}/passenger/bookings/${full.id}/departure-mode`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${p1.token}` },
+      body: JSON.stringify({ departureMode: "WAIT_FOR_MORE" }),
+    });
+    assert.equal(revertWait.status, 409);
+
+    // P1 accepts v1 idempotently (double click returns 200), then cannot DECLINE an already-accepted quote
+    const acc1 = await fetch(`${h.baseUrl}/passenger/bookings/${full.id}/respond`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${p1.token}` },
+      body: JSON.stringify({ action: "ACCEPT", expectedQuoteVersion: 1 }),
+    });
+    assert.equal(acc1.status, 200);
+    const accRepeat = await fetch(`${h.baseUrl}/passenger/bookings/${full.id}/respond`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${p1.token}` },
+      body: JSON.stringify({ action: "ACCEPT", expectedQuoteVersion: 1 }),
+    });
+    assert.equal(accRepeat.status, 200);
+    const declineAccepted = await fetch(`${h.baseUrl}/passenger/bookings/${full.id}/respond`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${p1.token}` },
+      body: JSON.stringify({ action: "DECLINE", expectedQuoteVersion: 1 }),
+    });
+    assert.equal(declineAccepted.status, 409);
+
+    // Expired reservations reject DECLINE and departure-mode changes
+    h.bookingsRepo.bookings.get(full.id)!.reservationExpiresAt = new Date(Date.now() - 60_000);
+    const declineExpired = await fetch(`${h.baseUrl}/passenger/bookings/${full.id}/respond`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${p2.token}` },
+      body: JSON.stringify({ action: "DECLINE", expectedQuoteVersion: 1 }),
+    });
+    assert.equal(declineExpired.status, 409);
+
+    // Open 2/3 WAIT_FOR_MORE booking: DEPART_IMMEDIATELY keeps AWAITING_ACCEPTANCE until all explicitly accept
+    const p4 = await h.makePassenger("lc_p4", "lcp4@example.com", "+919866666604");
+    const p5 = await h.makePassenger("lc_p5", "lcp5@example.com", "+919866666605");
+    const t4 = await h.makeTrip(p4.profileId, { address: "Bandra West, Mumbai", lat: 19.06, lng: 72.83 });
+    const t5 = await h.makeTrip(p5.profileId, { address: "Worli, Mumbai", lat: 19.018, lng: 72.816 });
+    const openRes = await fetch(`${h.baseUrl}/passenger/bookings`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${p4.token}` },
+      body: JSON.stringify({
+        tripId: t4.id,
+        candidateTripIds: [t5.id],
+        departureMode: "WAIT_FOR_MORE",
+      }),
+    });
+    assert.equal(openRes.status, 201);
+    const { booking: openB } = (await openRes.json()) as { booking: RideBookingDto };
+    assert.equal(openB.departureMode, "WAIT_FOR_MORE");
+    const switchRes = await fetch(`${h.baseUrl}/passenger/bookings/${openB.id}/departure-mode`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${p4.token}` },
+      body: JSON.stringify({ departureMode: "DEPART_IMMEDIATELY" }),
+    });
+    assert.equal(switchRes.status, 200);
+    const { booking: switched } = (await switchRes.json()) as { booking: RideBookingDto };
+    assert.equal(switched.status, "AWAITING_ACCEPTANCE");
+  });
 });

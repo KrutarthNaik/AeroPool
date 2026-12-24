@@ -395,9 +395,17 @@ export class RideBookingsService {
       now,
     });
 
+    // If the vehicle is already at seat or luggage capacity, no additional riders can join.
+    const vehicleFull =
+      quote.totalSeatsUsed >= quote.maxSeats ||
+      quote.totalLuggageUnits >= quote.maxLuggageUnits;
+    const effectiveDepartureMode: DepartureMode = vehicleFull
+      ? "DEPART_IMMEDIATELY"
+      : params.departureMode;
+
     return this.bookingsRepo.createBooking({
       airportCode: "BOM",
-      departureMode: params.departureMode,
+      departureMode: effectiveDepartureMode,
       requestingPassengerProfileId: params.passengerProfileId,
       ...quote,
     });

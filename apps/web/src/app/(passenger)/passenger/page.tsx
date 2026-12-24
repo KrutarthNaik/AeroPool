@@ -149,7 +149,7 @@ export default async function PassengerDashboardPage({
               href="#bookings"
               className="whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-semibold text-[#64748B] transition-colors hover:bg-[#E6F9F6] hover:text-[#007A6A]"
             >
-              Bookings & Live Ride ({bookings.length})
+              My Bookings ({bookings.length})
             </a>
             <a
               href="#verification"

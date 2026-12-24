@@ -144,6 +144,8 @@ export interface PaymentsServiceConfig {
 }
 
 export class PaymentsService {
+  private readonly inFlightRefunds = new Map<string, Promise<PaymentRefundDto>>();
+
   constructor(
     private readonly repository: PaymentsRepository,
     private readonly gateway: PaymentGateway,
@@ -783,6 +785,36 @@ export class PaymentsService {
     idempotencyKey: string;
     suppressGatewayThrow?: boolean;
   }): Promise<PaymentRefundDto> {
+    const inflight = this.inFlightRefunds.get(params.idempotencyKey);
+    if (inflight) {
+      return inflight;
+    }
+
+    const run = this.executeRefund(params).finally(() => {
+      this.inFlightRefunds.delete(params.idempotencyKey);
+    });
+    this.inFlightRefunds.set(params.idempotencyKey, run);
+    return run;
+  }
+
+  private async executeRefund(params: {
+    paymentId: string;
+    initiatedByUserId: string | null;
+    amountPaise?: number;
+    cancellationFeePaise?: number;
+    reason: string;
+    idempotencyKey: string;
+    suppressGatewayThrow?: boolean;
+  }): Promise<PaymentRefundDto> {
+    // Check idempotency key BEFORE calling gateway so duplicate/retried requests never double-refund.
+    const existingRefund = await this.repository.findRefundByIdempotencyKey(params.idempotencyKey);
+    if (
+      existingRefund &&
+      (existingRefund.status === "INITIATED" || existingRefund.status === "PROCESSED")
+    ) {
+      return existingRefund;
+    }
+
     const stored = await this.repository.findPaymentById(params.paymentId);
     if (!stored) {
       throw new AppError("Payment not found.", 404, "PAYMENT_NOT_FOUND");
@@ -870,7 +902,11 @@ export class PaymentsService {
     bookingId: string;
     bookingsService: RideBookingsService;
     reason?: string;
-  }): Promise<{ booking: RideBookingDto; refunds: PaymentRefundDto[] }> {
+  }): Promise<{
+    booking: RideBookingDto;
+    refunds: PaymentRefundDto[];
+    coPassengerRefundsInitiated: number;
+  }> {
     const preContext = await this.repository.getBookingPaymentContext(params.bookingId);
     if (!preContext) {
       throw new AppError("Ride booking not found.", 404, "BOOKING_NOT_FOUND");
@@ -880,6 +916,13 @@ export class PaymentsService {
     );
     if (!cancellerMember) {
       throw new AppError("You are not a member of this booking.", 403, "FORBIDDEN");
+    }
+    if (!ACTIVE_RIDE_MEMBER_STATUSES.includes(cancellerMember.status)) {
+      throw new AppError(
+        `Reservation is already ${cancellerMember.status}.`,
+        409,
+        "MEMBER_NOT_ACTIVE",
+      );
     }
 
     // Validate refund eligibility BEFORE cancelling the booking state
@@ -898,11 +941,13 @@ export class PaymentsService {
       passengerProfileId: params.passengerProfileId,
     });
 
-    const refunds: PaymentRefundDto[] = [];
+    // Enforce strict passenger isolation: return ONLY the requesting passenger's own refund(s).
+    const ownRefunds: PaymentRefundDto[] = [];
+    let coPassengerRefundsInitiated = 0;
     const reasonText = params.reason ?? "Passenger cancelled shared booking.";
 
     if (cancellerPayment && cancellerRefundCalc && cancellerRefundCalc.refundAmountPaise > 0) {
-      refunds.push(
+      ownRefunds.push(
         await this.initiateRefund({
           paymentId: cancellerPayment.id,
           initiatedByUserId: params.userId,
@@ -921,17 +966,16 @@ export class PaymentsService {
         if (coPayment.id === cancellerPayment?.id) continue;
         const net = coPayment.amountPaise - coPayment.refundedAmountPaise;
         if (net <= 0) continue;
-        refunds.push(
-          await this.initiateRefund({
-            paymentId: coPayment.id,
-            initiatedByUserId: null,
-            amountPaise: net,
-            cancellationFeePaise: 0,
-            reason: "Automatic full refund: shared ride cancelled due to insufficient passengers.",
-            idempotencyKey: `collapse_${coPayment.id}`,
-            suppressGatewayThrow: true,
-          }),
-        );
+        await this.initiateRefund({
+          paymentId: coPayment.id,
+          initiatedByUserId: null,
+          amountPaise: net,
+          cancellationFeePaise: 0,
+          reason: "Automatic full refund: shared ride cancelled due to insufficient passengers.",
+          idempotencyKey: `collapse_${coPayment.id}`,
+          suppressGatewayThrow: true,
+        });
+        coPassengerRefundsInitiated += 1;
       }
     }
 
@@ -949,7 +993,7 @@ export class PaymentsService {
                 ? "Shared ride cancelled"
                 : "Booking updated after cancellation",
             body:
-              refunds.length > 0
+              ownRefunds.length > 0 || coPassengerRefundsInitiated > 0
                 ? "Your booking cancellation has been processed and eligible refund initiated."
                 : "Your booking cancellation has been processed.",
             dedupeKey: `booking_cancel_refund:${params.bookingId}:${params.userId}`,
@@ -959,7 +1003,7 @@ export class PaymentsService {
         .catch(() => undefined);
     }
 
-    return { booking: updatedBooking, refunds };
+    return { booking: updatedBooking, refunds: ownRefunds, coPassengerRefundsInitiated };
   }
 
   public async expirePaymentTimeouts(): Promise<{

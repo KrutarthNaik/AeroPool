@@ -513,6 +513,50 @@ export class PrismaRideBookingsRepository implements RideBookingsRepository {
   }): Promise<RideBookingDto> {
     const now = params.now ?? new Date();
     if (params.action === "DECLINE") {
+      // Strictly validate unaccepted, unexpired quote eligibility before declining.
+      await this.prisma.$transaction(async (tx) => {
+        await tx.$queryRaw<Array<{ id: string }>>`
+          SELECT "id" FROM "RideBooking" WHERE "id" = ${params.bookingId} FOR UPDATE
+        `;
+        const booking = await tx.rideBooking.findUnique({
+          where: { id: params.bookingId },
+          include: { members: true },
+        });
+        if (!booking) {
+          throw new AppError("Booking not found.", 404, "BOOKING_NOT_FOUND");
+        }
+        const member = booking.members.find(
+          (m) => m.passengerProfileId === params.passengerProfileId,
+        );
+        if (!member) {
+          throw new AppError("Booking not found.", 404, "BOOKING_NOT_FOUND");
+        }
+        if (booking.status !== "AWAITING_ACCEPTANCE" && booking.status !== "AWAITING_PAYMENT") {
+          throw new AppError(
+            `Booking cannot be declined in status ${booking.status}.`,
+            409,
+            "INVALID_STATE_TRANSITION",
+          );
+        }
+        if (booking.reservationExpiresAt <= now) {
+          throw new AppError("Seat reservation has expired.", 409, "RESERVATION_EXPIRED");
+        }
+        if (params.expectedQuoteVersion !== booking.quoteVersion) {
+          throw new AppError(
+            "Quote has been updated. Please review the latest quote version.",
+            409,
+            "QUOTE_VERSION_STALE",
+          );
+        }
+        if (member.status !== "RESERVED" && member.status !== "REACCEPTANCE_REQUIRED") {
+          throw new AppError(
+            "Accepted quotes cannot be declined. Use Cancel Booking instead.",
+            409,
+            "INVALID_STATE_TRANSITION",
+          );
+        }
+      });
+
       return this.cancelMember({
         bookingId: params.bookingId,
         passengerProfileId: params.passengerProfileId,
@@ -562,6 +606,13 @@ export class PrismaRideBookingsRepository implements RideBookingsRepository {
           409,
           "QUOTE_VERSION_STALE",
         );
+      }
+      // Idempotent accept for duplicate clicks/retries on the current quote version.
+      if (member.status === "ACCEPTED" && member.acceptedQuoteVersion === booking.quoteVersion) {
+        return tx.rideBooking.findUniqueOrThrow({
+          where: { id: booking.id },
+          include: BOOKING_INCLUDE,
+        });
       }
 
       await tx.rideBookingMember.update({
@@ -642,6 +693,16 @@ export class PrismaRideBookingsRepository implements RideBookingsRepository {
         }
         if (booking.waitDeadlineAt <= now || booking.reservationExpiresAt <= now) {
           throw new AppError("Booking waiting window has expired.", 409, "RESERVATION_EXPIRED");
+        }
+        if (
+          booking.totalSeatsUsed >= booking.maxSeats ||
+          booking.totalLuggageUnits >= booking.maxLuggageUnits
+        ) {
+          throw new AppError(
+            "All seats or luggage capacity in this vehicle are already allocated.",
+            409,
+            "BOOKING_NOT_OPEN",
+          );
         }
         if (
           booking.members.some(
@@ -727,6 +788,10 @@ export class PrismaRideBookingsRepository implements RideBookingsRepository {
           where: { id: booking.id },
           data: {
             status: "AWAITING_ACCEPTANCE",
+            departureMode:
+              q.totalSeatsUsed >= q.maxSeats || q.totalLuggageUnits >= q.maxLuggageUnits
+                ? "DEPART_IMMEDIATELY"
+                : booking.departureMode,
             vehicleCategory: q.vehicleCategory,
             quoteVersion: nextQuoteVersion,
             pickupTerminal: q.pickupTerminal,
@@ -817,6 +882,13 @@ export class PrismaRideBookingsRepository implements RideBookingsRepository {
           409,
           "INVALID_STATE_TRANSITION",
         );
+      }
+      const now = params.now ?? new Date();
+      if (
+        (booking.status === "AWAITING_ACCEPTANCE" || booking.status === "AWAITING_PAYMENT") &&
+        booking.reservationExpiresAt <= now
+      ) {
+        throw new AppError("Seat reservation has expired.", 409, "RESERVATION_EXPIRED");
       }
 
       const leaveStatus =
@@ -937,7 +1009,11 @@ export class PrismaRideBookingsRepository implements RideBookingsRepository {
     departureMode: DepartureMode;
     now?: Date;
   }): Promise<RideBookingDto> {
+    const now = params.now ?? new Date();
     const updated = await this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw<Array<{ id: string }>>`
+        SELECT "id" FROM "RideBooking" WHERE "id" = ${params.bookingId} FOR UPDATE
+      `;
       const booking = await tx.rideBooking.findUnique({
         where: { id: params.bookingId },
         include: { members: true },
@@ -945,8 +1021,14 @@ export class PrismaRideBookingsRepository implements RideBookingsRepository {
       if (!booking) {
         throw new AppError("Booking not found.", 404, "BOOKING_NOT_FOUND");
       }
-      if (!booking.members.some((m) => m.passengerProfileId === params.passengerProfileId)) {
+      const member = booking.members.find(
+        (m) => m.passengerProfileId === params.passengerProfileId,
+      );
+      if (!member) {
         throw new AppError("Booking not found.", 404, "BOOKING_NOT_FOUND");
+      }
+      if (!ACTIVE_RIDE_MEMBER_STATUSES.includes(member.status as RideMemberStatus)) {
+        throw new AppError("Only active passengers can update departure mode.", 403, "FORBIDDEN");
       }
       if (booking.status !== "AWAITING_ACCEPTANCE" && booking.status !== "AWAITING_PAYMENT") {
         throw new AppError(
@@ -955,10 +1037,42 @@ export class PrismaRideBookingsRepository implements RideBookingsRepository {
           "INVALID_STATE_TRANSITION",
         );
       }
+      if (booking.reservationExpiresAt <= now) {
+        throw new AppError("Seat reservation has expired.", 409, "RESERVATION_EXPIRED");
+      }
 
       const active = booking.members.filter((m) =>
         ACTIVE_RIDE_MEMBER_STATUSES.includes(m.status as RideMemberStatus),
       );
+      if (active.length < 2) {
+        throw new AppError(
+          "At least two active passengers are required for a shared ride.",
+          409,
+          "INVALID_STATE_TRANSITION",
+        );
+      }
+      if (
+        booking.totalSeatsUsed > booking.maxSeats ||
+        booking.totalLuggageUnits > booking.maxLuggageUnits
+      ) {
+        throw new AppError(
+          "Vehicle capacity is exceeded for this group.",
+          409,
+          "CAPACITY_EXCEEDED",
+        );
+      }
+      if (
+        params.departureMode === "WAIT_FOR_MORE" &&
+        (booking.totalSeatsUsed >= booking.maxSeats ||
+          booking.totalLuggageUnits >= booking.maxLuggageUnits)
+      ) {
+        throw new AppError(
+          "All seats in this vehicle are already allocated.",
+          409,
+          "CAPACITY_FULL",
+        );
+      }
+
       const allAccepted = active.every(
         (m) => m.status === "ACCEPTED" && m.acceptedQuoteVersion === booking.quoteVersion,
       );
@@ -1355,6 +1469,35 @@ export class InMemoryRideBookingsRepository implements RideBookingsRepository {
   }): Promise<RideBookingDto> {
     const now = params.now ?? new Date();
     if (params.action === "DECLINE") {
+      const b = this.bookings.get(params.bookingId);
+      if (!b) throw new AppError("Booking not found.", 404, "BOOKING_NOT_FOUND");
+      const member = b.members.find((m) => m.passengerProfileId === params.passengerProfileId);
+      if (!member) throw new AppError("Booking not found.", 404, "BOOKING_NOT_FOUND");
+      if (b.status !== "AWAITING_ACCEPTANCE" && b.status !== "AWAITING_PAYMENT") {
+        throw new AppError(
+          `Booking cannot be declined in status ${b.status}.`,
+          409,
+          "INVALID_STATE_TRANSITION",
+        );
+      }
+      if (b.reservationExpiresAt <= now) {
+        throw new AppError("Seat reservation has expired.", 409, "RESERVATION_EXPIRED");
+      }
+      if (params.expectedQuoteVersion !== b.quoteVersion) {
+        throw new AppError(
+          "Quote has been updated. Please review the latest quote version.",
+          409,
+          "QUOTE_VERSION_STALE",
+        );
+      }
+      if (member.status !== "RESERVED" && member.status !== "REACCEPTANCE_REQUIRED") {
+        throw new AppError(
+          "Accepted quotes cannot be declined. Use Cancel Booking instead.",
+          409,
+          "INVALID_STATE_TRANSITION",
+        );
+      }
+
       return this.cancelMember({
         bookingId: params.bookingId,
         passengerProfileId: params.passengerProfileId,
@@ -1387,6 +1530,9 @@ export class InMemoryRideBookingsRepository implements RideBookingsRepository {
         409,
         "QUOTE_VERSION_STALE",
       );
+    }
+    if (member.status === "ACCEPTED" && member.acceptedQuoteVersion === b.quoteVersion) {
+      return mapBookingToDto(this.hydrate(b), params.passengerProfileId);
     }
 
     member.status = "ACCEPTED";
@@ -1429,6 +1575,13 @@ export class InMemoryRideBookingsRepository implements RideBookingsRepository {
     if (b.waitDeadlineAt <= now || b.reservationExpiresAt <= now) {
       throw new AppError("Booking waiting window has expired.", 409, "RESERVATION_EXPIRED");
     }
+    if (b.totalSeatsUsed >= b.maxSeats || b.totalLuggageUnits >= b.maxLuggageUnits) {
+      throw new AppError(
+        "All seats or luggage capacity in this vehicle are already allocated.",
+        409,
+        "BOOKING_NOT_OPEN",
+      );
+    }
     if (b.members.some((m) => m.passengerProfileId === params.requestingPassengerProfileId)) {
       throw new AppError("Passenger is already part of this booking.", 409, "DUPLICATE_MEMBER");
     }
@@ -1440,6 +1593,9 @@ export class InMemoryRideBookingsRepository implements RideBookingsRepository {
     const q = params.updatedQuote;
     b.quoteVersion += 1;
     b.status = "AWAITING_ACCEPTANCE";
+    if (q.totalSeatsUsed >= q.maxSeats || q.totalLuggageUnits >= q.maxLuggageUnits) {
+      b.departureMode = "DEPART_IMMEDIATELY";
+    }
     b.vehicleCategory = q.vehicleCategory;
     b.pickupTerminal = q.pickupTerminal;
     b.crossTerminal = q.crossTerminal;
@@ -1540,6 +1696,13 @@ export class InMemoryRideBookingsRepository implements RideBookingsRepository {
         "INVALID_STATE_TRANSITION",
       );
     }
+    const now = params.now ?? new Date();
+    if (
+      (b.status === "AWAITING_ACCEPTANCE" || b.status === "AWAITING_PAYMENT") &&
+      b.reservationExpiresAt <= now
+    ) {
+      throw new AppError("Seat reservation has expired.", 409, "RESERVATION_EXPIRED");
+    }
 
     member.status = params.reason?.toLowerCase().includes("declined") ? "DECLINED" : "CANCELLED";
     member.acceptedQuoteVersion = null;
@@ -1627,10 +1790,13 @@ export class InMemoryRideBookingsRepository implements RideBookingsRepository {
     departureMode: DepartureMode;
     now?: Date;
   }): Promise<RideBookingDto> {
+    const now = params.now ?? new Date();
     const b = this.bookings.get(params.bookingId);
     if (!b) throw new AppError("Booking not found.", 404, "BOOKING_NOT_FOUND");
-    if (!b.members.some((m) => m.passengerProfileId === params.passengerProfileId)) {
-      throw new AppError("Booking not found.", 404, "BOOKING_NOT_FOUND");
+    const member = b.members.find((m) => m.passengerProfileId === params.passengerProfileId);
+    if (!member) throw new AppError("Booking not found.", 404, "BOOKING_NOT_FOUND");
+    if (!ACTIVE_RIDE_MEMBER_STATUSES.includes(member.status)) {
+      throw new AppError("Only active passengers can update departure mode.", 403, "FORBIDDEN");
     }
     if (b.status !== "AWAITING_ACCEPTANCE" && b.status !== "AWAITING_PAYMENT") {
       throw new AppError(
@@ -1639,15 +1805,38 @@ export class InMemoryRideBookingsRepository implements RideBookingsRepository {
         "INVALID_STATE_TRANSITION",
       );
     }
-    b.departureMode = params.departureMode;
+    if (b.reservationExpiresAt <= now) {
+      throw new AppError("Seat reservation has expired.", 409, "RESERVATION_EXPIRED");
+    }
     const active = b.members.filter((m) => ACTIVE_RIDE_MEMBER_STATUSES.includes(m.status));
+    if (active.length < 2) {
+      throw new AppError(
+        "At least two active passengers are required for a shared ride.",
+        409,
+        "INVALID_STATE_TRANSITION",
+      );
+    }
+    if (b.totalSeatsUsed > b.maxSeats || b.totalLuggageUnits > b.maxLuggageUnits) {
+      throw new AppError("Vehicle capacity is exceeded for this group.", 409, "CAPACITY_EXCEEDED");
+    }
+    if (
+      params.departureMode === "WAIT_FOR_MORE" &&
+      (b.totalSeatsUsed >= b.maxSeats || b.totalLuggageUnits >= b.maxLuggageUnits)
+    ) {
+      throw new AppError(
+        "All seats in this vehicle are already allocated.",
+        409,
+        "CAPACITY_FULL",
+      );
+    }
+    b.departureMode = params.departureMode;
     const allAccepted = active.every(
       (m) => m.status === "ACCEPTED" && m.acceptedQuoteVersion === b.quoteVersion,
     );
     if (params.departureMode === "DEPART_IMMEDIATELY" && allAccepted && b.status === "AWAITING_ACCEPTANCE") {
       b.status = "AWAITING_PAYMENT";
     }
-    b.updatedAt = params.now ?? new Date();
+    b.updatedAt = now;
     return mapBookingToDto(this.hydrate(b), params.passengerProfileId);
   }
 

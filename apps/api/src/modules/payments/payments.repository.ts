@@ -172,6 +172,7 @@ export interface PaymentsRepository {
   ): Promise<{ payment: PassengerPaymentDto; bookingConfirmed: boolean }>;
   isBookingFullyPaid(bookingId: string): Promise<boolean>;
   expireTimedOutPaymentsAndBookings(now: Date): Promise<PassengerPaymentDto[]>;
+  findRefundByIdempotencyKey(idempotencyKey: string): Promise<PaymentRefundDto | null>;
   createOrUpdateRefundRecord(input: UpsertRefundInput): Promise<PaymentRefundDto>;
   findRefundByRazorpayRefundId(razorpayRefundId: string): Promise<PaymentRefundDto | null>;
   updateRefundByRazorpayRefundId(
@@ -828,11 +829,37 @@ export class PrismaPaymentsRepository implements PaymentsRepository {
     });
   }
 
+  public async findRefundByIdempotencyKey(
+    idempotencyKey: string,
+  ): Promise<PaymentRefundDto | null> {
+    const row = await this.prisma.paymentRefund.findUnique({ where: { idempotencyKey } });
+    return row ? mapRefundDto(row) : null;
+  }
+
   public async createOrUpdateRefundRecord(input: UpsertRefundInput): Promise<PaymentRefundDto> {
     return this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw<Array<{ id: string }>>`
+        SELECT "id" FROM "PassengerPayment" WHERE "id" = ${input.paymentId} FOR UPDATE
+      `;
       const existing = await tx.paymentRefund.findUnique({
         where: { idempotencyKey: input.idempotencyKey },
       });
+      if (!existing && input.status !== "FAILED") {
+        const payment = await tx.passengerPayment.findUniqueOrThrow({
+          where: { id: input.paymentId },
+          include: { refunds: true },
+        });
+        const activeRefunded = payment.refunds
+          .filter((r) => r.status !== "FAILED")
+          .reduce((sum, r) => sum + r.amountPaise, 0);
+        if (activeRefunded + input.amountPaise > payment.amountPaise) {
+          throw new AppError(
+            "Cumulative refunds cannot exceed the captured payment amount.",
+            409,
+            "REFUND_EXCEEDS_PAYMENT",
+          );
+        }
+      }
       const record = existing
         ? await tx.paymentRefund.update({
             where: { id: existing.id },
@@ -1452,11 +1479,33 @@ export class InMemoryPaymentsRepository implements PaymentsRepository {
     return capturedToRefund;
   }
 
+  public async findRefundByIdempotencyKey(
+    idempotencyKey: string,
+  ): Promise<PaymentRefundDto | null> {
+    const row = [...this.refunds.values()].find((r) => r.idempotencyKey === idempotencyKey);
+    return row ? mapRefundDto(row) : null;
+  }
+
   public async createOrUpdateRefundRecord(input: UpsertRefundInput): Promise<PaymentRefundDto> {
     const now = new Date();
     const existing = [...this.refunds.values()].find(
       (r) => r.idempotencyKey === input.idempotencyKey,
     );
+    if (!existing && input.status !== "FAILED") {
+      const p = this.payments.get(input.paymentId);
+      if (p) {
+        const activeRefunded = [...this.refunds.values()]
+          .filter((r) => r.paymentId === p.id && r.status !== "FAILED")
+          .reduce((sum, r) => sum + r.amountPaise, 0);
+        if (activeRefunded + input.amountPaise > p.amountPaise) {
+          throw new AppError(
+            "Cumulative refunds cannot exceed the captured payment amount.",
+            409,
+            "REFUND_EXCEEDS_PAYMENT",
+          );
+        }
+      }
+    }
     const record: StoredInMemoryRefund = existing
       ? {
           ...existing,

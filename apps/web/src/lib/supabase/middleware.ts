@@ -7,6 +7,11 @@ import { webEnv } from "@/lib/env";
  * responses carrying refreshed auth cookies with private, no-store caching.
  */
 export async function updateSupabaseSession(request: NextRequest): Promise<NextResponse> {
+  // Never mutate cookies or run getUser() while the OAuth PKCE callback route exchanges its code.
+  if (request.nextUrl.pathname === "/auth/callback") {
+    return NextResponse.next({ request });
+  }
+
   let supabaseResponse = NextResponse.next({ request });
 
   if (!webEnv.supabaseUrl || !webEnv.supabasePublishableKey) {

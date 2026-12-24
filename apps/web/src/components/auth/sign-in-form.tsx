@@ -49,6 +49,7 @@ export function SignInForm({
   }
 
   async function handleGoogleSignIn() {
+    if (oauthBusy || busy) return;
     setError(null);
     setOauthBusy(true);
     try {

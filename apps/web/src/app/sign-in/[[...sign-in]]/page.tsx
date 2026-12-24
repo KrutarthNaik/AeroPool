@@ -1,4 +1,4 @@
-import { CheckCircle2, PlaneLanding, ShieldCheck } from "lucide-react";
+import { AlertCircle, CheckCircle2, PlaneLanding, ShieldCheck } from "lucide-react";
 import Link from "next/link";
 import { Suspense } from "react";
 import { AccountSwitchButton } from "@/components/auth/account-switch-button";
@@ -47,6 +47,15 @@ async function SignInCardContent({
           </CardDescription>
         </CardHeader>
         <CardContent className="flex flex-col gap-2.5">
+          {initialError && (
+            <div
+              role="alert"
+              className="flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-800"
+            >
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>{initialError}</span>
+            </div>
+          )}
           <Link
             href={dashboardHref}
             className="inline-flex min-h-[42px] items-center justify-center rounded-lg bg-[#0B1426] px-4 text-sm font-semibold text-white hover:bg-[#14233F]"

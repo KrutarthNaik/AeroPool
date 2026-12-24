@@ -60,6 +60,7 @@ export function SignUpForm({
   }
 
   async function handleGoogleSignUp() {
+    if (oauthBusy || busy) return;
     setError(null);
     setOauthBusy(true);
     try {

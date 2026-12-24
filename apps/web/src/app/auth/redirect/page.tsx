@@ -13,6 +13,7 @@ export default async function PostAuthRedirectPage({
   const target = resolvePostAuthRedirect({
     isSignedIn: session.isSignedIn,
     meStatusCode: session.statusCode,
+    meErrorCode: session.errorCode,
     needsRegistration: session.needsRegistration,
     needsAccountRelink: session.needsAccountRelink,
     userRole: session.user?.role,

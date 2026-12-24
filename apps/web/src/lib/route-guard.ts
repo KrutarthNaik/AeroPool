@@ -84,6 +84,7 @@ function pathMatchesPrefix(path: string, prefix: string): boolean {
 export function resolvePostAuthRedirect(params: {
   isSignedIn: boolean;
   meStatusCode?: number;
+  meErrorCode?: string;
   needsRegistration?: boolean;
   needsAccountRelink?: boolean;
   userRole?: AccountRole | null;
@@ -91,6 +92,33 @@ export function resolvePostAuthRedirect(params: {
 }): string {
   if (!params.isSignedIn || params.meStatusCode === 401) {
     return "/sign-in";
+  }
+
+  if (params.meStatusCode === 503 || params.meErrorCode === "API_UNAVAILABLE") {
+    return (
+      "/sign-in?error_code=backend_unavailable&error=" +
+      encodeURIComponent(
+        "Signed in with Supabase, but the AeroPool backend API is unavailable. Please ensure the API server is running and try again.",
+      )
+    );
+  }
+
+  if (params.meStatusCode && params.meStatusCode >= 500) {
+    return (
+      "/sign-in?error_code=provisioning_error&error=" +
+      encodeURIComponent(
+        "Signed in with Supabase, but AeroPool could not load your profile from PostgreSQL. Please try again.",
+      )
+    );
+  }
+
+  if (params.meStatusCode === 403) {
+    const code = params.meErrorCode ?? "account_restricted";
+    const message =
+      params.meErrorCode === "DEV_TEST_ACCOUNT_FORBIDDEN"
+        ? "Development test accounts are disabled in production."
+        : "This AeroPool account is disabled or restricted. Please contact support or switch accounts.";
+    return `/sign-in?error_code=${encodeURIComponent(code)}&error=${encodeURIComponent(message)}`;
   }
 
   const safeNext = sanitizeInternalRedirect(params.requestedNext, "");

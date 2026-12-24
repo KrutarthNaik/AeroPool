@@ -168,5 +168,29 @@ describe("@aeropool/web route protection helpers", () => {
       }),
       "/sign-in",
     );
+
+    // Distinct backend/provisioning/account errors surface error_code on /sign-in
+    const backendDown = resolvePostAuthRedirect({
+      isSignedIn: true,
+      meStatusCode: 503,
+      meErrorCode: "API_UNAVAILABLE",
+      requestedNext: "/passenger",
+    });
+    assert.match(backendDown, /^\/sign-in\?error_code=backend_unavailable&error=/);
+
+    const provisioningErr = resolvePostAuthRedirect({
+      isSignedIn: true,
+      meStatusCode: 500,
+      requestedNext: "/passenger",
+    });
+    assert.match(provisioningErr, /^\/sign-in\?error_code=provisioning_error&error=/);
+
+    const disabledErr = resolvePostAuthRedirect({
+      isSignedIn: true,
+      meStatusCode: 403,
+      meErrorCode: "ACCOUNT_DISABLED",
+      requestedNext: "/driver",
+    });
+    assert.match(disabledErr, /^\/sign-in\?error_code=ACCOUNT_DISABLED&error=/);
   });
 });

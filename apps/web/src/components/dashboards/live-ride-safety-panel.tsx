@@ -2,6 +2,7 @@
 
 import {
   EMERGENCY_CONTACTS_INDIA,
+  MUMBAI_AIRPORT,
   SAFETY_INCIDENT_CATEGORIES,
   type LiveRideTrackingDto,
   type NotificationLogDto,
@@ -387,12 +388,12 @@ export function LiveRideSafetyPanel({
               </p>
               {tracking.driverDisplayName ? (
                 <>
-                  <p className="flex flex-wrap items-center gap-2 text-[#0B1426]">
+                  <div className="flex flex-wrap items-center gap-2 text-[#0B1426]">
                     <span className="font-semibold">{tracking.driverDisplayName}</span>
                     <Badge variant={tracking.driverVerified ? "emerald" : "warning"}>
                       {tracking.driverVerified ? "VERIFIED" : "UNVERIFIED"}
                     </Badge>
-                  </p>
+                  </div>
                   <p className="text-slate-600">
                     {tracking.vehicleMakeModel ?? tracking.vehicleLabel} (
                     {tracking.vehiclePlateNumber ?? "Pending"})
@@ -471,6 +472,7 @@ export function LiveRideSafetyPanel({
                   </strong>{" "}
                   • Expires{" "}
                   {new Date(l.expiresAt).toLocaleTimeString("en-IN", {
+                    timeZone: MUMBAI_AIRPORT.timezone,
                     hour: "2-digit",
                     minute: "2-digit",
                   })}

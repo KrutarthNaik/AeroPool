@@ -39,13 +39,13 @@ async function UnauthorizedContent({ requiredRaw }: { requiredRaw?: string }) {
       <CardContent className="space-y-4 text-center text-sm text-muted-foreground">
         {session.user && (
           <div className="space-y-1.5 rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-xs">
-            <p className="flex flex-wrap items-center justify-center gap-2">
+            <div className="flex flex-wrap items-center justify-center gap-2">
               <span>Signed in as</span>
               <strong className="text-[#0B1426]">
                 {session.user.email ?? session.user.phone ?? session.user.id}
               </strong>
               <Badge variant="sky">{session.user.role}</Badge>
-            </p>
+            </div>
             <p className="text-slate-600">
               Each AeroPool account holds one server-verified role. Existing sessions are never
               silently elevated or switched between portals.

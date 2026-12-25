@@ -1,6 +1,7 @@
 import path from "node:path";
 import dotenv from "dotenv";
 import {
+  AEROSHIELD_CODE_OF_CONDUCT_VERSION,
   MUMBAI_AIRPORT,
   OPERATOR_RATE_CARDS_PAISE,
   type PassengerFareBreakdownDto,
@@ -353,11 +354,23 @@ async function main(): Promise<void> {
     });
   }
 
-  // 4. Ensure main dev driver is ONLINE, near BOM T2, with valid future expiry dates.
+  // 4. Ensure AeroShield Code of Conduct is accepted on dev accounts and driver is ready at BOM T2.
+  await prisma.user.updateMany({
+    where: {
+      email: {
+        in: ["passenger@example.com", "driver@example.com"],
+      },
+    },
+    data: {
+      codeOfConductVersion: AEROSHIELD_CODE_OF_CONDUCT_VERSION,
+      codeOfConductAcceptedAt: now,
+    },
+  });
+
   await prisma.driverProfile.update({
     where: { id: mainDriver.id },
     data: {
-      availabilityStatus: "ONLINE",
+      availabilityStatus: "ON_TRIP",
       preferredTerminal: "T2",
       currentLatitude: 19.0974,
       currentLongitude: 72.8745,
@@ -401,6 +414,8 @@ async function main(): Promise<void> {
     update: {
       fullName: "Priya Deshmukh",
       isActive: true,
+      codeOfConductVersion: AEROSHIELD_CODE_OF_CONDUCT_VERSION,
+      codeOfConductAcceptedAt: now,
     },
     create: {
       supabaseUserId: "mock:demo_copax_1",
@@ -408,6 +423,8 @@ async function main(): Promise<void> {
       email: "demo.copax1@aeropool.local",
       fullName: "Priya Deshmukh",
       role: "PASSENGER",
+      codeOfConductVersion: AEROSHIELD_CODE_OF_CONDUCT_VERSION,
+      codeOfConductAcceptedAt: now,
       passengerProfile: {
         create: {
           preferredTerminal: "T2",
@@ -434,6 +451,8 @@ async function main(): Promise<void> {
     update: {
       fullName: "Rohan Kulkarni",
       isActive: true,
+      codeOfConductVersion: AEROSHIELD_CODE_OF_CONDUCT_VERSION,
+      codeOfConductAcceptedAt: now,
     },
     create: {
       supabaseUserId: "mock:demo_copax_2",
@@ -441,6 +460,8 @@ async function main(): Promise<void> {
       email: "demo.copax2@aeropool.local",
       fullName: "Rohan Kulkarni",
       role: "PASSENGER",
+      codeOfConductVersion: AEROSHIELD_CODE_OF_CONDUCT_VERSION,
+      codeOfConductAcceptedAt: now,
       passengerProfile: {
         create: {
           preferredTerminal: "T2",
@@ -467,6 +488,8 @@ async function main(): Promise<void> {
     update: {
       fullName: "Suresh Nair",
       isActive: true,
+      codeOfConductVersion: AEROSHIELD_CODE_OF_CONDUCT_VERSION,
+      codeOfConductAcceptedAt: now,
     },
     create: {
       supabaseUserId: "mock:demo_driver_2",
@@ -474,6 +497,8 @@ async function main(): Promise<void> {
       email: "demo.driver2@aeropool.local",
       fullName: "Suresh Nair",
       role: "DRIVER",
+      codeOfConductVersion: AEROSHIELD_CODE_OF_CONDUCT_VERSION,
+      codeOfConductAcceptedAt: now,
       driverProfile: {
         create: {
           partnerOperatorName: "AeroPool Partner Fleet (Demo)",
@@ -509,13 +534,25 @@ async function main(): Promise<void> {
   await prisma.driverProfile.update({
     where: { id: demoDriver2.id },
     data: {
-      availabilityStatus: "ON_TRIP",
+      availabilityStatus: "ONLINE",
       currentLatitude: 19.0942,
       currentLongitude: 72.8712,
       lastLocationAt: now,
     },
   });
   await setDriverLocationGeography(demoDriver2.id, 19.0942, 72.8712);
+
+  // Clear existing active demo/stale offers on both drivers so partial unique indexes never collide.
+  await prisma.driverAssignment.updateMany({
+    where: {
+      driverProfileId: { in: [mainDriver.id, demoDriver2.id] },
+      status: { in: ["OFFERED", "ACCEPTED"] },
+    },
+    data: {
+      status: "CANCELLED",
+      cancellationReason: "Reset by dev demo seeder",
+    },
+  });
 
   // 6. Scenario A — Matchable upcoming trips (UNMATCHED, BOM T2, Bandra/Khar/Santacruz corridor).
   const matchArrival = new Date(now.getTime() + 2 * HOUR_MS);
@@ -680,15 +717,16 @@ async function main(): Promise<void> {
       airportCode: "BOM",
       pickupTerminal: "T2",
       crossTerminal: false,
-      vehicleCategory: "SEDAN",
+      vehicleCategory: "SUV",
       quoteVersion: 1,
+      manifestVersion: 1,
       plannedPickupAt: pickupTime,
       waitDeadlineAt: new Date(now.getTime() + 20 * MIN_MS),
-      reservationExpiresAt: new Date(now.getTime() + 45 * MIN_MS),
+      reservationExpiresAt: new Date(now.getTime() + 4 * HOUR_MS),
       totalSeatsUsed: 2,
-      maxSeats: 3,
+      maxSeats: 4,
       totalLuggageUnits: 2,
-      maxLuggageUnits: 4,
+      maxLuggageUnits: 6,
       totalDistanceMeters: 13400,
       totalDurationSeconds: 2400,
       quotedGroupFarePaise: 112000,
@@ -700,17 +738,21 @@ async function main(): Promise<void> {
       platformCommissionBps: 1800,
       platformCommissionPaise: 20160,
       driverPayoutPaise: 91840,
-      assignedDriverProfileId: demoDriver2.id,
+      assignedDriverProfileId: mainDriver.id,
     },
     update: {
       status: "PICKUP",
+      vehicleCategory: "SUV",
+      maxSeats: 4,
+      maxLuggageUnits: 6,
+      manifestVersion: 1,
       plannedPickupAt: pickupTime,
       waitDeadlineAt: new Date(now.getTime() + 20 * MIN_MS),
-      reservationExpiresAt: new Date(now.getTime() + 45 * MIN_MS),
+      reservationExpiresAt: new Date(now.getTime() + 4 * HOUR_MS),
       quotedGroupFarePaise: 112000,
       platformCommissionPaise: 20160,
       driverPayoutPaise: 91840,
-      assignedDriverProfileId: demoDriver2.id,
+      assignedDriverProfileId: mainDriver.id,
       cancellationReason: null,
     },
   });
@@ -788,21 +830,24 @@ async function main(): Promise<void> {
     create: {
       id: "demo_assign_active_pickup",
       rideBookingId: "demo_booking_active_pickup",
-      driverProfileId: demoDriver2.id,
+      driverProfileId: mainDriver.id,
       status: "ACCEPTED",
-      estimatedPickupEtaMinutes: 6,
-      dispatchScore: 93.2,
+      estimatedPickupEtaMinutes: 4,
+      dispatchScore: 95.4,
       guaranteedPayoutPaise: 91840,
       payoutStatus: "PENDING",
-      offerExpiresAt: new Date(now.getTime() + HOUR_MS),
+      offerExpiresAt: new Date(now.getTime() + 4 * HOUR_MS),
       acceptedAt: new Date(now.getTime() - 8 * MIN_MS),
     },
     update: {
+      driverProfileId: mainDriver.id,
       status: "ACCEPTED",
-      estimatedPickupEtaMinutes: 6,
+      estimatedPickupEtaMinutes: 4,
       guaranteedPayoutPaise: 91840,
       payoutStatus: "PENDING",
-      offerExpiresAt: new Date(now.getTime() + HOUR_MS),
+      offerExpiresAt: new Date(now.getTime() + 4 * HOUR_MS),
+      completedAt: null,
+      cancellationReason: null,
     },
   });
 
@@ -888,7 +933,7 @@ async function main(): Promise<void> {
     create: {
       id: "demo_live_loc_pickup",
       rideBookingId: "demo_booking_active_pickup",
-      driverProfileId: demoDriver2.id,
+      driverProfileId: mainDriver.id,
       latitude: 19.0942,
       longitude: 72.8712,
       heading: 82,
@@ -896,11 +941,11 @@ async function main(): Promise<void> {
       accuracyMeters: 12,
       driverConsentGranted: true,
       trackingActive: true,
-      estimatedEtaMinutes: 6,
+      estimatedEtaMinutes: 4,
       lastPingAt: now,
     },
     update: {
-      driverProfileId: demoDriver2.id,
+      driverProfileId: mainDriver.id,
       latitude: 19.0942,
       longitude: 72.8712,
       heading: 82,
@@ -908,7 +953,7 @@ async function main(): Promise<void> {
       accuracyMeters: 12,
       driverConsentGranted: true,
       trackingActive: true,
-      estimatedEtaMinutes: 6,
+      estimatedEtaMinutes: 4,
       lastPingAt: now,
       stoppedAt: null,
     },
@@ -1481,7 +1526,7 @@ async function main(): Promise<void> {
     create: {
       id: "demo_assign_offered",
       rideBookingId: "demo_booking_offered_to_driver",
-      driverProfileId: mainDriver.id,
+      driverProfileId: demoDriver2.id,
       status: "OFFERED",
       estimatedPickupEtaMinutes: 4,
       dispatchScore: 94.5,
@@ -1490,7 +1535,7 @@ async function main(): Promise<void> {
       offerExpiresAt: new Date(now.getTime() + 4 * HOUR_MS),
     },
     update: {
-      driverProfileId: mainDriver.id,
+      driverProfileId: demoDriver2.id,
       status: "OFFERED",
       estimatedPickupEtaMinutes: 4,
       dispatchScore: 94.5,
@@ -1879,15 +1924,15 @@ async function main(): Promise<void> {
       rideBookingId: "demo_booking_active_pickup",
       eventType: "DRIVER_ARRIVED" as const,
       title: "Cab approaching BOM T2 pickup bay",
-      body: "Honda City (MH02DM2001) is ~6 min away. Share boarding OTP 4821 upon pickup.",
+      body: "SUV (MH02SB2002) is ~4 min away. Share boarding OTP 4821 upon pickup.",
     },
     {
       dedupeKey: "demo-notif-drv-offer",
       userId: driverUser.id,
-      rideBookingId: "demo_booking_offered_to_driver",
+      rideBookingId: "demo_booking_active_pickup",
       eventType: "RIDE_REQUEST" as const,
-      title: "New shared SUV ride request",
-      body: "BOM T2 → Lower Parel & Worli · 2 passengers · Guaranteed payout ₹1,344.80.",
+      title: "Active shared SUV pickup at BOM T2",
+      body: "BOM T2 → Powai & Vikhroli West · 2 passengers · Guaranteed payout ₹918.40.",
     },
     {
       dedupeKey: "demo-notif-drv-pay",
@@ -1913,10 +1958,255 @@ async function main(): Promise<void> {
     });
   }
 
+  // Scenario F — Current Booking in AWAITING_PAYMENT (passenger@example.com ready to pay ₹580.00).
+  const payArr = new Date(now.getTime() + 65 * MIN_MS);
+  const payDate = formatDateYmd(payArr);
+  const payPickup = new Date(now.getTime() + 90 * MIN_MS);
+
+  await upsertDemoTrip({
+    id: "demo_trip_pax_pay_test",
+    passengerProfileId: mainPassenger.id,
+    status: "MATCHED",
+    terminalCode: "T2",
+    flightNumber: "6E 512",
+    arrivalDate: payDate,
+    flightStatus: "SCHEDULED",
+    scheduledArrivalAt: payArr,
+    estimatedArrivalAt: payArr,
+    destinationPlaceId: "demo:bandra-west-pay",
+    destinationAddress: "Carter Road, Bandra West, Mumbai",
+    destinationLatitude: 19.0604,
+    destinationLongitude: 72.8256,
+    routeDistanceMeters: 10400,
+    routeDurationSeconds: 1860,
+    routeSummary: "Western Express Hwy → Bandra West",
+    pickupWindowStart: payPickup,
+    pickupWindowEnd: new Date(payPickup.getTime() + 45 * MIN_MS),
+  });
+
+  await upsertDemoTrip({
+    id: "demo_trip_copax2_pay_test",
+    passengerProfileId: copax2.id,
+    status: "MATCHED",
+    terminalCode: "T2",
+    flightNumber: "6E 512",
+    arrivalDate: payDate,
+    flightStatus: "SCHEDULED",
+    scheduledArrivalAt: payArr,
+    estimatedArrivalAt: payArr,
+    destinationPlaceId: "demo:worli-pay",
+    destinationAddress: "Worli Naka, Mumbai",
+    destinationLatitude: 19.0169,
+    destinationLongitude: 72.8178,
+    routeDistanceMeters: 14200,
+    routeDurationSeconds: 2400,
+    routeSummary: "Bandra-Worli Sea Link → Worli",
+    pickupWindowStart: payPickup,
+    pickupWindowEnd: new Date(payPickup.getTime() + 45 * MIN_MS),
+  });
+
+  const payFare1 = buildFareBreakdown({
+    baseAndPickupSharePaise: 18000,
+    sharedSegmentsPaise: 27750,
+    exclusiveDetourPaise: 10000,
+    tollSharePaise: 2250,
+    totalFarePaise: 58000,
+    soloFarePaise: 96000,
+    sharedLabel: "BOM T2 → Bandra WEH Shared Leg",
+    sharedDistanceMeters: 8200,
+    sharedDurationSeconds: 1380,
+    exclusiveLabel: "Carter Road Drop-off",
+    exclusiveDistanceMeters: 2200,
+    exclusiveDurationSeconds: 480,
+  });
+  const payFare2 = buildFareBreakdown({
+    baseAndPickupSharePaise: 18000,
+    sharedSegmentsPaise: 27750,
+    exclusiveDetourPaise: 18000,
+    tollSharePaise: 2250,
+    totalFarePaise: 66000,
+    soloFarePaise: 108000,
+    sharedLabel: "BOM T2 → Bandra WEH Shared Leg",
+    sharedDistanceMeters: 8200,
+    sharedDurationSeconds: 1380,
+    exclusiveLabel: "Worli Naka Extension",
+    exclusiveDistanceMeters: 6000,
+    exclusiveDurationSeconds: 1020,
+  });
+
+  await prisma.rideBooking.upsert({
+    where: { id: "demo_booking_awaiting_payment" },
+    create: {
+      id: "demo_booking_awaiting_payment",
+      status: "AWAITING_PAYMENT",
+      departureMode: "DEPART_IMMEDIATELY",
+      airportCode: "BOM",
+      pickupTerminal: "T2",
+      crossTerminal: false,
+      vehicleCategory: "SEDAN",
+      quoteVersion: 1,
+      manifestVersion: 1,
+      plannedPickupAt: payPickup,
+      waitDeadlineAt: new Date(now.getTime() + 4 * HOUR_MS),
+      reservationExpiresAt: new Date(now.getTime() + 6 * HOUR_MS),
+      totalSeatsUsed: 2,
+      maxSeats: 3,
+      totalLuggageUnits: 2,
+      maxLuggageUnits: 4,
+      totalDistanceMeters: 16400,
+      totalDurationSeconds: 2880,
+      quotedGroupFarePaise: 124000,
+      baseFarePaise: 24000,
+      pickupChargePaise: 12000,
+      tollPaise: 4500,
+      distanceChargePaise: 63500,
+      timeChargePaise: 20000,
+      platformCommissionBps: 1800,
+      platformCommissionPaise: 22320,
+      driverPayoutPaise: 101680,
+      assignedDriverProfileId: null,
+    },
+    update: {
+      status: "AWAITING_PAYMENT",
+      departureMode: "DEPART_IMMEDIATELY",
+      quoteVersion: 1,
+      manifestVersion: 1,
+      plannedPickupAt: payPickup,
+      waitDeadlineAt: new Date(now.getTime() + 4 * HOUR_MS),
+      reservationExpiresAt: new Date(now.getTime() + 6 * HOUR_MS),
+      quotedGroupFarePaise: 124000,
+      platformCommissionPaise: 22320,
+      driverPayoutPaise: 101680,
+      assignedDriverProfileId: null,
+      cancellationReason: null,
+    },
+  });
+
+  await prisma.rideBookingMember.upsert({
+    where: { id: "demo_member_pay_1" },
+    create: {
+      id: "demo_member_pay_1",
+      rideBookingId: "demo_booking_awaiting_payment",
+      tripRequestId: "demo_trip_pax_pay_test",
+      passengerProfileId: mainPassenger.id,
+      status: "ACCEPTED",
+      dropOffOrder: 1,
+      generalArea: "Bandra West, Mumbai",
+      estimatedWaitingMinutes: 10,
+      additionalTravelMinutes: 5,
+      baseAndPickupSharePaise: payFare1.baseAndPickupSharePaise,
+      sharedSegmentsPaise: payFare1.sharedSegmentsPaise,
+      exclusiveDetourPaise: payFare1.exclusiveDetourPaise,
+      tollSharePaise: payFare1.tollSharePaise,
+      totalFarePaise: payFare1.totalFarePaise,
+      soloFarePaise: payFare1.soloFarePaise,
+      savingsPaise: payFare1.savingsPaise,
+      savingsPercent: payFare1.savingsPercent,
+      fareBreakdownJson: payFare1 as unknown as Prisma.InputJsonValue,
+      acceptedQuoteVersion: 1,
+      quoteLockedAt: now,
+    },
+    update: {
+      status: "ACCEPTED",
+      acceptedQuoteVersion: 1,
+      quoteLockedAt: now,
+      boardedAt: null,
+      droppedOffAt: null,
+      boardingOtpCode: null,
+      fareBreakdownJson: payFare1 as unknown as Prisma.InputJsonValue,
+    },
+  });
+
+  await prisma.rideBookingMember.upsert({
+    where: { id: "demo_member_pay_2" },
+    create: {
+      id: "demo_member_pay_2",
+      rideBookingId: "demo_booking_awaiting_payment",
+      tripRequestId: "demo_trip_copax2_pay_test",
+      passengerProfileId: copax2.id,
+      status: "ACCEPTED",
+      dropOffOrder: 2,
+      generalArea: "Worli, Mumbai",
+      estimatedWaitingMinutes: 10,
+      additionalTravelMinutes: 9,
+      baseAndPickupSharePaise: payFare2.baseAndPickupSharePaise,
+      sharedSegmentsPaise: payFare2.sharedSegmentsPaise,
+      exclusiveDetourPaise: payFare2.exclusiveDetourPaise,
+      tollSharePaise: payFare2.tollSharePaise,
+      totalFarePaise: payFare2.totalFarePaise,
+      soloFarePaise: payFare2.soloFarePaise,
+      savingsPaise: payFare2.savingsPaise,
+      savingsPercent: payFare2.savingsPercent,
+      fareBreakdownJson: payFare2 as unknown as Prisma.InputJsonValue,
+      acceptedQuoteVersion: 1,
+      quoteLockedAt: now,
+    },
+    update: {
+      status: "ACCEPTED",
+      acceptedQuoteVersion: 1,
+      quoteLockedAt: now,
+      boardedAt: null,
+      droppedOffAt: null,
+      boardingOtpCode: null,
+      fareBreakdownJson: payFare2 as unknown as Prisma.InputJsonValue,
+    },
+  });
+
+  // Remove any previous test payment rows for passenger@example.com on this booking so Pay ₹580.00 is ready.
+  await prisma.passengerPayment.deleteMany({
+    where: {
+      rideBookingId: "demo_booking_awaiting_payment",
+      passengerProfileId: mainPassenger.id,
+    },
+  });
+
+  // Keep co-passenger's ₹660.00 payment CAPTURED so paying ₹580.00 immediately CONFIRMS the ride.
+  await prisma.passengerPayment.upsert({
+    where: { id: "demo_pay_awaiting_copax2" },
+    create: {
+      id: "demo_pay_awaiting_copax2",
+      rideBookingId: "demo_booking_awaiting_payment",
+      bookingMemberId: "demo_member_pay_2",
+      passengerProfileId: copax2.id,
+      quoteVersion: 1,
+      providerMode: "mock",
+      status: "CAPTURED",
+      amountPaise: 66000,
+      platformCommissionPaise: 11880,
+      driverPayoutSharePaise: 54120,
+      razorpayOrderId: "order_demo_awaiting_copax2",
+      razorpayPaymentId: "pay_demo_awaiting_copax2",
+      paymentMethod: "upi",
+      paymentMethodHint: "ro***@okaxis",
+      receiptNumber: "AERO-DEMO-PAY-COPAX2",
+      receiptSnapshotJson: buildReceiptSnapshot({
+        receiptNumber: "AERO-DEMO-PAY-COPAX2",
+        issuedAt: now,
+        paymentId: "demo_pay_awaiting_copax2",
+        rideBookingId: "demo_booking_awaiting_payment",
+        razorpayOrderId: "order_demo_awaiting_copax2",
+        razorpayPaymentId: "pay_demo_awaiting_copax2",
+        paymentMethod: "upi",
+        pickupTerminal: "T2",
+        vehicleLabel: "Premium Sedan",
+        fare: payFare2,
+        platformCommissionPaise: 11880,
+        driverPayoutSharePaise: 54120,
+      }) as unknown as Prisma.InputJsonValue,
+      expiresAt: new Date(now.getTime() + 6 * HOUR_MS),
+      capturedAt: now,
+    },
+    update: {
+      status: "CAPTURED",
+      expiresAt: new Date(now.getTime() + 6 * HOUR_MS),
+      capturedAt: now,
+    },
+  });
+
   console.log("[demo-seed] Demo data seeded successfully (idempotent).");
-  console.log("  Passenger (passenger@example.com): 1 UNMATCHED matchable trip (AI 665), 1 active PICKUP booking (OTP 4821), 1 COMPLETED booking with receipt & 5-star review");
-  console.log("  Driver (driver@example.com): ONLINE at BOM T2, 1 OFFERED SUV booking (payout ₹1,344.80; OTPs 5192 / 8407), 2 COMPLETED bookings (1 SETTLED, 1 DEFERRED)");
-  console.log("  Admin (admin@example.com): 3 PricingRuleConfigs, 8 mock CAPTURED payments, 2 settlements, 1 OPEN dispute, 1 OPEN SOS alert, 1 safety complaint, audit logs");
+  console.log("  Passenger (passenger@example.com): 1 AWAITING_PAYMENT Current Booking (₹580.00 ready to pay), 1 active PICKUP Live Ride paired with driver@example.com (OTP 4821), 1 UNMATCHED matchable trip (AI 665), 1 COMPLETED booking");
+  console.log("  Driver (driver@example.com): ON_TRIP on active PICKUP Live Ride with passenger@example.com (OTPs 4821 / 7394; payout ₹918.40), 2 COMPLETED bookings (1 SETTLED, 1 DEFERRED)");
+  console.log("  Admin (admin@example.com): 3 PricingRuleConfigs, mock CAPTURED payments, 2 settlements, 1 OPEN dispute, 1 OPEN SOS alert, 1 safety complaint, audit logs");
 }
 
 main()

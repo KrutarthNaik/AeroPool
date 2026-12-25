@@ -23,6 +23,11 @@ describe("@aeropool/api configuration and health endpoint", () => {
     });
   });
 
+  it("auto-selects live maps with a configured key, respecting explicit mock mode", () => {
+    assert.equal(loadEnv({ NODE_ENV: "development", GEOAPIFY_API_KEY: "test-key" }).MAPS_PROVIDER_MODE, "live");
+    assert.equal(loadEnv({ NODE_ENV: "development", GEOAPIFY_API_KEY: "test-key", MAPS_PROVIDER_MODE: "mock" }).MAPS_PROVIDER_MODE, "mock");
+  });
+
   it("throws when a non-mock integration mode is enabled without required credentials", () => {
     assert.throws(
       () =>

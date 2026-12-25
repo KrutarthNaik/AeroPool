@@ -152,7 +152,7 @@ const JOURNEY_STEPS = [
   {
     step: "01",
     title: "Add Flight & Destination",
-    body: "Enter your BOM arrival flight (or manual ETA), terminal, luggage size, and Mumbai drop-off corridor.",
+    body: "Enter your BOM arrival flight (or manual ETA), terminal, luggage size, and drop-off destination.",
     icon: PlaneLanding,
   },
   {

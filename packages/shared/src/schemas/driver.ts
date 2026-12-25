@@ -2,7 +2,6 @@ import { z } from "zod";
 import { TerminalCodeSchema } from "./auth.js";
 import type { RideBookingStatus } from "./bookings.js";
 import { VEHICLE_CATEGORIES, type VehicleCategory } from "./matching.js";
-import { isWithinMumbaiBounds } from "./trips.js";
 
 export const DRIVER_AVAILABILITY_STATUSES = ["OFFLINE", "ONLINE", "ON_TRIP"] as const;
 export type DriverAvailabilityStatus = (typeof DRIVER_AVAILABILITY_STATUSES)[number];
@@ -55,17 +54,7 @@ export const UpdateDriverAvailabilitySchema = z
         message: "Both currentLatitude and currentLongitude must be provided together.",
       });
     }
-    if (
-      hasLat &&
-      hasLng &&
-      !isWithinMumbaiBounds(data.currentLatitude!, data.currentLongitude!)
-    ) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: ["currentLatitude"],
-        message: "Driver location must be within the Mumbai Metropolitan Region service area.",
-      });
-    }
+
   });
 
 export const RespondAssignmentSchema = z

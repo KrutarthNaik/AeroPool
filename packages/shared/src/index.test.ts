@@ -133,15 +133,15 @@ describe("@aeropool/shared constants and schemas", () => {
     assert.equal(validReject.status, "REJECTED");
   });
 
-  it("validates trip registration, Mumbai bounds, manual arrival time, and boarding pass consent", () => {
+  it("validates intercity trip registration, coordinate ranges, manual arrival time, and boarding pass consent", () => {
     const query = FlightLookupQuerySchema.parse({
       flightNumber: "6e 501",
       arrivalDate: "2026-12-22",
     });
     assert.equal(query.flightNumber, "6E501");
 
-    // Out-of-bounds destination (Delhi instead of Mumbai) rejected
-    assert.throws(() =>
+    // Valid intercity destination accepted.
+    assert.doesNotThrow(() =>
       CreateTripRequestSchema.parse({
         terminalCode: "T2",
         flightNumber: "AI101",
@@ -213,10 +213,16 @@ describe("@aeropool/shared constants and schemas", () => {
     });
     assert.equal(matrix.sources.length, 1);
 
-    assert.throws(() =>
+    assert.doesNotThrow(() =>
       RouteMatrixRequestSchema.parse({
         sources: [{ latitude: 19.0896, longitude: 72.8656 }],
         targets: [{ latitude: 28.6139, longitude: 77.209 }],
+      }),
+    );
+    assert.throws(() =>
+      RouteMatrixRequestSchema.parse({
+        sources: [{ latitude: 19.0896, longitude: 72.8656 }],
+        targets: [{ latitude: 91, longitude: 77.209 }],
       }),
     );
   });
@@ -243,6 +249,7 @@ describe("@aeropool/shared constants and schemas", () => {
     assert.equal(area.includes("16th Road"), false);
     assert.ok(area.includes("Bandra West"));
     assert.ok(area.includes("Mumbai"));
+    assert.equal(extractGeneralDestinationArea("Pinned destination (18.52040, 73.85670)"), "Pinned destination");
   });
 
   it("rejects client-supplied amounts/sensitive payment fields and validates Razorpay Route account IDs", () => {
@@ -289,7 +296,7 @@ describe("@aeropool/shared constants and schemas", () => {
     });
     assert.equal(ping.consentGranted, true);
 
-    assert.throws(() =>
+    assert.doesNotThrow(() =>
       DriverLocationPingSchema.parse({
         latitude: 28.6139,
         longitude: 77.209,

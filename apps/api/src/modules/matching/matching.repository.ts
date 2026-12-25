@@ -345,7 +345,8 @@ export class PrismaMatchingRepository implements MatchingRepository {
     requester: EligibleMatchingTrip,
     options: { radiusMeters: number; maxCandidates: number },
   ): Promise<EligibleMatchingTrip[]> {
-    // PostGIS ST_DWithin pre-filter bounds candidate queries before invoking Geoapify Route Matrix.
+    // Scale the pre-filter to either trip's road length for intercity corridors.
+    // The bounded matrix and detour/savings gates still decide actual compatibility.
     const rows = await this.prisma.$queryRaw<Array<{ id: string }>>`
       SELECT t."id"
       FROM "PassengerTripRequest" t
@@ -372,7 +373,7 @@ export class PrismaMatchingRepository implements MatchingRepository {
         AND ST_DWithin(
           t."destinationLocation",
           ST_SetSRID(ST_MakePoint(${requester.destinationLongitude}, ${requester.destinationLatitude}), 4326)::geography,
-          ${options.radiusMeters}
+          GREATEST(${options.radiusMeters}, t."routeDistanceMeters", ${requester.routeDistanceMeters})
         )
       ORDER BY ST_Distance(
         t."destinationLocation",
@@ -916,7 +917,7 @@ export class InMemoryMatchingRepository implements MatchingRepository {
         trip.destinationLatitude,
         trip.destinationLongitude,
       );
-      if (distance > options.radiusMeters) continue;
+      if (distance > Math.max(options.radiusMeters, trip.routeDistanceMeters, requester.routeDistanceMeters)) continue;
 
       candidates.push({ trip, distance });
     }

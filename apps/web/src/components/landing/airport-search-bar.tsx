@@ -51,13 +51,13 @@ export function AirportSearchBar() {
           <label className="flex flex-col rounded-xl bg-slate-50 px-3.5 py-2 text-left transition-colors focus-within:bg-white focus-within:ring-2 focus-within:ring-[#00BFA6]">
             <span className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-[#64748B]">
               <MapPin className="h-3 w-3 text-[#00897B]" aria-hidden="true" />
-              Mumbai Destination
+              Drop-off Destination
             </span>
             <input
               type="text"
               value={destination}
               onChange={(e) => setDestination(e.target.value)}
-              placeholder="Bandra West, BKC, Powai..."
+              placeholder="Address, landmark or city..."
               className="mt-0.5 w-full bg-transparent text-sm font-medium text-[#0B1426] placeholder:text-[#64748B]/75 focus:outline-none"
             />
           </label>

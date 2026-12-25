@@ -85,6 +85,8 @@ export function PassengerTripsManager({
   const [terminalCode, setTerminalCode] = useState<"T1" | "T2">(
     initialSearch?.terminal ?? defaultTerminal,
   );
+  const terminalRef = useRef(terminalCode);
+  terminalRef.current = terminalCode;
   const [flightNumber, setFlightNumber] = useState(initialSearch?.flight ?? "");
   const [arrivalDate, setArrivalDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [flightResult, setFlightResult] = useState<FlightLookupResultDto | null>(null);
@@ -94,6 +96,10 @@ export function PassengerTripsManager({
 
   // Destination & Route
   const [destQuery, setDestQuery] = useState(initialSearch?.destination ?? "");
+  const [destinationBusy, setDestinationBusy] = useState(false);
+  const [destinationMessage, setDestinationMessage] = useState<string | null>(null);
+  const [manualPin, setManualPin] = useState(false);
+  const [coordinateInput, setCoordinateInput] = useState("");
   const [suggestions, setSuggestions] = useState<PlaceSuggestionDto[]>([]);
   const [placesMode, setPlacesMode] = useState<"mock" | "live" | null>(null);
   const [selectedDest, setSelectedDest] = useState<{
@@ -144,7 +150,7 @@ export function PassengerTripsManager({
 
   useEffect(() => {
     const trimmed = destQuery.trim();
-    if (trimmed.length < 2 || (selectedDest && trimmed === selectedDest.address)) {
+    if (destinationBusy || trimmed.length < 2 || (selectedDest && trimmed === selectedDest.address)) {
       setSuggestions([]);
       return;
     }
@@ -161,10 +167,12 @@ export function PassengerTripsManager({
           if (controller.signal.aborted) return;
           setPlacesMode(res.providerMode);
           setSuggestions(res.suggestions);
+          setDestinationMessage(res.suggestions.length ? null : "No suggestions. Try a full address or select a point on the map.");
         } catch (err) {
           if (err instanceof DOMException && err.name === "AbortError") return;
           if (!controller.signal.aborted) {
             setSuggestions([]);
+            setDestinationMessage(err instanceof Error ? err.message : "Address search unavailable. Try a map pin.");
           }
         }
       })();
@@ -174,7 +182,7 @@ export function PassengerTripsManager({
       clearTimeout(timer);
       controller.abort();
     };
-  }, [destQuery, selectedDest, getToken]);
+  }, [destQuery, selectedDest, getToken, destinationBusy]);
 
   async function refreshRoute(
     term: "T1" | "T2",
@@ -182,7 +190,7 @@ export function PassengerTripsManager({
     lng: number,
     options?: { force?: boolean },
   ): Promise<boolean> {
-    const routeKey = `${term}:${lat.toFixed(5)}:${lng.toFixed(5)}`;
+    const routeKey = `${term}:${lat}:${lng}`;
     if (!options?.force && lastRouteKeyRef.current === routeKey && routeEstimate && !routeError) {
       return true;
     }
@@ -191,6 +199,7 @@ export function PassengerTripsManager({
     const controller = new AbortController();
     routeAbortRef.current = controller;
     setRouteBusy(true);
+    setRouteEstimate(null);
     setRouteError(null);
     try {
       const token = await getToken();
@@ -209,6 +218,7 @@ export function PassengerTripsManager({
       });
       if (!controller.signal.aborted) {
         setRouteEstimate(route);
+        setPlacesMode(route.providerMode);
         setRouteError(null);
         lastRouteKeyRef.current = routeKey;
         return true;
@@ -232,43 +242,56 @@ export function PassengerTripsManager({
     }
   }
 
-  async function handleSelectSuggestion(s: PlaceSuggestionDto) {
+  function beginDestinationSelection() {
     setError(null);
+    setDestinationMessage(null);
     setSuggestions([]);
     geocodeAbortRef.current?.abort();
+    routeAbortRef.current?.abort();
+    setRouteBusy(false);
+    setRouteEstimate(null);
+    setRouteError(null);
+    lastRouteKeyRef.current = null;
     const controller = new AbortController();
     geocodeAbortRef.current = controller;
+    setDestinationBusy(true);
+    return controller;
+  }
+
+  async function handleSelectSuggestion(s?: PlaceSuggestionDto) {
+    const query = destQuery.trim();
+    if (!s && query.length < 3) return;
+    const controller = beginDestinationSelection();
+    setManualPin(false);
+    setSelectedDest(null);
     try {
       const token = await getToken();
-      const geo = await apiFetch<GeocodeResultDto>(
-        `/maps/geocode?placeId=${encodeURIComponent(s.placeId)}`,
-        { token, signal: controller.signal },
-      );
+      const param = s ? `placeId=${encodeURIComponent(s.placeId)}` : `address=${encodeURIComponent(query)}`;
+      const geo = await apiFetch<GeocodeResultDto>(`/maps/geocode?${param}`,
+        { token, signal: controller.signal });
       if (controller.signal.aborted) return;
-      if (!geo.withinServiceArea) {
-        setError("Selected destination is outside the Mumbai Metropolitan Region service area.");
-        return;
-      }
+      setPlacesMode(geo.providerMode);
       setSelectedDest({
-        placeId: geo.placeId,
-        address: geo.formattedAddress,
-        latitude: geo.latitude,
-        longitude: geo.longitude,
+        placeId: geo.placeId, address: geo.formattedAddress,
+        latitude: geo.latitude, longitude: geo.longitude,
       });
       setDestQuery(geo.formattedAddress);
-      await refreshRoute(terminalCode, geo.latitude, geo.longitude);
+      await refreshRoute(terminalRef.current, geo.latitude, geo.longitude);
     } catch (err) {
-      if (err instanceof DOMException && err.name === "AbortError") return;
-      setError(err instanceof Error ? err.message : "Failed to geocode destination.");
+      if (!controller.signal.aborted) {
+        setDestinationMessage(err instanceof Error ? err.message : "Address not found. Select a point on the map.");
+      }
+    } finally {
+      if (geocodeAbortRef.current === controller) setDestinationBusy(false);
     }
   }
 
   async function handleMapClick(latitude: number, longitude: number) {
-    setError(null);
-    setSuggestions([]);
-    geocodeAbortRef.current?.abort();
-    const controller = new AbortController();
-    geocodeAbortRef.current = controller;
+    const controller = beginDestinationSelection();
+    const pinLabel = `Pinned destination (${latitude.toFixed(5)}, ${longitude.toFixed(5)})`;
+    setManualPin(true);
+    setSelectedDest({ placeId: "", address: pinLabel, latitude, longitude });
+    setDestQuery(pinLabel);
     try {
       const token = await getToken();
       const geo = await apiFetch<GeocodeResultDto>(
@@ -277,22 +300,27 @@ export function PassengerTripsManager({
       );
       if (controller.signal.aborted) return;
       setPlacesMode(geo.providerMode);
-      if (!geo.withinServiceArea) {
-        setError("Clicked map location is outside the Mumbai Metropolitan Region service area.");
-        return;
-      }
-      setSelectedDest({
-        placeId: geo.placeId,
-        address: geo.formattedAddress,
-        latitude: geo.latitude,
-        longitude: geo.longitude,
-      });
-      setDestQuery(geo.formattedAddress);
-      await refreshRoute(terminalCode, geo.latitude, geo.longitude);
-    } catch (err) {
-      if (err instanceof DOMException && err.name === "AbortError") return;
-      setError(err instanceof Error ? err.message : "Failed to reverse-geocode clicked location.");
+      const address = geo.formattedAddress || pinLabel;
+      setSelectedDest({ placeId: "", address, latitude, longitude });
+      setDestQuery(address);
+    } catch {
+      if (controller.signal.aborted) return;
+      setDestinationMessage("Address lookup unavailable. Your exact pin is saved; optionally enter the address below.");
+    } finally {
+      if (geocodeAbortRef.current === controller) setDestinationBusy(false);
     }
+    if (!controller.signal.aborted) await refreshRoute(terminalRef.current, latitude, longitude);
+  }
+
+  function selectEnteredCoordinates() {
+    const parts = coordinateInput.trim().split(/[,\s]+/);
+    const [lat, lng] = parts.map(Number);
+    if (parts.length !== 2 || !parts[0] || !parts[1] || lat === undefined || lng === undefined ||
+      !Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) {
+      setDestinationMessage("Enter valid latitude and longitude, separated by a comma.");
+      return;
+    }
+    void handleMapClick(lat, lng);
   }
 
   async function handleLookupFlight() {
@@ -313,6 +341,7 @@ export function PassengerTripsManager({
       if (res.flight.available) {
         setUseManualTime(false);
         if (res.flight.terminalCode) {
+          terminalRef.current = res.flight.terminalCode;
           setTerminalCode(res.flight.terminalCode);
           if (selectedDest) {
             await refreshRoute(
@@ -342,6 +371,12 @@ export function PassengerTripsManager({
   }
 
   function resetForm() {
+    geocodeAbortRef.current?.abort();
+    routeAbortRef.current?.abort();
+    setDestinationBusy(false);
+    setRouteBusy(false);
+    setManualPin(false);
+    setDestinationMessage(null);
     setEditingTripId(null);
     setFlightNumber("");
     setFlightResult(null);
@@ -367,7 +402,13 @@ export function PassengerTripsManager({
   }
 
   function startEdit(trip: PassengerTripDto) {
+    geocodeAbortRef.current?.abort();
+    routeAbortRef.current?.abort();
+    setDestinationBusy(false);
+    setManualPin(false);
+    setDestinationMessage(null);
     setEditingTripId(trip.id);
+    terminalRef.current = trip.terminalCode;
     setTerminalCode(trip.terminalCode);
     setFlightNumber(trip.flightNumber);
     setArrivalDate(trip.arrivalDate);
@@ -416,7 +457,12 @@ export function PassengerTripsManager({
     setNotice(null);
 
     if (!selectedDest) {
-      setError("Search and select a Mumbai destination from the autocomplete list.");
+      setError("Search for an address or select your exact destination on the map.");
+      return;
+    }
+
+    if (destinationBusy || routeBusy || routeError || !routeEstimate || routeEstimate.originTerminal !== terminalCode) {
+      setError("Please wait for a valid driving route or retry the route calculation.");
       return;
     }
 
@@ -439,7 +485,7 @@ export function PassengerTripsManager({
               terminalCode,
               arrivalTimeSource: useManualTime ? "MANUAL" : undefined,
               manualArrivalTime: useManualTime ? manualIso : undefined,
-              destinationPlaceId: selectedDest.placeId || undefined,
+              destinationPlaceId: selectedDest.placeId,
               destinationAddress: selectedDest.address,
               destinationLatitude: selectedDest.latitude,
               destinationLongitude: selectedDest.longitude,
@@ -604,6 +650,7 @@ export function PassengerTripsManager({
                     value={terminalCode}
                     onChange={(e) => {
                       const next = e.target.value as "T1" | "T2";
+                      terminalRef.current = next;
                       setTerminalCode(next);
                       if (selectedDest) {
                         void refreshRoute(next, selectedDest.latitude, selectedDest.longitude);
@@ -770,21 +817,42 @@ export function PassengerTripsManager({
                 </div>
                 {placesMode && <Badge variant="sky">MAPS: {placesMode.toUpperCase()}</Badge>}
               </div>
-              <div className="relative">
-                <Input
-                  value={destQuery}
-                  onChange={(e) => {
-                    setDestQuery(e.target.value);
-                    if (selectedDest && e.target.value !== selectedDest.address) {
+              <div className="relative space-y-2">
+                <label htmlFor="destination-search" className="text-xs font-semibold text-slate-700">Search any address or place in India</label>
+                <div className="flex flex-wrap gap-2 sm:flex-nowrap">
+                  <Input
+                    id="destination-search"
+                    value={destQuery}
+                    onChange={(e) => {
+                      geocodeAbortRef.current?.abort();
+                      routeAbortRef.current?.abort();
+                      setDestinationBusy(false);
+                      setRouteBusy(false);
+                      setManualPin(false);
+                      setDestinationMessage(null);
+                      setDestQuery(e.target.value);
                       setSelectedDest(null);
                       setRouteEstimate(null);
                       setRouteError(null);
                       lastRouteKeyRef.current = null;
-                    }
-                  }}
-                  placeholder="Type a Mumbai area (e.g. Bandra West, BKC, Powai, Andheri)..."
-                  required
-                />
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        if (!destinationBusy && destQuery.trim().length >= 3) void handleSelectSuggestion();
+                      }
+                    }}
+                    placeholder="Society, street, landmark, city or PIN code"
+                    autoComplete="off"
+                    required
+                  />
+                  <Button type="button" disabled={destinationBusy || destQuery.trim().length < 3}
+                    onClick={() => void handleSelectSuggestion()}>
+                    {destinationBusy ? "Locating..." : "Search"}
+                  </Button>
+                </div>
+                {destinationMessage && <p role="status" className="text-xs text-amber-800">{destinationMessage}</p>}
+                {placesMode === "mock" && <p className="text-xs text-amber-800">Demo mode: address search is limited to sample places and routes are illustrative. Use a pin, or enable live Geoapify for real addresses.</p>}
                 {suggestions.length > 0 && (
                   <ul className="mt-1 max-h-52 overflow-auto rounded-xl border border-slate-200 bg-white shadow-aero-md">
                     {suggestions.map((s) => (
@@ -803,6 +871,26 @@ export function PassengerTripsManager({
                 )}
               </div>
 
+              <details className="rounded-lg border border-slate-200 p-3">
+                <summary className="cursor-pointer text-xs font-semibold text-slate-700">Enter latitude and longitude manually</summary>
+                <div className="mt-2 flex flex-wrap gap-2 sm:flex-nowrap">
+                  <Input aria-label="Destination coordinates" placeholder="19.4559, 72.8114"
+                    value={coordinateInput} onChange={(e) => setCoordinateInput(e.target.value)} />
+                  <Button type="button" variant="outline" onClick={selectEnteredCoordinates}>Plot pin</Button>
+                </div>
+              </details>
+              {manualPin && selectedDest && (
+                <div className="space-y-1">
+                  <label htmlFor="pin-address" className="text-xs font-semibold text-slate-700">Drop-off address or landmark (optional correction)</label>
+                  <Input id="pin-address" value={selectedDest.address} maxLength={300}
+                    disabled={destinationBusy}
+                    onChange={(e) => {
+                      setSelectedDest({ ...selectedDest, address: e.target.value });
+                      setDestQuery(e.target.value);
+                    }} />
+                </div>
+              )}
+              {routeBusy && <p role="status" className="text-xs text-slate-600">Calculating driving route…</p>}
               {selectedDest && routeError && (
                 <div
                   role="alert"
@@ -873,6 +961,7 @@ export function PassengerTripsManager({
                   }
                   routeCoordinates={routeEstimate?.coordinates}
                   attribution={routeEstimate?.attribution}
+                  mockRoute={routeEstimate?.providerMode === "mock"}
                   onSelectCoordinates={(lat, lng) => void handleMapClick(lat, lng)}
                 />
               </div>

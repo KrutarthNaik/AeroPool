@@ -56,10 +56,16 @@ class DeterministicMumbaiMapsAdapter extends MockMapsAdapter {
       if (k === "18.998,72.838") return "PAREL";
       if (k === "18.907,72.815") return "COLABA";
       if (k === "19.218,72.978") return "THANE";
+      if (k === "18.755,73.406") return "LONAVALA";
+      if (k === "18.520,73.857") return "PUNE";
       return "OTHER";
     };
 
     const edge: Record<string, [number, number]> = {
+      "BOM->LONAVALA": [95000, 6300],
+      "BOM->PUNE": [150000, 9800],
+      "LONAVALA->PUNE": [57000, 3600],
+      "PUNE->LONAVALA": [57000, 3600],
       "BOM->BANDRA": [8500, 1080],
       "BOM->WORLI": [13500, 1680],
       "BOM->PAREL": [15000, 1920],
@@ -193,6 +199,7 @@ describe("@aeropool/api deterministic flight-aware passenger matching engine", (
         address: string;
         lat: number;
         lng: number;
+        routeDistanceMeters?: number;
         seatCount?: number;
         luggageCount?: number;
         luggageSize?: LuggageSize;
@@ -223,7 +230,7 @@ describe("@aeropool/api deterministic flight-aware passenger matching engine", (
         destinationAddress: opts.address,
         destinationLatitude: opts.lat,
         destinationLongitude: opts.lng,
-        routeDistanceMeters: 10000,
+        routeDistanceMeters: opts.routeDistanceMeters ?? 10000,
         routeDurationSeconds: 1500,
         routeSummary: "Test route",
         routePolyline: null,
@@ -328,6 +335,28 @@ describe("@aeropool/api deterministic flight-aware passenger matching engine", (
     assert.equal(serialized.includes("secret_hash_p2_boarding_pass"), false);
     assert.equal(serialized.includes("Peninsula Park"), false);
     assert.ok(serialized.includes("Worli, Mumbai"));
+  });
+
+  it("considers intercity destinations beyond the local matching radius and preserves route-based savings", async () => {
+    const h = await setupHarness();
+    const p1 = await h.createPassenger({ id: "intercity1", email: "intercity1@example.com", phone: "+919811111190" });
+    const p2 = await h.createPassenger({ id: "intercity2", email: "intercity2@example.com", phone: "+919811111191" });
+    const t1 = await h.createTrip(p1.profileId, {
+      flightNumber: "AI101", pickupStartIso: `${FUTURE_DATE}T10:00:00Z`,
+      address: "Pune, Maharashtra", lat: 18.5204, lng: 73.8567, routeDistanceMeters: 150000,
+    });
+    await h.createTrip(p2.profileId, {
+      flightNumber: "AI102", pickupStartIso: `${FUTURE_DATE}T10:05:00Z`,
+      address: "Lonavala, Maharashtra", lat: 18.7546, lng: 73.4062, routeDistanceMeters: 95000,
+    });
+    const res = await fetch(`${h.baseUrl}/passenger/matches/candidates/${t1.id}`, {
+      headers: { Authorization: `Bearer ${p1.token}` },
+    });
+    assert.equal(res.status, 200);
+    const body = (await res.json()) as MatchCandidatesResponseDto;
+    assert.equal(body.candidatesEvaluated, 1);
+    assert.ok(body.matches.length > 0);
+    assert.ok(body.matches[0]!.currentUserSummary.estimatedSavingsInr > 0);
   });
 
   it("blocks unverified passengers, opt-out pooling, and respects SAME_FLIGHT_ONLY preferences", async () => {

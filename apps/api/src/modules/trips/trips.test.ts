@@ -212,8 +212,10 @@ describe("@aeropool/api passenger trips, Aviationstack & Geoapify integration", 
     assert.equal(geo.longitude, 72.8295);
     assert.equal(geo.withinServiceArea, true);
 
-    const rev = await adapter.reverseGeocode({ latitude: 19.0604, longitude: 72.8266 });
+    const rev = await adapter.reverseGeocode({ latitude: 19.0596, longitude: 72.8295 });
     assert.equal(rev.formattedAddress, "Pali Hill, Bandra West, Mumbai");
+    assert.equal(rev.latitude, 19.0596);
+    assert.equal(rev.longitude, 72.8295);
     assert.equal(rev.withinServiceArea, true);
 
     const route = await adapter.estimateRoute({
@@ -532,7 +534,7 @@ describe("@aeropool/api passenger trips, Aviationstack & Geoapify integration", 
     assert.equal(netErrFlight.message.includes("test-as-key"), false);
   });
 
-  it("handles autocomplete, geocoding, reverse geocoding, route & route matrix endpoints and Mumbai bounds", async () => {
+  it("handles autocomplete, geocoding, reverse geocoding, route & route matrix endpoints including intercity destinations", async () => {
     const { baseUrl, passengerToken } = await startServer();
 
     const acRes = await fetch(`${baseUrl}/maps/autocomplete?query=Bandra`, {
@@ -598,7 +600,25 @@ describe("@aeropool/api passenger trips, Aviationstack & Geoapify integration", 
     assert.equal(matrix.cells.length, 1);
     assert.ok(matrix.cells[0]!.distanceMeters > 1000);
 
-    // Out-of-bounds destination rejected
+    // Intercity route and exact manually selected pin accepted in explicit mock mode.
+    const outside = await fetch(`${baseUrl}/maps/reverse-geocode?latitude=18.5204&longitude=73.8567`, {
+      headers: { Authorization: `Bearer ${passengerToken}` },
+    });
+    assert.equal(outside.status, 200);
+    const outsidePin = (await outside.json()) as GeocodeResultDto;
+    assert.equal(outsidePin.latitude, 18.5204);
+    assert.equal(outsidePin.longitude, 73.8567);
+    assert.equal(outsidePin.withinServiceArea, true);
+    const intercityRoute = await fetch(`${baseUrl}/maps/route`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${passengerToken}` },
+      body: JSON.stringify({ terminalCode: "T2", destinationLatitude: 18.5204, destinationLongitude: 73.8567 }),
+    });
+    assert.equal(intercityRoute.status, 200);
+    const intercity = (await intercityRoute.json()) as RouteEstimateDto;
+    assert.ok(intercity.distanceMeters > route.distanceMeters);
+    assert.equal(intercity.providerMode, "mock");
+    // Invalid coordinates rejected
     const badRoute = await fetch(`${baseUrl}/maps/route`, {
       method: "POST",
       headers: {
@@ -608,7 +628,7 @@ describe("@aeropool/api passenger trips, Aviationstack & Geoapify integration", 
       body: JSON.stringify({
         airportCode: "BOM",
         terminalCode: "T2",
-        destinationLatitude: 28.6139,
+        destinationLatitude: 91,
         destinationLongitude: 77.209,
       }),
     });

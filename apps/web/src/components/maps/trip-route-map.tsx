@@ -2,7 +2,7 @@
 
 import "leaflet/dist/leaflet.css";
 import { MUMBAI_AIRPORT } from "@aeropool/shared";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { MapHudOverlay } from "@/components/ui/aero-primitives";
 import { webEnv } from "@/lib/env";
 
@@ -14,6 +14,7 @@ export interface TripRouteMapProps {
   destination: { latitude: number; longitude: number; label: string } | null;
   routeCoordinates?: [number, number][] | null;
   attribution?: string;
+  mockRoute?: boolean;
   onSelectCoordinates?: (latitude: number, longitude: number) => void;
 }
 
@@ -27,11 +28,16 @@ export function TripRouteMap({
   destination,
   routeCoordinates,
   attribution,
+  mockRoute,
   onSelectCoordinates,
 }: TripRouteMapProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<import("leaflet").Map | null>(null);
   const layerGroupRef = useRef<import("leaflet").LayerGroup | null>(null);
+  const [ready, setReady] = useState(false);
+  const lastSelection = useRef<string | null>(null);
+  const manualPin = useRef<string | null>(null);
+  const fitRef = useRef<(() => void) | null>(null);
   const onSelectRef = useRef(onSelectCoordinates);
   onSelectRef.current = onSelectCoordinates;
 
@@ -70,8 +76,11 @@ export function TripRouteMap({
       layerGroupRef.current = group;
 
       map.on("click", (event: import("leaflet").LeafletMouseEvent) => {
-        onSelectRef.current?.(event.latlng.lat, event.latlng.lng);
+        const point = event.latlng.wrap();
+        manualPin.current = `${point.lat},${point.lng}`;
+        onSelectRef.current?.(point.lat, point.lng);
       });
+      setReady(true);
     }
 
     void initMap();
@@ -81,6 +90,8 @@ export function TripRouteMap({
       if (mapRef.current) {
         mapRef.current.remove();
         mapRef.current = null;
+        lastSelection.current = null;
+        fitRef.current = null;
         layerGroupRef.current = null;
       }
     };
@@ -94,7 +105,7 @@ export function TripRouteMap({
     async function syncLayers() {
       const map = mapRef.current;
       const group = layerGroupRef.current;
-      if (!map || !group) return;
+      if (!ready || !map || !group) return;
 
       const L = await import("leaflet");
       if (cancelled) return;
@@ -118,30 +129,44 @@ export function TripRouteMap({
 
       if (destination) {
         const destLatLng: [number, number] = [destination.latitude, destination.longitude];
-        L.circleMarker(destLatLng, {
-          radius: 8,
-          color: "#00897B",
-          weight: 2.5,
-          fillColor: "#00BFA6",
-          fillOpacity: 0.95,
-        })
-          .bindPopup(destination.label)
-          .addTo(group);
-
-        const polylinePoints: [number, number][] =
-          routeCoordinates && routeCoordinates.length >= 2
-            ? routeCoordinates
-            : [originLatLng, destLatLng];
-
-        const line = L.polyline(polylinePoints, {
-          color: "#0B1426",
-          weight: 4,
-          opacity: 0.85,
+        const marker = L.marker(destLatLng, {
+          draggable: Boolean(onSelectRef.current),
+          title: "Destination — drag to adjust",
+          icon: L.divIcon({
+            className: "",
+            html: '<span style="display:block;width:23px;height:23px;border-radius:50% 50% 50% 0;transform:rotate(-45deg);background:#00897B;border:3px solid white;box-shadow:0 2px 6px #0005"></span>',
+            iconSize: [25, 25],
+            iconAnchor: [12, 24],
+          }),
         }).addTo(group);
+        const popup = document.createElement("span");
+        popup.textContent = destination.label;
+        marker.bindPopup(popup);
+        marker.on("dragend", () => {
+          const point = marker.getLatLng().wrap();
+          manualPin.current = `${point.lat},${point.lng}`;
+          onSelectRef.current?.(point.lat, point.lng);
+        });
 
-        map.fitBounds(line.getBounds().pad(0.25), { maxZoom: 15 });
+        const points = routeCoordinates && routeCoordinates.length >= 2
+          ? routeCoordinates : [originLatLng, destLatLng];
+        if (routeCoordinates && routeCoordinates.length >= 2) {
+          L.polyline(points, {
+            color: "#0B1426", weight: 4, opacity: 0.85,
+            dashArray: mockRoute ? "7 7" : undefined,
+          }).addTo(group);
+        }
+        fitRef.current = () => map.fitBounds(L.latLngBounds(points).pad(0.18), { maxZoom: 15 });
+        const selectedKey = `${terminalCode}:${destination.latitude},${destination.longitude}`;
+        if (lastSelection.current !== selectedKey) {
+          lastSelection.current = selectedKey;
+          if (manualPin.current !== `${destination.latitude},${destination.longitude}`) {
+            fitRef.current();
+          }
+        }
       } else {
-        map.setView(originLatLng, 12);
+        fitRef.current = () => map.setView(originLatLng, 12);
+        if (lastSelection.current === null) fitRef.current();
       }
     }
 
@@ -150,17 +175,17 @@ export function TripRouteMap({
     return () => {
       cancelled = true;
     };
-  }, [terminalCode, destination, routeCoordinates]);
+  }, [ready, terminalCode, destination, routeCoordinates, mockRoute]);
 
   return (
     <div className="space-y-1.5">
       <div className="relative">
         <div
           ref={containerRef}
-          className="relative z-0 h-64 w-full overflow-hidden rounded-xl border border-slate-200 bg-slate-100"
+          className="relative z-0 h-80 w-full sm:h-96 overflow-hidden rounded-xl border border-slate-200 bg-slate-100"
           aria-label="Interactive Mumbai Airport route map"
         />
-        <div className="pointer-events-none absolute left-3 top-3 z-[400]">
+        <div className="pointer-events-none absolute left-14 top-3 z-[400]">
           <MapHudOverlay
             tone={destination ? "teal" : "navy"}
             label={
@@ -170,9 +195,13 @@ export function TripRouteMap({
             }
           />
         </div>
+        <button type="button" onClick={() => fitRef.current?.()}
+          className="absolute bottom-8 right-3 z-[400] rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold shadow-sm">
+          {destination ? "Fit route" : "Back to airport"}
+        </button>
       </div>
       <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#64748B]">
-        <span>Click anywhere on the map to set your Mumbai destination via reverse geocoding.</span>
+        <span>Zoom or pan anywhere, tap to drop a pin, then drag the pin to adjust your exact destination.</span>
         <span>{attribution ?? "Powered by Geoapify | © OpenStreetMap contributors"}</span>
       </div>
     </div>

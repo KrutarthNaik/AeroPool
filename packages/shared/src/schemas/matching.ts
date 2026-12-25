@@ -102,6 +102,8 @@ export type MatchingWeights = z.infer<typeof MatchingWeightsSchema>;
  * neighborhood/area (e.g. "Bandra West, Mumbai") and never an exact home address.
  */
 export function extractGeneralDestinationArea(address: string): string {
+  // Pin-only labels can contain exact coordinate pairs; never expose them in match previews.
+  if (/[-+]?\d{1,3}\.\d+\s*,\s*[-+]?\d{1,3}\.\d+/.test(address)) return "Pinned destination";
   const cleaned = address
     .replace(/\b(flat|apt|apartment|unit|floor|flr|plot|shop|house|room|suite|wing|building|bldg|tower|block|gate|door|no\.?)\s*[a-z0-9\-\/]+/gi, "")
     .replace(/^\s*#?\d+[a-z\-\/]*\s*,?\s*/i, "")
@@ -112,7 +114,7 @@ export function extractGeneralDestinationArea(address: string): string {
     .map((p) => p.replace(/\b\d{6}\b/g, "").trim())
     .filter((p) => p.length > 0 && !/^(india|maharashtra|in)$/i.test(p));
 
-  if (parts.length === 0) return "Mumbai Area";
+  if (parts.length === 0) return "Destination area";
   if (parts.length === 1) return parts[0]!;
 
   // Remove overly granular road/lane prefix if a neighborhood and city follow.

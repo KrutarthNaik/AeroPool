@@ -30,7 +30,7 @@ const EnvSchema = z.object({
   PROVISIONED_ADMIN_PHONES: z.string().optional(),
 
   AUTH_PROVIDER_MODE: z.enum(["mock", "live"]).optional(),
-  MAPS_PROVIDER_MODE: z.enum(["mock", "live"]).default("mock"),
+  MAPS_PROVIDER_MODE: z.enum(["mock", "live"]).optional(),
   FLIGHT_PROVIDER_MODE: z.enum(["mock", "sandbox", "live"]).default("mock"),
   PAYMENT_PROVIDER_MODE: z.enum(["mock", "sandbox", "live"]).default("mock"),
   NOTIFICATIONS_PROVIDER_MODE: z.enum(["mock", "live"]).optional(),
@@ -140,9 +140,10 @@ export interface BookingPricingConfig {
 
 export type AppEnv = Omit<
   z.infer<typeof EnvSchema>,
-  "AUTH_PROVIDER_MODE" | "NOTIFICATIONS_PROVIDER_MODE"
+  "AUTH_PROVIDER_MODE" | "NOTIFICATIONS_PROVIDER_MODE" | "MAPS_PROVIDER_MODE"
 > & {
   AUTH_PROVIDER_MODE: "mock" | "live";
+  MAPS_PROVIDER_MODE: "mock" | "live";
   NOTIFICATIONS_PROVIDER_MODE: "mock" | "live";
   supabaseUrl: string;
   supabasePublishableKey: string;
@@ -302,7 +303,9 @@ export function loadEnv(source: Record<string, string | undefined> = process.env
     );
   }
 
-  assertRequiredKeys(source, "MAPS_PROVIDER_MODE", parsed.MAPS_PROVIDER_MODE, [
+  const mapsProviderMode = parsed.MAPS_PROVIDER_MODE ??
+    (parsed.NODE_ENV !== "test" && !isPlaceholderSecret(source.GEOAPIFY_API_KEY) ? "live" : "mock");
+  assertRequiredKeys(source, "MAPS_PROVIDER_MODE", mapsProviderMode, [
     "GEOAPIFY_API_KEY",
   ]);
 
@@ -432,6 +435,7 @@ export function loadEnv(source: Record<string, string | undefined> = process.env
     ...parsed,
     API_PORT: effectivePort,
     AUTH_PROVIDER_MODE: authProviderMode,
+    MAPS_PROVIDER_MODE: mapsProviderMode,
     NOTIFICATIONS_PROVIDER_MODE: notificationsProviderMode,
     supabaseUrl,
     supabasePublishableKey,
@@ -441,7 +445,7 @@ export function loadEnv(source: Record<string, string | undefined> = process.env
     provisionedAdminPhones,
     integrations: {
       auth: authProviderMode,
-      maps: parsed.MAPS_PROVIDER_MODE,
+      maps: mapsProviderMode,
       flights: parsed.FLIGHT_PROVIDER_MODE,
       razorpay: parsed.PAYMENT_PROVIDER_MODE,
       notifications: notificationsProviderMode,

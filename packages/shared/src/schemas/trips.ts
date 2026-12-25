@@ -140,27 +140,7 @@ export const RouteMatrixRequestSchema = z
     sources: z.array(RouteMatrixPointSchema).min(1).max(10),
     targets: z.array(RouteMatrixPointSchema).min(1).max(10),
   })
-  .strict()
-  .superRefine((data, ctx) => {
-    data.sources.forEach((pt, idx) => {
-      if (!isWithinMumbaiBounds(pt.latitude, pt.longitude)) {
-        ctx.addIssue({
-          code: z.ZodIssueCode.custom,
-          path: ["sources", idx],
-          message: "Source coordinate must be within the Mumbai Metropolitan Region service area.",
-        });
-      }
-    });
-    data.targets.forEach((pt, idx) => {
-      if (!isWithinMumbaiBounds(pt.latitude, pt.longitude)) {
-        ctx.addIssue({
-          code: z.ZodIssueCode.custom,
-          path: ["targets", idx],
-          message: "Target coordinate must be within the Mumbai Metropolitan Region service area.",
-        });
-      }
-    });
-  });
+  .strict();
 
 export const RouteEstimateRequestSchema = z
   .object({
@@ -168,14 +148,7 @@ export const RouteEstimateRequestSchema = z
     terminalCode: TerminalCodeSchema,
     ...CoordinatesSchema,
   })
-  .strict()
-  .refine(
-    (d) => isWithinMumbaiBounds(d.destinationLatitude, d.destinationLongitude),
-    {
-      message: "Destination must be within the Mumbai Metropolitan Region service area.",
-      path: ["destinationLatitude"],
-    },
-  );
+  .strict();
 
 export const CreateTripRequestSchema = z
   .object({
@@ -210,14 +183,6 @@ export const CreateTripRequestSchema = z
   })
   .strict()
   .superRefine((data, ctx) => {
-    if (!isWithinMumbaiBounds(data.destinationLatitude, data.destinationLongitude)) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: ["destinationLatitude"],
-        message: "Destination must be within the Mumbai Metropolitan Region service area.",
-      });
-    }
-
     if (data.arrivalTimeSource === "MANUAL" && !data.manualArrivalTime) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
@@ -272,17 +237,6 @@ export const UpdateTripRequestSchema = z
         code: z.ZodIssueCode.custom,
         path: ["destinationLatitude"],
         message: "Both destinationLatitude and destinationLongitude must be provided together.",
-      });
-    }
-    if (
-      hasLat &&
-      hasLng &&
-      !isWithinMumbaiBounds(data.destinationLatitude!, data.destinationLongitude!)
-    ) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: ["destinationLatitude"],
-        message: "Destination must be within the Mumbai Metropolitan Region service area.",
       });
     }
     if (data.boardingPassRef && data.boardingPassConsent === false) {

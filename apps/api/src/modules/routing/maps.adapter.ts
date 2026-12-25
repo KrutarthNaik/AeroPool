@@ -1,5 +1,4 @@
 import {
-  isWithinMumbaiBounds,
   MUMBAI_AIRPORT,
   type GeocodeResultDto,
   type PlaceAutocompleteResponseDto,
@@ -14,11 +13,11 @@ import { TtlCache } from "../../shared/utils/ttl-cache.js";
 
 export const GEOAPIFY_ATTRIBUTION = "Powered by Geoapify | © OpenStreetMap contributors";
 export const GEOAPIFY_ESTIMATION_NOTE =
-  "Estimated driving time from Geoapify road routing model; actual travel times may vary with Mumbai traffic.";
+  "Estimated driving time from Geoapify road routing model; actual travel times may vary; live traffic is not included.";
 export const MOCK_MAPS_ATTRIBUTION =
-  "Mock Mumbai Directory (Development Mode) | © OpenStreetMap contributors";
+  "Mock location directory (Development Mode) | © OpenStreetMap contributors";
 export const MOCK_MAPS_ESTIMATION_NOTE =
-  "Development mock estimate (~24 km/h average Mumbai airport corridor speed); not live road traffic.";
+  "Development mock estimate (illustrative distance and speed); not live road traffic.";
 
 export interface CoordinatePoint {
   latitude: number;
@@ -187,12 +186,12 @@ function throwForGeoapifyStatus(status: number, context: string): never {
   );
 }
 
-interface MockMumbaiPlace extends PlaceSuggestionDto {
+interface MockPlace extends PlaceSuggestionDto {
   latitude: number;
   longitude: number;
 }
 
-const MOCK_MUMBAI_PLACES: readonly MockMumbaiPlace[] = [
+const MOCK_PLACES: readonly MockPlace[] = [
   {
     placeId: "mock_bandra_west",
     primaryText: "Bandra West",
@@ -289,6 +288,22 @@ const MOCK_MUMBAI_PLACES: readonly MockMumbaiPlace[] = [
     latitude: 19.0771,
     longitude: 72.9986,
   },
+  ...[
+    ["virar", "Virar", "Maharashtra", 19.4559, 72.8114],
+    ["vasai", "Vasai", "Maharashtra", 19.3919, 72.8397],
+    ["palghar", "Palghar", "Maharashtra", 19.6976, 72.7655],
+    ["lonavala", "Lonavala", "Maharashtra", 18.7546, 73.4062],
+    ["pune", "Pune", "Maharashtra", 18.5204, 73.8567],
+    ["nashik", "Nashik", "Maharashtra", 19.9975, 73.7898],
+    ["surat", "Surat", "Gujarat", 21.1702, 72.8311],
+  ].map(([id, city, state, latitude, longitude]) => ({
+    placeId: `mock_${id}`,
+    primaryText: String(city),
+    secondaryText: `${state}, India`,
+    description: `${city}, ${state}, India`,
+    latitude: Number(latitude),
+    longitude: Number(longitude),
+  })),
 ];
 
 interface GeoapifyFeature {
@@ -426,7 +441,7 @@ export class GeoapifyMapsAdapter implements MapsProvider {
             formattedAddress: formatted || primaryText,
             latitude: coords.latitude,
             longitude: coords.longitude,
-            withinServiceArea: isWithinMumbaiBounds(coords.latitude, coords.longitude),
+            withinServiceArea: isValidLatLng(coords.latitude, coords.longitude),
           });
         }
       }
@@ -494,7 +509,7 @@ export class GeoapifyMapsAdapter implements MapsProvider {
         formattedAddress: first.properties?.formatted ?? params.address ?? "",
         latitude: coords.latitude,
         longitude: coords.longitude,
-        withinServiceArea: isWithinMumbaiBounds(coords.latitude, coords.longitude),
+        withinServiceArea: isValidLatLng(coords.latitude, coords.longitude),
       };
       this.geocodeCache.set(key, result);
       return result;
@@ -506,7 +521,7 @@ export class GeoapifyMapsAdapter implements MapsProvider {
       throw new AppError("Invalid latitude or longitude coordinates.", 400, "INVALID_COORDINATES");
     }
 
-    const cacheKey = `rev:${params.latitude.toFixed(5)},${params.longitude.toFixed(5)}`;
+    const cacheKey = `rev:${params.latitude},${params.longitude}`;
     const cached = this.geocodeCache.get(cacheKey);
     if (cached) return { ...cached, cached: true };
 
@@ -535,10 +550,6 @@ export class GeoapifyMapsAdapter implements MapsProvider {
         );
       }
 
-      const coords = extractFeatureCoords(first) ?? {
-        latitude: params.latitude,
-        longitude: params.longitude,
-      };
       const result: GeocodeResultDto = {
         success: true,
         providerMode: "live",
@@ -547,9 +558,9 @@ export class GeoapifyMapsAdapter implements MapsProvider {
         formattedAddress:
           first.properties?.formatted ??
           `${params.latitude.toFixed(5)}, ${params.longitude.toFixed(5)}`,
-        latitude: coords.latitude,
-        longitude: coords.longitude,
-        withinServiceArea: isWithinMumbaiBounds(coords.latitude, coords.longitude),
+        latitude: params.latitude,
+        longitude: params.longitude,
+        withinServiceArea: true,
       };
       this.geocodeCache.set(cacheKey, result);
       return result;
@@ -561,7 +572,7 @@ export class GeoapifyMapsAdapter implements MapsProvider {
     destinationLatitude: number;
     destinationLongitude: number;
   }): Promise<RouteEstimateDto> {
-    const cacheKey = `${params.terminalCode}:${params.destinationLatitude.toFixed(4)},${params.destinationLongitude.toFixed(4)}`;
+    const cacheKey = `${params.terminalCode}:${params.destinationLatitude},${params.destinationLongitude}`;
     const cached = this.routeCache.get(cacheKey);
     if (cached) return { ...cached, cached: true };
 
@@ -609,13 +620,7 @@ export class GeoapifyMapsAdapter implements MapsProvider {
         durationSeconds,
         summary: `BOM ${params.terminalCode} driving route via Geoapify`,
         polyline: null,
-        coordinates:
-          coordinates.length >= 2
-            ? coordinates
-            : [
-                [origin.latitude, origin.longitude],
-                [params.destinationLatitude, params.destinationLongitude],
-              ],
+        coordinates: coordinates.length >= 2 ? coordinates : undefined,
         attribution: GEOAPIFY_ATTRIBUTION,
         estimationNote: GEOAPIFY_ESTIMATION_NOTE,
       };
@@ -716,7 +721,7 @@ export class MockMapsAdapter implements MapsProvider {
 
   public async autocompletePlaces(query: string): Promise<PlaceAutocompleteResponseDto> {
     const q = query.trim().toLowerCase();
-    const matches = MOCK_MUMBAI_PLACES.filter(
+    const matches = MOCK_PLACES.filter(
       (p) =>
         p.primaryText.toLowerCase().includes(q) ||
         p.description.toLowerCase().includes(q),
@@ -740,14 +745,14 @@ export class MockMapsAdapter implements MapsProvider {
     address?: string;
   }): Promise<GeocodeResultDto> {
     const matched = params.placeId
-      ? MOCK_MUMBAI_PLACES.find((p) => p.placeId === params.placeId)
-      : MOCK_MUMBAI_PLACES.find((p) =>
+      ? MOCK_PLACES.find((p) => p.placeId === params.placeId)
+      : MOCK_PLACES.find((p) =>
           p.description.toLowerCase().includes((params.address ?? "").toLowerCase()),
         );
 
     if (!matched) {
       throw new AppError(
-        "Destination not found in mock Mumbai directory. Try Bandra West, BKC, Powai, Andheri West, Worli, or Colaba.",
+        "No matching demo address. Select a map pin or configure live Geoapify for real address search.",
         404,
         "DESTINATION_NOT_FOUND",
       );
@@ -761,15 +766,15 @@ export class MockMapsAdapter implements MapsProvider {
       formattedAddress: matched.description,
       latitude: matched.latitude,
       longitude: matched.longitude,
-      withinServiceArea: isWithinMumbaiBounds(matched.latitude, matched.longitude),
+      withinServiceArea: isValidLatLng(matched.latitude, matched.longitude),
     };
   }
 
   public async reverseGeocode(params: CoordinatePoint): Promise<GeocodeResultDto> {
-    let nearest = MOCK_MUMBAI_PLACES[0]!;
+    let nearest = MOCK_PLACES[0]!;
     let bestDist = Infinity;
 
-    for (const place of MOCK_MUMBAI_PLACES) {
+    for (const place of MOCK_PLACES) {
       const dist = haversineMeters(
         params.latitude,
         params.longitude,
@@ -782,10 +787,11 @@ export class MockMapsAdapter implements MapsProvider {
       }
     }
 
-    const withinServiceArea = isWithinMumbaiBounds(params.latitude, params.longitude);
-    const formattedAddress = withinServiceArea
-      ? `Near ${nearest.primaryText}, Mumbai (${params.latitude.toFixed(4)}, ${params.longitude.toFixed(4)})`
-      : `Outside Mumbai Service Area (${params.latitude.toFixed(4)}, ${params.longitude.toFixed(4)})`;
+    const withinServiceArea = isValidLatLng(params.latitude, params.longitude);
+    const coordinates = `${params.latitude.toFixed(5)}, ${params.longitude.toFixed(5)}`;
+    const formattedAddress = bestDist < 10000
+      ? `Near ${nearest.primaryText} (${coordinates}) — demo pin`
+      : `Pinned destination (${coordinates}) — demo pin`;
 
     return {
       success: true,
@@ -804,7 +810,7 @@ export class MockMapsAdapter implements MapsProvider {
     destinationLatitude: number;
     destinationLongitude: number;
   }): Promise<RouteEstimateDto> {
-    const cacheKey = `${params.terminalCode}:${params.destinationLatitude.toFixed(4)},${params.destinationLongitude.toFixed(4)}`;
+    const cacheKey = `${params.terminalCode}:${params.destinationLatitude},${params.destinationLongitude}`;
     const cached = this.routeCache.get(cacheKey);
     if (cached) return { ...cached, cached: true };
 
@@ -816,7 +822,7 @@ export class MockMapsAdapter implements MapsProvider {
       params.destinationLongitude,
     );
     const roadMeters = Math.max(1200, Math.round(straightMeters * 1.32));
-    // Average Mumbai airport corridor speed ~24 km/h
+    // Illustrative development estimate; not actual road routing.
     const durationSeconds = Math.max(300, Math.round((roadMeters / 1000 / 24) * 3600));
 
     const result: RouteEstimateDto = {
@@ -826,7 +832,7 @@ export class MockMapsAdapter implements MapsProvider {
       originTerminal: params.terminalCode,
       distanceMeters: roadMeters,
       durationSeconds,
-      summary: "Estimated corridor via Western Express Hwy (mock)",
+      summary: "Illustrative route estimate (mock)",
       polyline: null,
       coordinates: [
         [origin.latitude, origin.longitude],

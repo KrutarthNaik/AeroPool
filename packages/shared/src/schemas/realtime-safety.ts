@@ -1,5 +1,4 @@
 import { z } from "zod";
-import { MUMBAI_SERVICE_BOUNDS } from "./trips.js";
 import type { RideBookingStatus, RideMemberStatus } from "./bookings.js";
 import type { VehicleCategory } from "./matching.js";
 
@@ -43,13 +42,13 @@ export const DriverLocationPingSchema = z
     latitude: z
       .number()
       .finite()
-      .min(MUMBAI_SERVICE_BOUNDS.minLat, "Location must be within Mumbai region.")
-      .max(MUMBAI_SERVICE_BOUNDS.maxLat, "Location must be within Mumbai region."),
+      .min(-90)
+      .max(90),
     longitude: z
       .number()
       .finite()
-      .min(MUMBAI_SERVICE_BOUNDS.minLng, "Location must be within Mumbai region.")
-      .max(MUMBAI_SERVICE_BOUNDS.maxLng, "Location must be within Mumbai region."),
+      .min(-180)
+      .max(180),
     heading: z.number().finite().min(0).max(360).optional(),
     speedKmh: z.number().finite().min(0).max(180).optional(),
     accuracyMeters: z.number().finite().min(0).max(5000).optional(),

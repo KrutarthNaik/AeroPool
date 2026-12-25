@@ -4,6 +4,7 @@ import { formatPaiseToInr, OPERATOR_RATE_CARDS_PAISE } from "@aeropool/shared";
 import {
   allocateIntegerPaise,
   calculateSegmentBasedGroupFare,
+  calculateSoloFarePaise,
 } from "./fare-calculator.js";
 
 describe("@aeropool/api integer-paise fair route-segment fare calculator", () => {
@@ -24,6 +25,13 @@ describe("@aeropool/api integer-paise fair route-segment fare calculator", () =>
 
     assert.equal(formatPaiseToInr(34550), "₹345.50");
     assert.equal(formatPaiseToInr(100005), "₹1,000.05");
+  });
+
+  it("calculates intercity fares from the full road distance and travel time without a city cap", () => {
+    const rate = OPERATOR_RATE_CARDS_PAISE.SEDAN;
+    const short = calculateSoloFarePaise(rate, 10000, 1200, 0);
+    const long = calculateSoloFarePaise(rate, 150000, 9000, 0);
+    assert.equal(long - short, 140 * rate.perKmPaise + 130 * rate.perMinPaise);
   });
 
   it("allocates shared segments proportionally by seat, exclusive detours 100% to solo rider, and preserves exact commission/payout sums", () => {

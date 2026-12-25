@@ -11,6 +11,7 @@ import type {
 } from "@aeropool/shared";
 import { createApp } from "../../app.js";
 import { loadEnv } from "../../config/env.js";
+import { InMemoryAeroShieldRepository } from "../aeroshield/aeroshield.repository.js";
 import { InMemoryAuthRepository } from "../auth/auth.repository.js";
 import type { Request } from "express";
 import {
@@ -23,6 +24,7 @@ import { InMemoryApiUsageBudgetStore } from "../flights/usage-budget.js";
 import { InMemoryMatchingRepository } from "../matching/matching.repository.js";
 import { InMemoryRideBookingsRepository } from "../rides/bookings.repository.js";
 import { MockMapsAdapter, type CoordinatePoint } from "../routing/maps.adapter.js";
+import { InMemorySafetyRepository } from "../safety/safety.repository.js";
 import { InMemoryTripsRepository } from "../trips/trips.repository.js";
 import { InMemoryDriverDispatchRepository } from "./dispatch.repository.js";
 import { rankDriverCandidates } from "./dispatch.service.js";
@@ -122,6 +124,17 @@ describe("@aeropool/api driver management, compliance & automated cab allocation
     const matchingRepo = new InMemoryMatchingRepository(tripsRepo, authRepo);
     const bookingsRepo = new InMemoryRideBookingsRepository(tripsRepo, authRepo);
     const dispatchRepo = new InMemoryDriverDispatchRepository(authRepo, bookingsRepo, tripsRepo);
+    const safetyRepo = new InMemorySafetyRepository(authRepo, tripsRepo, bookingsRepo, dispatchRepo);
+    const aeroShieldRepo = new InMemoryAeroShieldRepository(
+      authRepo,
+      tripsRepo,
+      bookingsRepo,
+      dispatchRepo,
+      safetyRepo,
+    );
+    matchingRepo.setAeroShieldRepository(aeroShieldRepo);
+    dispatchRepo.verifiedCompanionCountResolver = (ids) =>
+      aeroShieldRepo.getVerifiedCompanionCountsByTripIds(ids);
     const resolver = new CustomTokenResolver();
 
     const app = createApp(env, {
@@ -332,6 +345,37 @@ describe("@aeropool/api driver management, compliance & automated cab allocation
         travelProofMethod: null,
         travelProofFlightHash: null,
       });
+
+      if ((opts?.p1Seats ?? 1) > 1) {
+        for (let i = 1; i < (opts?.p1Seats ?? 1); i++) {
+          await aeroShieldRepo.addTripCompanion({
+            tripRequestId: t1.id,
+            linkedUserId: null,
+            fullNameEncrypted: "enc_test_companion",
+            maskedName: "Co***",
+            isAdult: true,
+            documentType: "PASSPORT",
+            documentReferenceMasked: "X****1111",
+            verificationStatus: "VERIFIED",
+            now: new Date(),
+          });
+        }
+      }
+      if ((opts?.p2Seats ?? 1) > 1) {
+        for (let i = 1; i < (opts?.p2Seats ?? 1); i++) {
+          await aeroShieldRepo.addTripCompanion({
+            tripRequestId: t2.id,
+            linkedUserId: null,
+            fullNameEncrypted: "enc_test_companion",
+            maskedName: "Co***",
+            isAdult: true,
+            documentType: "PASSPORT",
+            documentReferenceMasked: "X****2222",
+            verificationStatus: "VERIFIED",
+            now: new Date(),
+          });
+        }
+      }
 
       const createRes = await fetch(`${baseUrl}/passenger/bookings`, {
         method: "POST",

@@ -902,6 +902,7 @@ export class PaymentsService {
     bookingId: string;
     bookingsService: RideBookingsService;
     reason?: string;
+    waiveCancellationFee?: boolean;
   }): Promise<{
     booking: RideBookingDto;
     refunds: PaymentRefundDto[];
@@ -929,11 +930,19 @@ export class PaymentsService {
     const capturedBefore = await this.repository.listCapturedPaymentsForBooking(params.bookingId);
     const cancellerPayment = capturedBefore.find((p) => p.bookingMemberId === cancellerMember.id);
     const cancellerRefundCalc = cancellerPayment
-      ? calculateCancellationRefundPaise(
-          cancellerPayment.amountPaise - cancellerPayment.refundedAmountPaise,
-          preContext.status,
-          "PASSENGER",
-        )
+      ? params.waiveCancellationFee
+        ? {
+            refundAmountPaise: Math.max(
+              0,
+              cancellerPayment.amountPaise - cancellerPayment.refundedAmountPaise,
+            ),
+            cancellationFeePaise: 0,
+          }
+        : calculateCancellationRefundPaise(
+            cancellerPayment.amountPaise - cancellerPayment.refundedAmountPaise,
+            preContext.status,
+            "PASSENGER",
+          )
       : null;
 
     const updatedBooking = await params.bookingsService.cancelBookingMember({

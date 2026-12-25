@@ -330,6 +330,7 @@ describe("@aeropool/api live ride tracking, passenger safety, Socket.IO & women-
     return {
       baseUrl,
       adminToken,
+      authRepo,
       bookingsRepo,
       safetyRepo,
       notificationsRepo,
@@ -539,11 +540,26 @@ describe("@aeropool/api live ride tracking, passenger safety, Socket.IO & women-
     assert.equal(alert.emergencyServicesAutoContacted, false);
     assert.equal(h.notificationsRepo.logs[0]?.deliveryStatus, "DELIVERY_FAILED");
 
-    // 3. Women-only preference prevents mixing with standard trips
+    // 3. Women-only preference requires consent-based verified eligibility and never mixes with standard trips
     const w1 = await h.makePassenger("women_only_1");
     const m1 = await h.makePassenger("standard_rider_1");
     const tw1 = await h.makeTrip(w1.profileId, true, 19.06, 72.83);
     const tm1 = await h.makeTrip(m1.profileId, false, 19.018, 72.816);
+
+    // Unverified women-only preference must be rejected (preference != eligibility)
+    const unverifiedWomenRes = await fetch(`${h.baseUrl}/passenger/matches/candidates/${tw1.id}`, {
+      headers: { Authorization: `Bearer ${w1.token}` },
+    });
+    assert.equal(unverifiedWomenRes.status, 200);
+    const unverifiedWomenBody = (await unverifiedWomenRes.json()) as {
+      eligible: boolean;
+      matches: unknown[];
+    };
+    assert.equal(unverifiedWomenBody.eligible, false);
+    assert.equal(unverifiedWomenBody.matches.length, 0);
+
+    // Mark w1 and w2 as VERIFIED_WOMAN via human review state
+    h.authRepo.users.get(h.authRepo.passengers.get(w1.profileId)!.userId)!.genderEligibilityStatus = "VERIFIED_WOMAN";
 
     const mixRes = await fetch(`${h.baseUrl}/passenger/matches/candidates/${tw1.id}`, {
       headers: { Authorization: `Bearer ${w1.token}` },
@@ -553,6 +569,7 @@ describe("@aeropool/api live ride tracking, passenger safety, Socket.IO & women-
     assert.equal(mixBody.matches.length, 0);
 
     const w2 = await h.makePassenger("women_only_2");
+    h.authRepo.users.get(h.authRepo.passengers.get(w2.profileId)!.userId)!.genderEligibilityStatus = "VERIFIED_WOMAN";
     await h.makeTrip(w2.profileId, true, 19.018, 72.816);
     const matchWomen = await fetch(`${h.baseUrl}/passenger/matches/candidates/${tw1.id}`, {
       headers: { Authorization: `Bearer ${w1.token}` },

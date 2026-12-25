@@ -35,6 +35,7 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { AeroShieldSettingsPanel } from "@/components/dashboards/aeroshield-settings-panel";
 import { DriverLiveGpsControl } from "@/components/dashboards/driver-live-gps-control";
 import { apiFetch } from "@/lib/api-client";
 
@@ -169,6 +170,8 @@ export function DriverConsolePanel({
     <div className="space-y-6">
       {error && <StateBanner kind="error" message={error} />}
       {notice && <StateBanner kind="success" message={notice} />}
+
+      <AeroShieldSettingsPanel />
 
       {/* Earnings Summary */}
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">

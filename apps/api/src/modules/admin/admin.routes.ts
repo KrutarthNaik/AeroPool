@@ -1,4 +1,5 @@
 import {
+  AdminAeroShieldQuerySchema,
   AdminAirportZonesQuerySchema,
   AdminAnalyticsQuerySchema,
   AdminAuditLogsQuerySchema,
@@ -8,12 +9,17 @@ import {
   AdminInitiateRefundSchema,
   AdminLiveDriversQuerySchema,
   AdminRidesQuerySchema,
+  AdminSafetyRefundReviewSchema,
+  AdminUpdateSafetyIncidentSchema,
   AdminUpdateVehicleSchema,
   AdminVehiclesQuerySchema,
   AdminVerificationsQuerySchema,
   CreateAirportZoneSchema,
   CreatePaymentDisputeSchema,
   ResolvePaymentDisputeSchema,
+  ReviewGenderEligibilitySchema,
+  ReviewRestrictionAppealSchema,
+  ReviewTripCompanionSchema,
   ReviewVerificationSchema,
   SuspendUserSchema,
   UpdateAirportZoneSchema,
@@ -27,6 +33,7 @@ import type { BookingPricingConfig } from "../../config/env.js";
 import { AppError } from "../../shared/errors/app-error.js";
 import { createAuthMiddleware } from "../../shared/middleware/auth.middleware.js";
 import { parseBody } from "../../shared/utils/validate.js";
+import type { AeroShieldService } from "../aeroshield/aeroshield.service.js";
 import type { AuthRepository } from "../auth/auth.repository.js";
 import type { AuthIdentityResolver } from "../auth/supabase-verifier.js";
 import type { DriverDispatchService } from "../driver/dispatch.service.js";
@@ -48,6 +55,7 @@ export function createAdminRouter(
   adminOpsRepository?: AdminOperationsRepository,
   bookingPricingConfig?: BookingPricingConfig,
   bookingsService?: RideBookingsService,
+  aeroShieldService?: AeroShieldService,
 ): Router {
   const router = Router();
   const { requireAuth, requireRole } = createAuthMiddleware(repository, resolver);
@@ -721,6 +729,161 @@ export function createAdminRouter(
       const query = parseBody(AdminAuditLogsQuerySchema, req.query);
       const result = await requireOpsRepo().listAuditLogs(query);
       res.status(200).json({ success: true, ...result });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  // -------------------------------------------------------------------------
+  // AeroShield Admin Safety Control Center
+  // -------------------------------------------------------------------------
+  function requireAeroShield(): AeroShieldService {
+    if (!aeroShieldService) {
+      throw new AppError("AeroShield service unavailable.", 503, "SERVICE_UNAVAILABLE");
+    }
+    return aeroShieldService;
+  }
+
+  router.get("/aeroshield/control-center", async (req, res, next) => {
+    try {
+      const query = parseBody(AdminAeroShieldQuerySchema, req.query);
+      const data = await requireAeroShield().getAdminControlCenter(query);
+      res.status(200).json(data);
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.patch("/aeroshield/incidents/:incidentId", async (req, res, next) => {
+    try {
+      const incidentId = req.params.incidentId;
+      if (typeof incidentId !== "string" || !incidentId) {
+        throw new AppError("Incident ID is required.", 400, "VALIDATION_ERROR");
+      }
+      const data = parseBody(AdminUpdateSafetyIncidentSchema, req.body);
+      const incident = await requireAeroShield().updateAdminIncident(
+        incidentId,
+        req.aeroAuth!.user.id,
+        data,
+      );
+      await audit(
+        req,
+        "AEROSHIELD_INCIDENT_UPDATED",
+        "SafetySosAlert",
+        incidentId,
+        data.escalationNote ?? null,
+        { status: data.status, severity: data.severity },
+      );
+      res.status(200).json({ success: true, incident });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.post("/aeroshield/incidents/:incidentId/refund-review", async (req, res, next) => {
+    try {
+      const incidentId = req.params.incidentId;
+      if (typeof incidentId !== "string" || !incidentId) {
+        throw new AppError("Incident ID is required.", 400, "VALIDATION_ERROR");
+      }
+      const data = parseBody(AdminSafetyRefundReviewSchema, req.body);
+      const incident = await requireAeroShield().reviewSafetyRefund(
+        incidentId,
+        req.aeroAuth!.user.id,
+        data,
+      );
+      await audit(
+        req,
+        `AEROSHIELD_REFUND_${data.decision}`,
+        "SafetySosAlert",
+        incidentId,
+        data.notes,
+        { refundAmountPaise: data.refundAmountPaise ?? null },
+      );
+      res.status(200).json({ success: true, incident });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.patch("/aeroshield/gender-eligibility/:userId", async (req, res, next) => {
+    try {
+      const targetUserId = req.params.userId;
+      if (typeof targetUserId !== "string" || !targetUserId) {
+        throw new AppError("User ID is required.", 400, "VALIDATION_ERROR");
+      }
+      const data = parseBody(ReviewGenderEligibilitySchema, req.body);
+      const updated = await requireAeroShield().reviewGenderEligibility(
+        targetUserId,
+        data.status,
+        data.notes,
+      );
+      await audit(
+        req,
+        `GENDER_ELIGIBILITY_${data.status}`,
+        "User",
+        targetUserId,
+        data.notes ?? null,
+      );
+      res.status(200).json({
+        success: true,
+        userId: updated.userId,
+        genderEligibilityStatus: updated.genderEligibilityStatus,
+      });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.patch("/aeroshield/companions/:companionId", async (req, res, next) => {
+    try {
+      const companionId = req.params.companionId;
+      if (typeof companionId !== "string" || !companionId) {
+        throw new AppError("Companion ID is required.", 400, "VALIDATION_ERROR");
+      }
+      const data = parseBody(ReviewTripCompanionSchema, req.body);
+      const companion = await requireAeroShield().reviewTripCompanion(
+        companionId,
+        req.aeroAuth!.user.id,
+        data.status,
+        data.rejectionReason,
+      );
+      await audit(
+        req,
+        `COMPANION_${data.status}`,
+        "TripCompanion",
+        companionId,
+        data.rejectionReason ?? null,
+      );
+      res.status(200).json({ success: true, companion });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.patch("/aeroshield/appeals/:appealId", async (req, res, next) => {
+    try {
+      const appealId = req.params.appealId;
+      if (typeof appealId !== "string" || !appealId) {
+        throw new AppError("Appeal ID is required.", 400, "VALIDATION_ERROR");
+      }
+      const data = parseBody(ReviewRestrictionAppealSchema, req.body);
+      const appeal = await requireAeroShield().reviewAppeal(
+        appealId,
+        req.aeroAuth!.user.id,
+        data.status,
+        data.resolutionNotes,
+        Boolean(data.reactivateAccount),
+      );
+      await audit(
+        req,
+        `APPEAL_${data.status}`,
+        "SafetyRestrictionAppeal",
+        appealId,
+        data.resolutionNotes,
+        { reactivateAccount: Boolean(data.reactivateAccount) },
+      );
+      res.status(200).json({ success: true, appeal });
     } catch (error) {
       next(error);
     }

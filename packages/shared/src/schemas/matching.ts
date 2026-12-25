@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { SafetyPoolingPreference } from "./aeroshield.js";
 import type { LuggageSize, MatchingPreference } from "./trips.js";
 
 export const VEHICLE_CATEGORIES = ["SEDAN", "SUV", "XL_VAN"] as const;
@@ -159,6 +160,11 @@ export interface MatchScoreBreakdownDto {
 
 export interface MatchPassengerSummaryDto {
   isCurrentUser: boolean;
+  maskedFirstName?: string;
+  completedJourneyCount?: number;
+  companionsVerified?: boolean;
+  safetyPreference?: SafetyPoolingPreference;
+  noSoloLegPreference?: boolean;
   verificationStatus: "VERIFIED";
   terminalCode: "T1" | "T2";
   flightBand: "SAME_FLIGHT" | "DIFFERENT_FLIGHT";
@@ -211,6 +217,7 @@ export interface MatchCandidatesResponseDto {
   success: true;
   eligible: boolean;
   ineligibleReason?: string;
+  safetyAdvisory?: string;
   tripId: string;
   candidatesEvaluated: number;
   providerMode: "mock" | "live";

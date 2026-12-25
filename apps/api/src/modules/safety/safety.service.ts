@@ -198,12 +198,36 @@ export class SafetyTrackingService {
 
     const snapshot = this.buildTrackingDto({ ...ctx, liveLocation: updatedLoc }, user.id, now);
     this.realtimeHub.emitRideLocation(bookingId, snapshot);
+    if (this.onLocationRecordedHook) {
+      await this.onLocationRecordedHook(bookingId, {
+        latitude: input.latitude,
+        longitude: input.longitude,
+        accuracyMeters: input.accuracyMeters ?? null,
+        speedKmh: input.speedKmh ?? null,
+      }).catch(() => undefined);
+    }
     return snapshot;
   }
 
   public async stopTrackingForRide(bookingId: string, reason: string): Promise<void> {
     await this.repository.stopRideTracking(bookingId, this.nowFn());
     this.realtimeHub.emitTrackingStopped(bookingId, reason);
+  }
+
+  private onLocationRecordedHook?: (
+    bookingId: string,
+    ping: { latitude: number; longitude: number; accuracyMeters?: number | null; speedKmh?: number | null },
+    totalDurationSeconds?: number,
+  ) => Promise<unknown>;
+
+  public setLocationRecordedHook(
+    hook: (
+      bookingId: string,
+      ping: { latitude: number; longitude: number; accuracyMeters?: number | null; speedKmh?: number | null },
+      totalDurationSeconds?: number,
+    ) => Promise<unknown>,
+  ): void {
+    this.onLocationRecordedHook = hook;
   }
 
   public async getParticipantUserIds(bookingId: string): Promise<string[]> {
@@ -286,10 +310,24 @@ export class SafetyTrackingService {
 
     const isRideActive = ACTIVE_TRACKING_STATUSES.has(ctx.status);
     const loc = ctx.liveLocation;
-    const trackingActive = Boolean(isRideActive && loc?.trackingActive && loc?.driverConsentGranted);
+    const scopedPassengerId = link.passengerProfileId ?? null;
+    const scopedMember = scopedPassengerId
+      ? ctx.members.find((m) => m.passengerProfileId === scopedPassengerId)
+      : null;
+    const passengerJourneyEnded = Boolean(scopedMember?.droppedOffAt);
+    const trackingActive = Boolean(
+      isRideActive &&
+        !passengerJourneyEnded &&
+        loc?.trackingActive &&
+        loc?.driverConsentGranted,
+    );
     const gpsAgeSeconds = loc
       ? Math.max(0, Math.round((now.getTime() - loc.lastPingAt.getTime()) / 1000))
       : null;
+    const dropOffAreas =
+      link.shareOwnAreaOnly && scopedMember
+        ? [scopedMember.generalArea]
+        : [...new Set(ctx.members.map((m) => m.generalArea))];
 
     return {
       bookingId: ctx.bookingId,
@@ -303,7 +341,9 @@ export class SafetyTrackingService {
       trackingActive,
       gpsAgeSeconds,
       isGpsStale: Boolean(
-        isRideActive && (gpsAgeSeconds === null || gpsAgeSeconds > this.staleThresholdSeconds),
+        isRideActive &&
+          !passengerJourneyEnded &&
+          (gpsAgeSeconds === null || gpsAgeSeconds > this.staleThresholdSeconds),
       ),
       estimatedEtaMinutes: trackingActive ? loc?.estimatedEtaMinutes ?? null : null,
       lastLocation:
@@ -318,7 +358,8 @@ export class SafetyTrackingService {
               lastPingAt: loc.lastPingAt.toISOString(),
             }
           : null,
-      dropOffAreas: [...new Set(ctx.members.map((m) => m.generalArea))],
+      dropOffAreas,
+      passengerJourneyEnded,
       expiresAt: link.expiresAt.toISOString(),
     };
   }

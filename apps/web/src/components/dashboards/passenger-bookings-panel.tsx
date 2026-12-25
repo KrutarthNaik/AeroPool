@@ -579,6 +579,15 @@ export function PassengerBookingsPanel({
                         </span>
                         <Badge variant={statusInfo.variant}>{statusInfo.label}</Badge>
                         <Badge variant={memberInfo.variant}>{memberInfo.label}</Badge>
+                        {booking.safetyPreferences?.womenOnlyPassengers && (
+                          <Badge variant="sky">Women-Only Pool</Badge>
+                        )}
+                        {booking.safetyPreferences?.womanDriverRequired && (
+                          <Badge variant="sky">Woman Driver</Badge>
+                        )}
+                        {booking.safetyPreferences?.noSoloLegRequired && (
+                          <Badge variant="outline">No Solo Leg</Badge>
+                        )}
                         {statusInfo.capacityNote && (
                           <Badge variant="outline">{statusInfo.capacityNote}</Badge>
                         )}

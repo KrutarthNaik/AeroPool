@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { IntegrationMode } from "../types/roles.js";
+import { SAFETY_POOLING_PREFERENCES, type SafetyPoolingPreference } from "./aeroshield.js";
 import { TerminalCodeSchema } from "./auth.js";
 
 export const TRIP_REQUEST_STATUSES = [
@@ -107,7 +108,8 @@ export const FlightLookupQuerySchema = z.object({
 });
 
 export const PlaceAutocompleteQuerySchema = z.object({
-  query: z.string().trim().min(2, "Enter at least 2 characters").max(120),
+  query: z.string().trim().min(2, "Enter at least 2 characters").max(250),
+  mode: z.enum(["autocomplete", "search"]).default("autocomplete"),
   airportCode: AirportCodeSchema.default("BOM"),
 });
 
@@ -176,6 +178,8 @@ export const CreateTripRequestSchema = z
       .default("SAME_OR_DIFFERENT_FLIGHT"),
     optInPooling: z.boolean().optional().default(true),
     womenOnlyPreference: z.boolean().optional().default(false),
+    safetyPreference: z.enum(SAFETY_POOLING_PREFERENCES).optional().default("STANDARD_VERIFIED"),
+    noSoloLegPreference: z.boolean().optional().default(false),
     allowCrossTerminal: z.boolean().optional().default(false),
     maxCoPassengers: z.coerce.number().int().min(1).max(5).optional().default(3),
     boardingPassConsent: z.boolean().optional().default(false),
@@ -223,6 +227,8 @@ export const UpdateTripRequestSchema = z
     matchingPreference: z.enum(MATCHING_PREFERENCES).optional(),
     optInPooling: z.boolean().optional(),
     womenOnlyPreference: z.boolean().optional(),
+    safetyPreference: z.enum(SAFETY_POOLING_PREFERENCES).optional(),
+    noSoloLegPreference: z.boolean().optional(),
     allowCrossTerminal: z.boolean().optional(),
     maxCoPassengers: z.coerce.number().int().min(1).max(5).optional(),
     boardingPassConsent: z.boolean().optional(),
@@ -361,6 +367,8 @@ export interface PassengerTripDto {
   matchingPreference: MatchingPreference;
   optInPooling: boolean;
   womenOnlyPreference: boolean;
+  safetyPreference?: SafetyPoolingPreference;
+  noSoloLegPreference?: boolean;
   allowCrossTerminal: boolean;
   maxCoPassengers: number;
   travelProofStatus: TravelProofStatus;

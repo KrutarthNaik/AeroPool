@@ -76,6 +76,8 @@ export interface StoredShareLinkRecord {
   id: string;
   rideBookingId: string;
   createdByUserId: string;
+  passengerProfileId?: string | null;
+  shareOwnAreaOnly?: boolean;
   tokenHash: string;
   recipientLabel: string | null;
   expiresAt: Date;

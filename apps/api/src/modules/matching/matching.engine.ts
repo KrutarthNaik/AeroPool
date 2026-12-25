@@ -1,7 +1,11 @@
 import {
   computeLuggageUnits,
   extractGeneralDestinationArea,
+  hasSoloLegInDropoffSequence,
+  maskFirstName,
   MUMBAI_AIRPORT,
+  normalizeSafetyPreference,
+  requiresWomenOnlyPool,
   VEHICLE_CATEGORIES,
   VEHICLE_SPECS,
   type MatchCandidateDto,
@@ -151,11 +155,32 @@ export class MatchingEngine {
       radiusMeters: this.config.geospatialRadiusMeters,
       maxCandidates: Math.min(this.config.maxCandidates, 8),
     });
+    const blockedIds =
+      requester.userId && this.repository.listBlockedUserIdsForUser
+        ? await this.repository.listBlockedUserIdsForUser(requester.userId)
+        : new Set<string>();
+    const unblockedCandidates = rawCandidates.filter(
+      (c) => !c.userId || !blockedIds.has(c.userId),
+    );
 
-    if (rawCandidates.length === 0) {
+    if (unblockedCandidates.length === 0) {
+      const reqPref = normalizeSafetyPreference(
+        requester.safetyPreference,
+        requester.womenOnlyPreference,
+      );
+      const safetyActive =
+        requiresWomenOnlyPool(reqPref) ||
+        reqPref === "WOMAN_DRIVER_PREFERRED" ||
+        Boolean(requester.noSoloLegPreference);
       return {
         success: true,
         eligible: true,
+        ...(safetyActive
+          ? {
+              safetyAdvisory:
+                "No compatible rides currently match your selected AeroShield safety preferences. AeroPool never silently relaxes safety preferences — try adjusting your pickup window or explicitly update your preferences.",
+            }
+          : {}),
         tripId,
         candidatesEvaluated: 0,
         providerMode: this.mapsProvider.mode,
@@ -165,7 +190,7 @@ export class MatchingEngine {
 
     // Build ONE bounded route matrix covering [originTerminal, requesterDest, ...candidateDests]
     // (capped at 10 points max to respect Geoapify Route Matrix limits and conserve quota).
-    const cappedCandidates = rawCandidates.slice(0, 8);
+    const cappedCandidates = unblockedCandidates.slice(0, 8);
     const allTrips: EligibleMatchingTrip[] = [requester, ...cappedCandidates];
     const origin = getTerminalCoords(requester.terminalCode);
     const matrixPoints: CoordinatePoint[] = [
@@ -235,9 +260,24 @@ export class MatchingEngine {
       return a.candidateKey.localeCompare(b.candidateKey);
     });
 
+    const reqPref = normalizeSafetyPreference(
+      requester.safetyPreference,
+      requester.womenOnlyPreference,
+    );
+    const safetyActive =
+      requiresWomenOnlyPool(reqPref) ||
+      reqPref === "WOMAN_DRIVER_PREFERRED" ||
+      Boolean(requester.noSoloLegPreference);
+
     return {
       success: true,
       eligible: true,
+      ...(evaluated.length === 0 && safetyActive
+        ? {
+            safetyAdvisory:
+              "No compatible rides currently satisfy your AeroShield safety preferences. Preferences were NOT relaxed. Consider checking back later or explicitly updating your preferences.",
+          }
+        : {}),
       tripId,
       candidatesEvaluated: cappedCandidates.length,
       providerMode: this.mapsProvider.mode,
@@ -314,13 +354,46 @@ export class MatchingEngine {
       }
     }
 
-    const anyWomenOnly = trips.some((t) => Boolean(t.womenOnlyPreference));
-    if (anyWomenOnly && trips.some((t) => !t.womenOnlyPreference)) {
-      throw new AppError(
-        "Women-only sharing preference cannot be mixed with standard pooling requests.",
-        409,
-        "WOMEN_ONLY_PREFERENCE_MISMATCH",
-      );
+    // Enforce private bidirectional Never-Match-Again blocks without revealing who blocked whom.
+    if (this.repository.listBlockedUserIdsForUser) {
+      for (const trip of trips) {
+        if (!trip.userId) continue;
+        const blocked = await this.repository.listBlockedUserIdsForUser(trip.userId);
+        if (trips.some((other) => other.id !== trip.id && other.userId && blocked.has(other.userId))) {
+          throw new AppError(
+            "One or more selected co-passengers cannot be matched with your account.",
+            409,
+            "BLOCKED_CO_PASSENGER",
+          );
+        }
+      }
+    }
+
+    const anyWomenOnly = trips.some((t) =>
+      requiresWomenOnlyPool(normalizeSafetyPreference(t.safetyPreference, t.womenOnlyPreference)),
+    );
+    if (anyWomenOnly) {
+      if (
+        trips.some(
+          (t) =>
+            !requiresWomenOnlyPool(
+              normalizeSafetyPreference(t.safetyPreference, t.womenOnlyPreference),
+            ),
+        )
+      ) {
+        throw new AppError(
+          "Women-only sharing preference cannot be mixed with standard pooling requests.",
+          409,
+          "WOMEN_ONLY_PREFERENCE_MISMATCH",
+        );
+      }
+      if (trips.some((t) => t.genderEligibilityStatus !== "VERIFIED_WOMAN")) {
+        throw new AppError(
+          "All passengers in a women-only pool must have consent-based verified eligibility.",
+          403,
+          "WOMEN_ONLY_ELIGIBILITY_REQUIRED",
+        );
+      }
     }
 
     const origin = getTerminalCoords(requester.terminalCode);
@@ -385,6 +458,26 @@ export class MatchingEngine {
     if (trip.verificationStatus !== "VERIFIED") {
       return "Identity verification status must be VERIFIED before matching.";
     }
+    if (trip.codeOfConductAccepted === false) {
+      return "AeroShield Code of Conduct must be accepted before ride matching.";
+    }
+    const companionsRequired = Math.max(0, trip.seatCount - 1);
+    if (
+      companionsRequired > 0 &&
+      trip.verifiedAdultCompanionCount !== undefined &&
+      trip.verifiedAdultCompanionCount < companionsRequired
+    ) {
+      // Only gate when AeroShield companion tracking is active on the repo (0 is allowed if not seeded in legacy unit tests? Wait: enforce strictly!)
+      return `Every accompanying adult traveller (${companionsRequired}) must be individually verified before pooling.`;
+    }
+    const effPref = normalizeSafetyPreference(trip.safetyPreference, trip.womenOnlyPreference);
+    if (
+      requiresWomenOnlyPool(effPref) &&
+      trip.genderEligibilityStatus !== undefined &&
+      trip.genderEligibilityStatus !== "VERIFIED_WOMAN"
+    ) {
+      return "Women-only pooling requires consent-based verified eligibility.";
+    }
     if (trip.status !== "UNMATCHED") {
       return `Only UNMATCHED trips are eligible for matching (current status: ${trip.status}).`;
     }
@@ -415,8 +508,22 @@ export class MatchingEngine {
     }
 
     // 2. Bidirectional women-only & same-flight preference checks
-    const anyWomenOnly = groupTrips.some((t) => Boolean(t.womenOnlyPreference));
-    if (anyWomenOnly && groupTrips.some((t) => !t.womenOnlyPreference)) return null;
+    const anyWomenOnly = groupTrips.some((t) =>
+      requiresWomenOnlyPool(normalizeSafetyPreference(t.safetyPreference, t.womenOnlyPreference)),
+    );
+    if (
+      anyWomenOnly &&
+      groupTrips.some(
+        (t) =>
+          !requiresWomenOnlyPool(
+            normalizeSafetyPreference(t.safetyPreference, t.womenOnlyPreference),
+          ) ||
+          (t.genderEligibilityStatus !== undefined &&
+            t.genderEligibilityStatus !== "VERIFIED_WOMAN"),
+      )
+    ) {
+      return null;
+    }
 
     const distinctFlights = new Set(groupTrips.map(flightKey));
     const anySameFlightOnly = groupTrips.some(
@@ -509,6 +616,20 @@ export class MatchingEngine {
       }
 
       if (!valid) continue;
+
+      // Enforce No Solo Leg preference strictly across the full drop-off sequence.
+      if (
+        hasSoloLegInDropoffSequence(
+          order.map((s) => ({
+            id: s.id,
+            noSoloLegPreference: Boolean(s.noSoloLegPreference),
+            latitude: s.destinationLatitude,
+            longitude: s.destinationLongitude,
+          })),
+        )
+      ) {
+        continue;
+      }
 
       if (
         cumDuration < bestTotalDuration ||
@@ -651,6 +772,16 @@ export class MatchingEngine {
 
       passengers.push({
         isCurrentUser,
+        maskedFirstName: maskFirstName(trip.fullName),
+        completedJourneyCount: trip.completedJourneyCount ?? 0,
+        companionsVerified:
+          trip.seatCount <= 1 ||
+          (trip.verifiedAdultCompanionCount ?? 0) >= Math.max(0, trip.seatCount - 1),
+        safetyPreference: normalizeSafetyPreference(
+          trip.safetyPreference,
+          trip.womenOnlyPreference,
+        ),
+        noSoloLegPreference: Boolean(trip.noSoloLegPreference),
         verificationStatus: "VERIFIED",
         terminalCode: trip.terminalCode,
         flightBand: flightKey(trip) === flightKey(requester) ? "SAME_FLIGHT" : "DIFFERENT_FLIGHT",

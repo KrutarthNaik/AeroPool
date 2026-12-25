@@ -125,6 +125,14 @@ export default function PublicSharedTripPage() {
                 <p>Link expires: {new Date(trip.expiresAt).toLocaleString("en-IN")}</p>
               </div>
 
+              {trip.passengerJourneyEnded && (
+                <StateBanner
+                  kind="success"
+                  title="Journey Ended"
+                  message="This passenger has been dropped off safely. Live location sharing stopped automatically for privacy."
+                />
+              )}
+
               <RouteTimeline
                 originLabel={`BOM Terminal ${trip.pickupTerminal}`}
                 stops={trip.dropOffAreas.map((area, idx) => ({

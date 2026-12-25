@@ -264,7 +264,10 @@ export function PassengerMatchesPanel({
             ) : candidatesResult && candidatesResult.matches.length === 0 ? (
               <StateBanner
                 kind="empty"
-                message="No compatible shared cab pools found right now within your waiting, detour, and capacity limits."
+                message={
+                  candidatesResult.safetyAdvisory ??
+                  "No compatible shared cab pools found right now within your waiting, detour, and capacity limits."
+                }
               />
             ) : (
               candidatesResult?.matches.map((match) => (
@@ -337,6 +340,33 @@ export function PassengerMatchesPanel({
                       <p className="font-semibold tabular-nums text-[#0B1426]">
                         +{match.currentUserSummary.additionalTravelMinutes} min detour
                       </p>
+                    </div>
+                  </div>
+
+                  <div className="rounded-xl border border-slate-100 bg-white p-3 space-y-2">
+                    <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                      Verified Co-Passengers (Privacy Protected)
+                    </p>
+                    <div className="flex flex-wrap gap-1.5">
+                      {match.passengers.map((p) => (
+                        <div
+                          key={`${match.candidateKey}-p-${p.dropOffOrder}`}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px]"
+                        >
+                          <strong className="text-[#0B1426]">
+                            {p.isCurrentUser ? "You" : (p.maskedFirstName ?? "Verified Rider")}
+                          </strong>
+                          <Badge variant="emerald">Verified</Badge>
+                          {typeof p.completedJourneyCount === "number" && (
+                            <span className="text-slate-500">
+                              {p.completedJourneyCount} rides
+                            </span>
+                          )}
+                          {p.companionsVerified === false && (
+                            <Badge variant="warning">Guest Pending</Badge>
+                          )}
+                        </div>
+                      ))}
                     </div>
                   </div>
 

@@ -24,6 +24,7 @@ import {
 import { useCallback, useEffect, useState } from "react";
 import { io, type Socket } from "socket.io-client";
 import { LiveRideMap } from "@/components/maps/live-ride-map";
+import { AeroShieldRideCenter } from "@/components/dashboards/aeroshield-ride-center";
 import { RouteTimeline, StateBanner } from "@/components/ui/aero-primitives";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -427,6 +428,14 @@ export function LiveRideSafetyPanel({
           </div>
         </>
       )}
+
+      <AeroShieldRideCenter
+        bookingId={bookingId}
+        bookingStatus={bookingStatus}
+        latitude={tracking?.lastLocation?.latitude ?? null}
+        longitude={tracking?.lastLocation?.longitude ?? null}
+        onChanged={onStatusEvent}
+      />
 
       <div className="space-y-2 rounded-xl border border-slate-200 bg-white p-3">
         <div className="flex flex-wrap items-center justify-between gap-2">

@@ -13,7 +13,7 @@ export const SAFETY_INCIDENT_CATEGORIES = [
 ] as const;
 export type SafetyIncidentCategory = (typeof SAFETY_INCIDENT_CATEGORIES)[number];
 
-export const SOS_ALERT_STATUSES = ["OPEN", "ACKNOWLEDGED", "RESOLVED"] as const;
+export const SOS_ALERT_STATUSES = ["OPEN", "ACKNOWLEDGED", "INVESTIGATING", "RESOLVED"] as const;
 export type SosAlertStatus = (typeof SOS_ALERT_STATUSES)[number];
 
 export const NOTIFICATION_EVENT_TYPES = [
@@ -27,6 +27,15 @@ export const NOTIFICATION_EVENT_TYPES = [
   "RIDE_CANCELLED",
   "RIDE_COMPLETED",
   "SOS_ALERT",
+  "GUARDIAN_BOARDED",
+  "GUARDIAN_TRIP_STARTED",
+  "GUARDIAN_DELAY",
+  "GUARDIAN_DROPPED_OFF",
+  "GUARDIAN_SAFETY_ALERT",
+  "SAFETY_CHECKIN",
+  "SAFETY_ANOMALY",
+  "MANIFEST_CHANGED",
+  "SAFE_EXIT_REQUESTED",
 ] as const;
 export type NotificationEventType = (typeof NOTIFICATION_EVENT_TYPES)[number];
 
@@ -168,6 +177,7 @@ export interface LiveRideTrackingDto {
   lastLocation: LiveLocationPointDto | null;
   passengers: TrackingPassengerProgressDto[];
   backgroundGpsNotice: string;
+  monitoringHonestyNotice?: string;
   stoppedAt: string | null;
 }
 
@@ -196,6 +206,7 @@ export interface PublicSharedTripDto {
   estimatedEtaMinutes: number | null;
   lastLocation: LiveLocationPointDto | null;
   dropOffAreas: string[];
+  passengerJourneyEnded?: boolean;
   expiresAt: string;
 }
 

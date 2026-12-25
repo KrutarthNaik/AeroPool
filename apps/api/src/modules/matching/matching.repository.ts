@@ -1,6 +1,10 @@
 import crypto from "node:crypto";
 import {
+  AEROSHIELD_CODE_OF_CONDUCT_VERSION,
+  maskFirstName,
+  normalizeSafetyPreference,
   VEHICLE_SPECS,
+  type GenderEligibilityStatus,
   type LuggageSize,
   type MatchGroupDto,
   type MatchGroupStatus,
@@ -9,12 +13,14 @@ import {
   type MatchScoreBreakdownDto,
   type MatchStopDto,
   type MatchingPreference,
+  type SafetyPoolingPreference,
   type TripRequestStatus,
   type VehicleCategory,
   type VerificationStatus,
 } from "@aeropool/shared";
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { AppError } from "../../shared/errors/app-error.js";
+import type { AeroShieldRepository } from "../aeroshield/aeroshield.repository.js";
 import type { InMemoryAuthRepository } from "../auth/auth.repository.js";
 import type { InMemoryTripsRepository } from "../trips/trips.repository.js";
 
@@ -43,10 +49,18 @@ export interface EligibleMatchingTrip {
   matchingPreference: MatchingPreference;
   optInPooling: boolean;
   womenOnlyPreference?: boolean;
+  safetyPreference?: SafetyPoolingPreference;
+  noSoloLegPreference?: boolean;
   allowCrossTerminal: boolean;
   maxCoPassengers: number;
   verificationStatus: VerificationStatus;
   userIsActive: boolean;
+  userId?: string;
+  fullName?: string | null;
+  completedJourneyCount?: number;
+  codeOfConductAccepted?: boolean;
+  genderEligibilityStatus?: GenderEligibilityStatus;
+  verifiedAdultCompanionCount?: number;
 }
 
 export interface AllocateMatchMemberInput {
@@ -111,6 +125,7 @@ export interface MatchingRepository {
   handleTripCancelled(tripId: string, passengerProfileId: string): Promise<void>;
   expireStaleMatchGroups(now?: Date): Promise<number>;
   findActiveMatchForTrip(tripId: string): Promise<ActiveMatchInfo | null>;
+  listBlockedUserIdsForUser?(userId: string): Promise<Set<string>>;
 }
 
 function haversineMeters(lat1: number, lon1: number, lat2: number, lon2: number): number {
@@ -193,8 +208,9 @@ function mapGroupToDto(
 
   const passengers: MatchPassengerSummaryDto[] = sortedMembers.map((m) => {
     const memberFlightKey = `${m.tripRequest.flightNumber}:${m.tripRequest.arrivalDate}`;
-    return {
+      return {
       isCurrentUser: m.passengerProfileId === viewerProfileId,
+      maskedFirstName: maskFirstName(null),
       verificationStatus: "VERIFIED",
       terminalCode: m.tripRequest.terminalCode as "T1" | "T2",
       flightBand: memberFlightKey === viewerFlightKey ? "SAME_FLIGHT" : "DIFFERENT_FLIGHT",
@@ -280,13 +296,28 @@ function mapPrismaTrip(row: {
   matchingPreference: string;
   optInPooling: boolean;
   womenOnlyPreference?: boolean;
+  safetyPreference?: string;
+  noSoloLegPreference?: boolean;
   allowCrossTerminal: boolean;
   maxCoPassengers: number;
+  companions?: Array<{ id: string }>;
   passengerProfile: {
-    user: { isActive: boolean };
+    userId?: string;
+    user: {
+      id?: string;
+      fullName?: string | null;
+      isActive: boolean;
+      codeOfConductVersion?: string | null;
+      genderEligibilityStatus?: string;
+    };
     verification: { status: string } | null;
+    bookingMemberships?: Array<{ id: string }>;
   };
 }): EligibleMatchingTrip {
+  const effSafetyPref = normalizeSafetyPreference(
+    row.safetyPreference as SafetyPoolingPreference | undefined,
+    row.womenOnlyPreference,
+  );
   return {
     id: row.id,
     passengerProfileId: row.passengerProfileId,
@@ -311,12 +342,22 @@ function mapPrismaTrip(row: {
     luggageSize: row.luggageSize as LuggageSize,
     matchingPreference: row.matchingPreference as MatchingPreference,
     optInPooling: row.optInPooling,
-    womenOnlyPreference: Boolean((row as { womenOnlyPreference?: boolean }).womenOnlyPreference),
+    womenOnlyPreference: Boolean(row.womenOnlyPreference || effSafetyPref === "WOMEN_ONLY_PASSENGERS" || effSafetyPref === "WOMEN_ONLY_AND_WOMAN_DRIVER"),
+    safetyPreference: effSafetyPref,
+    noSoloLegPreference: Boolean(row.noSoloLegPreference),
     allowCrossTerminal: row.allowCrossTerminal,
     maxCoPassengers: row.maxCoPassengers,
     verificationStatus: (row.passengerProfile.verification?.status ??
       "PENDING") as VerificationStatus,
     userIsActive: row.passengerProfile.user.isActive,
+    userId: row.passengerProfile.user.id ?? row.passengerProfile.userId,
+    fullName: row.passengerProfile.user.fullName ?? null,
+    completedJourneyCount: row.passengerProfile.bookingMemberships?.length ?? 0,
+    codeOfConductAccepted:
+      row.passengerProfile.user.codeOfConductVersion === AEROSHIELD_CODE_OF_CONDUCT_VERSION,
+    genderEligibilityStatus: (row.passengerProfile.user.genderEligibilityStatus ??
+      "NOT_REQUESTED") as GenderEligibilityStatus,
+    verifiedAdultCompanionCount: row.companions?.length ?? 0,
   };
 }
 
@@ -330,15 +371,44 @@ export class PrismaMatchingRepository implements MatchingRepository {
     const row = await this.prisma.passengerTripRequest.findFirst({
       where: { id: tripId, passengerProfileId },
       include: {
+        companions: {
+          where: { isAdult: true, verificationStatus: "VERIFIED" },
+          select: { id: true },
+        },
         passengerProfile: {
           include: {
             verification: { select: { status: true } },
-            user: { select: { isActive: true } },
+            user: {
+              select: {
+                id: true,
+                fullName: true,
+                isActive: true,
+                codeOfConductVersion: true,
+                genderEligibilityStatus: true,
+              },
+            },
+            bookingMemberships: {
+              where: { rideBooking: { status: "COMPLETED" } },
+              select: { id: true },
+            },
           },
         },
       },
     });
     return row ? mapPrismaTrip(row) : null;
+  }
+
+  public async listBlockedUserIdsForUser(userId: string): Promise<Set<string>> {
+    const rows = await this.prisma.safetyBlock.findMany({
+      where: { OR: [{ blockerUserId: userId }, { blockedUserId: userId }] },
+      select: { blockerUserId: true, blockedUserId: true },
+    });
+    const out = new Set<string>();
+    for (const r of rows) {
+      if (r.blockerUserId !== userId) out.add(r.blockerUserId);
+      if (r.blockedUserId !== userId) out.add(r.blockedUserId);
+    }
+    return out;
   }
 
   public async findEligibleCandidates(
@@ -394,10 +464,26 @@ export class PrismaMatchingRepository implements MatchingRepository {
     const rows = await this.prisma.passengerTripRequest.findMany({
       where: { id: { in: tripIds } },
       include: {
+        companions: {
+          where: { isAdult: true, verificationStatus: "VERIFIED" },
+          select: { id: true },
+        },
         passengerProfile: {
           include: {
             verification: { select: { status: true } },
-            user: { select: { isActive: true } },
+            user: {
+              select: {
+                id: true,
+                fullName: true,
+                isActive: true,
+                codeOfConductVersion: true,
+                genderEligibilityStatus: true,
+              },
+            },
+            bookingMemberships: {
+              where: { rideBooking: { status: "COMPLETED" } },
+              select: { id: true },
+            },
           },
         },
       },
@@ -798,10 +884,21 @@ interface StoredInMemoryGroup {
 export class InMemoryMatchingRepository implements MatchingRepository {
   public readonly groups = new Map<string, StoredInMemoryGroup>();
 
+  private aeroShieldRepo?: AeroShieldRepository;
+
   constructor(
     private readonly tripsRepo: InMemoryTripsRepository,
     private readonly authRepo: InMemoryAuthRepository,
   ) {}
+
+  public setAeroShieldRepository(repo: AeroShieldRepository): void {
+    this.aeroShieldRepo = repo;
+  }
+
+  public async listBlockedUserIdsForUser(userId: string): Promise<Set<string>> {
+    if (!this.aeroShieldRepo) return new Set();
+    return this.aeroShieldRepo.listBlockedUserIdsForUser(userId);
+  }
 
   private toEligibleTrip(tripId: string): EligibleMatchingTrip | null {
     const trip = this.tripsRepo.trips.get(tripId);
@@ -810,6 +907,24 @@ export class InMemoryMatchingRepository implements MatchingRepository {
     if (!profile) return null;
     const user = this.authRepo.users.get(profile.userId);
     if (!user) return null;
+
+    const effSafetyPref = normalizeSafetyPreference(
+      trip.safetyPreference,
+      trip.womenOnlyPreference,
+    );
+    const companionVerifiedCount =
+      this.aeroShieldRepo &&
+      "companions" in this.aeroShieldRepo
+        ? [
+            ...(
+              this.aeroShieldRepo as unknown as {
+                companions: Map<string, { tripRequestId: string; isAdult: boolean; verificationStatus: string }>;
+              }
+            ).companions.values(),
+          ].filter(
+            (c) => c.tripRequestId === trip.id && c.isAdult && c.verificationStatus === "VERIFIED",
+          ).length
+        : 0;
 
     return {
       id: trip.id,
@@ -835,11 +950,22 @@ export class InMemoryMatchingRepository implements MatchingRepository {
       luggageSize: trip.luggageSize,
       matchingPreference: trip.matchingPreference,
       optInPooling: trip.optInPooling,
-      womenOnlyPreference: trip.womenOnlyPreference,
+      womenOnlyPreference: Boolean(trip.womenOnlyPreference || effSafetyPref === "WOMEN_ONLY_PASSENGERS" || effSafetyPref === "WOMEN_ONLY_AND_WOMAN_DRIVER"),
+      safetyPreference: effSafetyPref,
+      noSoloLegPreference: Boolean(trip.noSoloLegPreference),
       allowCrossTerminal: trip.allowCrossTerminal,
       maxCoPassengers: trip.maxCoPassengers,
       verificationStatus: profile.verification.status,
       userIsActive: user.isActive,
+      userId: user.id,
+      fullName: user.fullName,
+      completedJourneyCount: 0,
+      codeOfConductAccepted:
+        user.codeOfConductVersion === undefined
+          ? true
+          : user.codeOfConductVersion === AEROSHIELD_CODE_OF_CONDUCT_VERSION,
+      genderEligibilityStatus: user.genderEligibilityStatus ?? "NOT_REQUESTED",
+      verifiedAdultCompanionCount: companionVerifiedCount,
     };
   }
 

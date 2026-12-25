@@ -53,6 +53,20 @@ const EnvSchema = z.object({
   FCM_ACCESS_TOKEN: z.string().optional(),
   GPS_STALE_THRESHOLD_SECONDS: z.coerce.number().int().min(10).max(600).default(45),
 
+  // AeroShield Passenger Safety Framework
+  AEROSHIELD_ENCRYPTION_KEY: z.string().optional(),
+  AEROSHIELD_HUMAN_RESPONDER_AVAILABLE: z
+    .enum(["true", "false"])
+    .default("false")
+    .transform((v) => v === "true"),
+  AEROSHIELD_RESPONDER_HOURS_NOTE: z
+    .string()
+    .default("Scheduled operations review only (not 24/7 human monitoring)"),
+  AEROSHIELD_ROUTE_DEVIATION_METERS: z.coerce.number().int().min(200).max(10000).default(800),
+  AEROSHIELD_PROLONGED_STOP_SECONDS: z.coerce.number().int().min(120).max(3600).default(480),
+  AEROSHIELD_DELAY_THRESHOLD_MINUTES: z.coerce.number().int().min(5).max(180).default(20),
+  AEROSHIELD_ANOMALY_COOLDOWN_SECONDS: z.coerce.number().int().min(30).max(3600).default(300),
+
   // Geoapify (server-side API key; never expose via NEXT_PUBLIC_*)
   GEOAPIFY_API_KEY: z.string().optional(),
 

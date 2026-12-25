@@ -1,7 +1,11 @@
 import {
   computeLuggageUnits,
   extractGeneralDestinationArea,
+  hasSoloLegInDropoffSequence,
   MUMBAI_AIRPORT,
+  normalizeSafetyPreference,
+  requiresWomanDriver,
+  requiresWomenOnlyPool,
   type AdminPricingRuleDto,
   type DepartureMode,
   type RideBookingDto,
@@ -104,6 +108,25 @@ export class RideBookingsService {
           "PASSENGER_NOT_VERIFIED",
         );
       }
+      if (t.codeOfConductAccepted === false) {
+        throw new AppError(
+          "All passengers must accept the AeroShield Code of Conduct before booking.",
+          403,
+          "CODE_OF_CONDUCT_REQUIRED",
+        );
+      }
+      const reqComp = Math.max(0, t.seatCount - 1);
+      if (
+        reqComp > 0 &&
+        t.verifiedAdultCompanionCount !== undefined &&
+        t.verifiedAdultCompanionCount < reqComp
+      ) {
+        throw new AppError(
+          "All accompanying adult travellers must be individually verified before booking.",
+          403,
+          "UNVERIFIED_COMPANIONS",
+        );
+      }
       if (!t.optInPooling) {
         throw new AppError("All passengers must opt in to shared ride pooling.", 409, "MATCH_INELIGIBLE");
       }
@@ -130,6 +153,53 @@ export class RideBookingsService {
           409,
           "MATCH_INELIGIBLE",
         );
+      }
+    }
+
+    // AeroShield women-only eligibility & private Never-Match-Again enforcement
+    const anyWomenOnly = trips.some((t) =>
+      requiresWomenOnlyPool(normalizeSafetyPreference(t.safetyPreference, t.womenOnlyPreference)),
+    );
+    if (anyWomenOnly) {
+      if (
+        trips.some(
+          (t) =>
+            !requiresWomenOnlyPool(
+              normalizeSafetyPreference(t.safetyPreference, t.womenOnlyPreference),
+            ),
+        )
+      ) {
+        throw new AppError(
+          "Women-only pooling requests cannot be mixed with standard pooling requests.",
+          409,
+          "WOMEN_ONLY_PREFERENCE_MISMATCH",
+        );
+      }
+      if (
+        trips.some(
+          (t) =>
+            t.genderEligibilityStatus !== undefined &&
+            t.genderEligibilityStatus !== "VERIFIED_WOMAN",
+        )
+      ) {
+        throw new AppError(
+          "All passengers in a women-only pool must have consent-based verified eligibility.",
+          403,
+          "WOMEN_ONLY_ELIGIBILITY_REQUIRED",
+        );
+      }
+    }
+    if (this.matchingRepo.listBlockedUserIdsForUser) {
+      for (const t of trips) {
+        if (!t.userId) continue;
+        const blocked = await this.matchingRepo.listBlockedUserIdsForUser(t.userId);
+        if (trips.some((o) => o.id !== t.id && o.userId && blocked.has(o.userId))) {
+          throw new AppError(
+            "Selected passengers cannot be paired due to a private safety preference.",
+            409,
+            "BLOCKED_CO_PASSENGER",
+          );
+        }
       }
     }
 
@@ -253,6 +323,18 @@ export class RideBookingsService {
       }
 
       if (!valid) continue;
+      if (
+        hasSoloLegInDropoffSequence(
+          order.map((s) => ({
+            id: s.id,
+            noSoloLegPreference: Boolean(s.noSoloLegPreference),
+            latitude: s.destinationLatitude,
+            longitude: s.destinationLongitude,
+          })),
+        )
+      ) {
+        continue;
+      }
       if (cumDuration < bestDuration || (cumDuration === bestDuration && cumDistance < bestDistance)) {
         bestOrder = order;
         bestDuration = cumDuration;
@@ -339,6 +421,14 @@ export class RideBookingsService {
       platformCommissionBps: fareResult.platformCommissionBps,
       platformCommissionPaise: fareResult.platformCommissionPaise,
       driverPayoutPaise: fareResult.driverPayoutPaise,
+      safetyPreferences: {
+        womenOnlyPassengers: anyWomenOnly,
+        womanDriverRequired: trips.some((t) =>
+          requiresWomanDriver(normalizeSafetyPreference(t.safetyPreference, t.womenOnlyPreference)),
+        ),
+        noSoloLegRequired: trips.some((t) => Boolean(t.noSoloLegPreference)),
+      },
+      plannedDropoffSequence: bestOrder.map((s) => s.id),
       members,
     };
   }

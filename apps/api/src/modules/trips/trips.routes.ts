@@ -1,8 +1,14 @@
-import { CreateTripRequestSchema, UpdateTripRequestSchema } from "@aeropool/shared";
+import {
+  CreateTripRequestSchema,
+  normalizeSafetyPreference,
+  requiresWomenOnlyPool,
+  UpdateTripRequestSchema,
+} from "@aeropool/shared";
 import { Router } from "express";
 import { AppError } from "../../shared/errors/app-error.js";
 import { createAuthMiddleware } from "../../shared/middleware/auth.middleware.js";
 import { parseBody } from "../../shared/utils/validate.js";
+import type { AeroShieldRepository } from "../aeroshield/aeroshield.repository.js";
 import type { AuthRepository } from "../auth/auth.repository.js";
 import type { AuthIdentityResolver } from "../auth/supabase-verifier.js";
 import type { FlightDataProvider } from "../flights/aviationstack.adapter.js";
@@ -26,6 +32,7 @@ export function createPassengerTripsRouter(
   matchingRepository?: MatchingRepository,
   matchingEngine?: MatchingEngine,
   notificationsService?: NotificationsService,
+  aeroShieldRepository?: AeroShieldRepository,
 ): Router {
   const router = Router();
   const { requireAuth, requireRole } = createAuthMiddleware(authRepository, resolver);
@@ -116,6 +123,22 @@ export function createPassengerTripsRouter(
       );
 
       const hasTravelProof = Boolean(data.boardingPassConsent && data.boardingPassRef);
+      const effectiveSafetyPref = normalizeSafetyPreference(
+        data.safetyPreference,
+        data.womenOnlyPreference,
+      );
+      const wantsWomenOnly = requiresWomenOnlyPool(effectiveSafetyPref);
+
+      if (wantsWomenOnly && aeroShieldRepository) {
+        const flags = await aeroShieldRepository.getUserSafetyFlags(req.aeroAuth!.user.id);
+        if (flags?.genderEligibilityStatus !== "VERIFIED_WOMAN") {
+          throw new AppError(
+            "Women-only pooling requires consent-based verified eligibility. Enabling a preference does not verify eligibility. Request eligibility in AeroShield settings first.",
+            403,
+            "WOMEN_ONLY_ELIGIBILITY_REQUIRED",
+          );
+        }
+      }
 
       const trip = await tripsRepository.createTrip(profileId, {
         airportCode: data.airportCode,
@@ -146,7 +169,9 @@ export function createPassengerTripsRouter(
         pickupWindowEnd,
         matchingPreference: data.matchingPreference,
         optInPooling: data.optInPooling,
-        womenOnlyPreference: data.womenOnlyPreference,
+        womenOnlyPreference: wantsWomenOnly,
+        safetyPreference: effectiveSafetyPref,
+        noSoloLegPreference: data.noSoloLegPreference ?? false,
         allowCrossTerminal: data.allowCrossTerminal,
         maxCoPassengers: data.maxCoPassengers,
         travelProofStatus: hasTravelProof ? "CONSENT_RECORDED" : "NOT_SUBMITTED",
@@ -222,8 +247,20 @@ export function createPassengerTripsRouter(
           : {}),
         ...(data.matchingPreference ? { matchingPreference: data.matchingPreference } : {}),
         ...(data.optInPooling !== undefined ? { optInPooling: data.optInPooling } : {}),
-        ...(data.womenOnlyPreference !== undefined
-          ? { womenOnlyPreference: data.womenOnlyPreference }
+        ...(data.womenOnlyPreference !== undefined || data.safetyPreference !== undefined
+          ? (() => {
+              const eff = normalizeSafetyPreference(
+                data.safetyPreference ?? existing.safetyPreference,
+                data.womenOnlyPreference ?? existing.womenOnlyPreference,
+              );
+              return {
+                safetyPreference: eff,
+                womenOnlyPreference: requiresWomenOnlyPool(eff),
+              };
+            })()
+          : {}),
+        ...(data.noSoloLegPreference !== undefined
+          ? { noSoloLegPreference: data.noSoloLegPreference }
           : {}),
         ...(data.allowCrossTerminal !== undefined
           ? { allowCrossTerminal: data.allowCrossTerminal }
@@ -270,6 +307,20 @@ export function createPassengerTripsRouter(
           existing.arrivalDate,
           data.boardingPassRef,
         );
+      }
+
+      if (
+        updatePayload.womenOnlyPreference === true &&
+        aeroShieldRepository
+      ) {
+        const flags = await aeroShieldRepository.getUserSafetyFlags(req.aeroAuth!.user.id);
+        if (flags?.genderEligibilityStatus !== "VERIFIED_WOMAN") {
+          throw new AppError(
+            "Women-only pooling requires consent-based verified eligibility. Request eligibility in AeroShield settings first.",
+            403,
+            "WOMEN_ONLY_ELIGIBILITY_REQUIRED",
+          );
+        }
       }
 
       const trip = await tripsRepository.updateTrip(tripId, profileId, updatePayload);

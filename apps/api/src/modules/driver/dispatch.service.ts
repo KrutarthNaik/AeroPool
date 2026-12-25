@@ -108,10 +108,18 @@ export class DriverDispatchService {
       requiredLuggageUnits: booking.totalLuggageUnits,
       excludeDriverProfileIds: booking.excludedDriverProfileIds,
       maxRadiusMeters: this.config.radiusMeters,
+      womanDriverRequired: booking.womanDriverRequired,
+      passengerUserIds: booking.passengerUserIds,
       now,
     });
     if (candidates.length === 0) {
-      return { assigned: false, reason: "NO_ELIGIBLE_DRIVERS", rankedCount: 0 };
+      return {
+        assigned: false,
+        reason: booking.womanDriverRequired
+          ? "NO_ELIGIBLE_WOMAN_DRIVERS"
+          : "NO_ELIGIBLE_DRIVERS",
+        rankedCount: 0,
+      };
     }
 
     const ranked = rankDriverCandidates(candidates, booking.vehicleCategory, booking.pickupTerminal);

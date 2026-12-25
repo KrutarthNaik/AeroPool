@@ -48,6 +48,12 @@ export interface BookingQuoteInput {
   platformCommissionBps: number;
   platformCommissionPaise: number;
   driverPayoutPaise: number;
+  safetyPreferences?: {
+    womenOnlyPassengers: boolean;
+    womanDriverRequired: boolean;
+    noSoloLegRequired: boolean;
+  };
+  plannedDropoffSequence?: string[];
   members: BookingMemberQuoteInput[];
 }
 
@@ -164,6 +170,8 @@ interface RawBookingWithMembers {
   platformCommissionPaise: number;
   driverPayoutPaise: number;
   assignedDriverProfileId?: string | null;
+  manifestVersion?: number;
+  safetyPreferencesJson?: unknown;
   cancellationReason: string | null;
   createdAt: Date;
   updatedAt: Date;
@@ -267,6 +275,16 @@ function mapBookingToDto(
     activeMemberCount: activeMembers.length,
     acceptedMemberCount: acceptedCount,
     reacceptanceRequiredCount: reacceptCount,
+    manifestVersion: row.manifestVersion ?? 1,
+    ...(row.safetyPreferencesJson
+      ? {
+          safetyPreferences: row.safetyPreferencesJson as {
+            womenOnlyPassengers: boolean;
+            womanDriverRequired: boolean;
+            noSoloLegRequired: boolean;
+          },
+        }
+      : {}),
     cancellationReason: row.cancellationReason,
     currentUserTripId: viewerMember.tripRequestId,
     currentUserMemberStatus: viewerMember.status as RideMemberStatus,
@@ -392,6 +410,17 @@ export class PrismaRideBookingsRepository implements RideBookingsRepository {
             platformCommissionBps: input.platformCommissionBps,
             platformCommissionPaise: input.platformCommissionPaise,
             driverPayoutPaise: input.driverPayoutPaise,
+            manifestVersion: 1,
+            ...(input.safetyPreferences
+              ? {
+                  safetyPreferencesJson: input.safetyPreferences as unknown as Prisma.InputJsonValue,
+                }
+              : {}),
+            ...(input.plannedDropoffSequence
+              ? {
+                  plannedDropoffSequenceJson: input.plannedDropoffSequence as unknown as Prisma.InputJsonValue,
+                }
+              : {}),
             members: {
               create: input.members.map((m) => ({
                 tripRequestId: m.tripRequestId,
@@ -794,6 +823,7 @@ export class PrismaRideBookingsRepository implements RideBookingsRepository {
                 : booking.departureMode,
             vehicleCategory: q.vehicleCategory,
             quoteVersion: nextQuoteVersion,
+            manifestVersion: { increment: 1 },
             pickupTerminal: q.pickupTerminal,
             crossTerminal: q.crossTerminal,
             plannedPickupAt: q.plannedPickupAt,
@@ -945,6 +975,7 @@ export class PrismaRideBookingsRepository implements RideBookingsRepository {
               status: "AWAITING_ACCEPTANCE",
               vehicleCategory: revised.vehicleCategory,
               quoteVersion: nextQuoteVersion,
+              manifestVersion: { increment: 1 },
               totalSeatsUsed: revised.totalSeatsUsed,
               maxSeats: revised.maxSeats,
               totalLuggageUnits: revised.totalLuggageUnits,
@@ -1245,6 +1276,14 @@ interface StoredInMemoryBooking {
   platformCommissionPaise: number;
   driverPayoutPaise: number;
   assignedDriverProfileId?: string | null;
+  manifestVersion?: number;
+  safetyPreferences?: {
+    womenOnlyPassengers: boolean;
+    womanDriverRequired: boolean;
+    noSoloLegRequired: boolean;
+  };
+  safetyPreferencesJson?: unknown;
+  plannedDropoffSequence?: string[];
   cancellationReason: string | null;
   createdAt: Date;
   updatedAt: Date;
@@ -1372,6 +1411,10 @@ export class InMemoryRideBookingsRepository implements RideBookingsRepository {
       platformCommissionPaise: input.platformCommissionPaise,
       driverPayoutPaise: input.driverPayoutPaise,
       assignedDriverProfileId: null,
+      manifestVersion: 1,
+      safetyPreferences: input.safetyPreferences,
+      safetyPreferencesJson: input.safetyPreferences,
+      plannedDropoffSequence: input.plannedDropoffSequence,
       cancellationReason: null,
       createdAt: now,
       updatedAt: now,
@@ -1592,6 +1635,7 @@ export class InMemoryRideBookingsRepository implements RideBookingsRepository {
 
     const q = params.updatedQuote;
     b.quoteVersion += 1;
+    b.manifestVersion = (b.manifestVersion ?? 1) + 1;
     b.status = "AWAITING_ACCEPTANCE";
     if (q.totalSeatsUsed >= q.maxSeats || q.totalLuggageUnits >= q.maxLuggageUnits) {
       b.departureMode = "DEPART_IMMEDIATELY";
@@ -1723,6 +1767,7 @@ export class InMemoryRideBookingsRepository implements RideBookingsRepository {
       );
       if (revised) {
         b.quoteVersion += 1;
+        b.manifestVersion = (b.manifestVersion ?? 1) + 1;
         b.status = "AWAITING_ACCEPTANCE";
         b.vehicleCategory = revised.vehicleCategory;
         b.totalSeatsUsed = revised.totalSeatsUsed;

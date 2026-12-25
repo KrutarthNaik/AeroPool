@@ -71,24 +71,111 @@ enum TravelProofStatus {
   REJECTED
 }
 
+enum GenderEligibilityStatus {
+  NOT_REQUESTED
+  PENDING_REVIEW
+  VERIFIED_WOMAN
+  REJECTED
+}
+
+enum SafetyPoolingPreference {
+  STANDARD_VERIFIED
+  WOMEN_ONLY_PASSENGERS
+  WOMAN_DRIVER_PREFERRED
+  WOMEN_ONLY_AND_WOMAN_DRIVER
+}
+
+enum CompanionVerificationStatus {
+  PENDING
+  VERIFIED
+  REJECTED
+}
+
+enum SafetyIncidentSeverity {
+  LOW
+  MEDIUM
+  HIGH
+  CRITICAL
+}
+
+enum SafetyIncidentStatus {
+  OPEN
+  ACKNOWLEDGED
+  INVESTIGATING
+  RESOLVED
+}
+
+enum SafetyIncidentType {
+  ROUTE_DEVIATION
+  UNEXPECTED_STOP
+  SIGNIFICANT_DELAY
+  STALE_GPS
+  DROPOFF_ORDER_CHANGE
+  MISSED_CHECKIN
+  UNSAFE_DRIVING
+  HARASSMENT_CO_PASSENGER
+  HARASSMENT_DRIVER
+  SAFE_EXIT_REQUEST
+  DISCREET_ASSISTANCE
+  EMERGENCY_SOS
+  DRIVER_SUBSTITUTION_REPORT
+  POST_RIDE_CONCERN
+}
+
+enum SafetyCheckInResponse {
+  SAFE
+  NEED_ASSISTANCE
+  EMERGENCY
+}
+
+enum SafetyBlockScope {
+  CO_PASSENGER
+  DRIVER
+  ANY
+}
+
+enum AppealStatus {
+  OPEN
+  UNDER_REVIEW
+  APPROVED
+  REJECTED
+}
+
+enum GuardianDeliveryStatus {
+  SENT
+  FAILED
+  NOT_CONFIGURED
+  MANUAL_SHARE_ONLY
+}
+
 model User {
-  id             String      @id @default(cuid())
-  supabaseUserId String?     @unique
-  clerkUserId    String?     @unique
-  firebaseUid    String?     @unique
-  phone       String?     @unique
-  email       String?     @unique
-  fullName    String?
-  role        AccountRole @default(PASSENGER)
-  isActive    Boolean     @default(true)
-  createdAt   DateTime    @default(now())
-  updatedAt   DateTime    @updatedAt
+  id                         String                  @id @default(cuid())
+  supabaseUserId             String?                 @unique
+  clerkUserId                String?                 @unique
+  firebaseUid                String?                 @unique
+  phone                      String?                 @unique
+  email                      String?                 @unique
+  fullName                   String?
+  role                       AccountRole             @default(PASSENGER)
+  isActive                   Boolean                 @default(true)
+  codeOfConductVersion       String?
+  codeOfConductAcceptedAt    DateTime?
+  genderEligibilityStatus    GenderEligibilityStatus @default(NOT_REQUESTED)
+  genderEligibilityConsentAt DateTime?
+  genderEligibilityReviewedAt DateTime?
+  genderEligibilityNotes     String?
+  createdAt                  DateTime                @default(now())
+  updatedAt                  DateTime                @updatedAt
 
   sessions           Session[]
   passengerProfile   PassengerProfile?
   driverProfile      DriverProfile?
   reviewedPassengers PassengerVerification[]      @relation("PassengerReviewedBy")
   reviewedDrivers    DriverDocumentVerification[] @relation("DriverReviewedBy")
+  trustedContacts    TrustedContact[]
+  blocksInitiated    SafetyBlock[]                @relation("SafetyBlocker")
+  blocksReceived     SafetyBlock[]                @relation("SafetyBlocked")
+  safetyAppeals      SafetyRestrictionAppeal[]
 }
 
 model Session {
@@ -268,6 +355,8 @@ model PassengerTripRequest {
   matchingPreference         MatchingPreference                     @default(SAME_OR_DIFFERENT_FLIGHT)
   optInPooling               Boolean                                @default(true)
   womenOnlyPreference        Boolean                                @default(false)
+  safetyPreference           SafetyPoolingPreference                @default(STANDARD_VERIFIED)
+  noSoloLegPreference        Boolean                                @default(false)
   allowCrossTerminal         Boolean                                @default(false)
   maxCoPassengers            Int                                    @default(3)
   travelProofStatus          TravelProofStatus                      @default(NOT_SUBMITTED)
@@ -281,6 +370,7 @@ model PassengerTripRequest {
   passengerProfile   PassengerProfile    @relation(fields: [passengerProfileId], references: [id], onDelete: Cascade)
   matchMemberships   MatchGroupMember[]
   bookingMemberships RideBookingMember[]
+  companions         TripCompanion[]
 
   @@index([passengerProfileId, status])
   @@index([airportCode, terminalCode, arrivalDate, status])
@@ -416,20 +506,26 @@ model RideBooking {
   platformCommissionBps   Int
   platformCommissionPaise Int
   driverPayoutPaise       Int
-  assignedDriverProfileId String?
-  cancellationReason      String?
-  createdAt               DateTime          @default(now())
-  updatedAt               DateTime          @updatedAt
+  assignedDriverProfileId    String?
+  manifestVersion            Int               @default(1)
+  safetyPreferencesJson      Json?
+  plannedDropoffSequenceJson Json?
+  cancellationReason         String?
+  createdAt                  DateTime          @default(now())
+  updatedAt                  DateTime          @updatedAt
 
-  members      RideBookingMember[]
-  assignments  DriverAssignment[]
-  payments     PassengerPayment[]
-  refunds      PaymentRefund[]
-  settlements  DriverSettlement[]
-  liveLocation RideLiveLocation?
-  shareLinks   TripShareLink[]
-  sosAlerts    SafetySosAlert[]
-  feedbacks    RideFeedback[]
+  members               RideBookingMember[]
+  assignments           DriverAssignment[]
+  payments              PassengerPayment[]
+  refunds               PaymentRefund[]
+  settlements           DriverSettlement[]
+  liveLocation          RideLiveLocation?
+  shareLinks            TripShareLink[]
+  sosAlerts             SafetySosAlert[]
+  feedbacks             RideFeedback[]
+  safetyCheckIns        SafetyCheckIn[]
+  safetyAnomalyAlerts   SafetyAnomalyAlert[]
+  guardianNotifications GuardianNotificationLog[]
 
   @@index([status, reservationExpiresAt])
   @@index([airportCode, status, departureMode])
@@ -484,6 +580,9 @@ model RideBookingMember {
   boardingOtpCode         String?
   boardedAt               DateTime?
   droppedOffAt            DateTime?
+  manifestAcceptedVersion Int?
+  manifestAcceptedAt      DateTime?
+  arrivalConfirmedAt      DateTime?
   createdAt               DateTime         @default(now())
   updatedAt               DateTime         @updatedAt
 
@@ -648,6 +747,7 @@ enum SafetyIncidentCategory {
 enum SosAlertStatus {
   OPEN
   ACKNOWLEDGED
+  INVESTIGATING
   RESOLVED
 }
 
@@ -662,6 +762,15 @@ enum NotificationEventType {
   RIDE_CANCELLED
   RIDE_COMPLETED
   SOS_ALERT
+  GUARDIAN_BOARDED
+  GUARDIAN_TRIP_STARTED
+  GUARDIAN_DELAY
+  GUARDIAN_DROPPED_OFF
+  GUARDIAN_SAFETY_ALERT
+  SAFETY_CHECKIN
+  SAFETY_ANOMALY
+  MANIFEST_CHANGED
+  SAFE_EXIT_REQUESTED
 }
 
 model RideLiveLocation {
@@ -686,40 +795,54 @@ model RideLiveLocation {
 }
 
 model TripShareLink {
-  id              String    @id @default(cuid())
-  rideBookingId   String
-  createdByUserId String
-  tokenHash       String    @unique
-  recipientLabel  String?
-  expiresAt       DateTime
-  revokedAt       DateTime?
-  createdAt       DateTime  @default(now())
+  id                 String    @id @default(cuid())
+  rideBookingId      String
+  createdByUserId    String
+  passengerProfileId String?
+  shareOwnAreaOnly   Boolean   @default(true)
+  tokenHash          String    @unique
+  recipientLabel     String?
+  expiresAt          DateTime
+  revokedAt          DateTime?
+  createdAt          DateTime  @default(now())
 
   rideBooking RideBooking @relation(fields: [rideBookingId], references: [id], onDelete: Cascade)
 
   @@index([rideBookingId, expiresAt])
+  @@index([passengerProfileId])
 }
 
 model SafetySosAlert {
-  id                             String         @id @default(cuid())
+  id                             String                 @id @default(cuid())
   rideBookingId                  String?
   reporterUserId                 String
   reporterRole                   String
+  incidentType                   SafetyIncidentType     @default(EMERGENCY_SOS)
+  severity                       SafetyIncidentSeverity @default(CRITICAL)
+  subjectType                    String?
+  subjectUserId                  String?
+  ownerAdminId                   String?
+  escalationHistoryJson          Json?
+  isConfidential                 Boolean                @default(true)
+  safetyRefundStatus             String?
+  safetyRefundNotes              String?
   latitude                       Float?
   longitude                      Float?
   notes                          String
-  trustedContactShared           Boolean        @default(false)
-  emergencyServicesAutoContacted Boolean        @default(false)
-  status                         SosAlertStatus @default(OPEN)
+  trustedContactShared           Boolean                @default(false)
+  emergencyServicesAutoContacted Boolean                @default(false)
+  status                         SosAlertStatus         @default(OPEN)
+  acknowledgedAt                 DateTime?
   resolvedById                   String?
   resolvedAt                     DateTime?
-  createdAt                      DateTime       @default(now())
-  updatedAt                      DateTime       @updatedAt
+  createdAt                      DateTime               @default(now())
+  updatedAt                      DateTime               @updatedAt
 
   rideBooking RideBooking? @relation(fields: [rideBookingId], references: [id], onDelete: SetNull)
 
-  @@index([status, createdAt])
+  @@index([status, severity, createdAt])
   @@index([rideBookingId])
+  @@index([incidentType])
 }
 
 model RideFeedback {
@@ -824,4 +947,142 @@ model AdminAuditLog {
   @@index([entityType, entityId])
   @@index([action])
   @@index([adminUserId])
+}
+
+model TripCompanion {
+  id                      String                      @id @default(cuid())
+  tripRequestId           String
+  linkedUserId            String?
+  fullNameEncrypted       String
+  maskedName              String
+  isAdult                 Boolean                     @default(true)
+  documentType            IdentityDocumentType?
+  documentReferenceMasked String?
+  verificationStatus      CompanionVerificationStatus @default(PENDING)
+  consentConfirmedAt      DateTime                    @default(now())
+  rejectionReason         String?
+  reviewedById            String?
+  reviewedAt              DateTime?
+  createdAt               DateTime                    @default(now())
+  updatedAt               DateTime                    @updatedAt
+
+  tripRequest PassengerTripRequest @relation(fields: [tripRequestId], references: [id], onDelete: Cascade)
+
+  @@index([tripRequestId, verificationStatus])
+  @@index([verificationStatus])
+}
+
+model TrustedContact {
+  id                  String   @id @default(cuid())
+  userId              String
+  name                String
+  relationship        String?
+  phoneEncrypted      String
+  phoneMasked         String
+  emailEncrypted      String?
+  emailMasked         String?
+  linkedUserId        String?
+  consentGrantedAt    DateTime @default(now())
+  notifyOnBoarding    Boolean  @default(true)
+  notifyOnStart       Boolean  @default(true)
+  notifyOnDelay       Boolean  @default(true)
+  notifyOnSafetyAlert Boolean  @default(true)
+  notifyOnDropoff     Boolean  @default(true)
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+
+  user          User                      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  notifications GuardianNotificationLog[]
+
+  @@index([userId])
+}
+
+model GuardianNotificationLog {
+  id               String                 @id @default(cuid())
+  rideBookingId    String
+  userId           String
+  trustedContactId String?
+  contactName      String
+  eventType        NotificationEventType
+  deliveryStatus   GuardianDeliveryStatus
+  channelUsed      String
+  detailMessage    String
+  dedupeKey        String?                @unique
+  createdAt        DateTime               @default(now())
+
+  rideBooking    RideBooking     @relation(fields: [rideBookingId], references: [id], onDelete: Cascade)
+  trustedContact TrustedContact? @relation(fields: [trustedContactId], references: [id], onDelete: SetNull)
+
+  @@index([rideBookingId, userId])
+}
+
+model SafetyCheckIn {
+  id            String                 @id @default(cuid())
+  rideBookingId String
+  userId        String
+  triggerReason String
+  response      SafetyCheckInResponse?
+  notes         String?
+  dueAt         DateTime
+  respondedAt   DateTime?
+  createdAt     DateTime               @default(now())
+
+  rideBooking RideBooking @relation(fields: [rideBookingId], references: [id], onDelete: Cascade)
+
+  @@index([rideBookingId, userId])
+  @@index([response, dueAt])
+}
+
+model SafetyAnomalyAlert {
+  id             String                 @id @default(cuid())
+  rideBookingId  String
+  incidentType   SafetyIncidentType
+  severity       SafetyIncidentSeverity @default(MEDIUM)
+  status         SafetyIncidentStatus   @default(OPEN)
+  summary        String
+  metadataJson   Json?
+  dedupeKey      String?                @unique
+  acknowledgedBy String?
+  acknowledgedAt DateTime?
+  resolvedBy     String?
+  resolvedAt     DateTime?
+  createdAt      DateTime               @default(now())
+  updatedAt      DateTime               @updatedAt
+
+  rideBooking RideBooking @relation(fields: [rideBookingId], references: [id], onDelete: Cascade)
+
+  @@index([rideBookingId, status])
+  @@index([status, severity, createdAt])
+}
+
+model SafetyBlock {
+  id            String           @id @default(cuid())
+  blockerUserId String
+  blockedUserId String
+  scope         SafetyBlockScope @default(ANY)
+  note          String?
+  createdAt     DateTime         @default(now())
+
+  blocker User @relation("SafetyBlocker", fields: [blockerUserId], references: [id], onDelete: Cascade)
+  blocked User @relation("SafetyBlocked", fields: [blockedUserId], references: [id], onDelete: Cascade)
+
+  @@unique([blockerUserId, blockedUserId])
+  @@index([blockedUserId])
+}
+
+model SafetyRestrictionAppeal {
+  id              String       @id @default(cuid())
+  userId          String
+  status          AppealStatus @default(OPEN)
+  reason          String
+  resolutionNotes String?
+  reviewedById    String?
+  reviewedAt      DateTime?
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, status])
+  @@index([status, createdAt])
 }

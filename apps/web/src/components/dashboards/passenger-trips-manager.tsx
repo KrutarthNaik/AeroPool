@@ -3,6 +3,9 @@
 import {
   LUGGAGE_SIZES,
   MUMBAI_AIRPORT,
+  requiresWomenOnlyPool,
+  SAFETY_POOLING_PREFERENCE_LABELS,
+  SAFETY_POOLING_PREFERENCES,
   type FlightLookupResultDto,
   type GeocodeResultDto,
   type LuggageSize,
@@ -13,12 +16,14 @@ import {
   type PlaceSuggestionDto,
   type RideBookingDto,
   type RouteEstimateDto,
+  type SafetyPoolingPreference,
   type VerificationStatus,
 } from "@aeropool/shared";
 import { useSupabaseAuth } from "@/components/auth/supabase-auth-provider";
 import { Clock, MapPin, PlaneLanding, RefreshCw, Route, Trash2, Users } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { PassengerBookingsPanel } from "@/components/dashboards/passenger-bookings-panel";
+import { AeroShieldTripCompanions } from "@/components/dashboards/aeroshield-trip-companions";
 import { PassengerMatchesPanel } from "@/components/dashboards/passenger-matches-panel";
 import { TripRouteMap } from "@/components/maps/trip-route-map";
 import { StateBanner } from "@/components/ui/aero-primitives";
@@ -122,6 +127,9 @@ export function PassengerTripsManager({
   );
   const [optInPooling, setOptInPooling] = useState(true);
   const [womenOnlyPreference, setWomenOnlyPreference] = useState(false);
+  const [safetyPreference, setSafetyPreference] =
+    useState<SafetyPoolingPreference>("STANDARD_VERIFIED");
+  const [noSoloLegPreference, setNoSoloLegPreference] = useState(false);
   const [allowCrossTerminal, setAllowCrossTerminal] = useState(false);
   const [maxCoPassengers, setMaxCoPassengers] = useState("3");
 
@@ -136,6 +144,8 @@ export function PassengerTripsManager({
   const [routeBusy, setRouteBusy] = useState(false);
   const [routeError, setRouteError] = useState<string | null>(null);
   const geocodeAbortRef = useRef<AbortController | null>(null);
+  const autocompleteAbortRef = useRef<AbortController | null>(null);
+  const explicitSearchQueryRef = useRef<string | null>(null);
   const routeAbortRef = useRef<AbortController | null>(null);
   const flightAbortRef = useRef<AbortController | null>(null);
   const lastRouteKeyRef = useRef<string | null>(null);
@@ -143,6 +153,7 @@ export function PassengerTripsManager({
   useEffect(() => {
     return () => {
       geocodeAbortRef.current?.abort();
+      autocompleteAbortRef.current?.abort();
       routeAbortRef.current?.abort();
       flightAbortRef.current?.abort();
     };
@@ -150,12 +161,10 @@ export function PassengerTripsManager({
 
   useEffect(() => {
     const trimmed = destQuery.trim();
-    if (destinationBusy || trimmed.length < 2 || (selectedDest && trimmed === selectedDest.address)) {
-      setSuggestions([]);
-      return;
-    }
+    if (explicitSearchQueryRef.current === trimmed || trimmed.length < 2 || (selectedDest && trimmed === selectedDest.address)) return;
 
     const controller = new AbortController();
+    autocompleteAbortRef.current = controller;
     const timer = setTimeout(() => {
       void (async () => {
         try {
@@ -167,7 +176,7 @@ export function PassengerTripsManager({
           if (controller.signal.aborted) return;
           setPlacesMode(res.providerMode);
           setSuggestions(res.suggestions);
-          setDestinationMessage(res.suggestions.length ? null : "No suggestions. Try a full address or select a point on the map.");
+          setDestinationMessage(res.suggestions.length ? "Select the correct full address below." : "No matching suggestions. Try a nearby locality, then move the map pin to your exact destination.");
         } catch (err) {
           if (err instanceof DOMException && err.name === "AbortError") return;
           if (!controller.signal.aborted) {
@@ -182,7 +191,7 @@ export function PassengerTripsManager({
       clearTimeout(timer);
       controller.abort();
     };
-  }, [destQuery, selectedDest, getToken, destinationBusy]);
+  }, [destQuery, selectedDest, getToken]);
 
   async function refreshRoute(
     term: "T1" | "T2",
@@ -246,6 +255,7 @@ export function PassengerTripsManager({
     setError(null);
     setDestinationMessage(null);
     setSuggestions([]);
+    autocompleteAbortRef.current?.abort();
     geocodeAbortRef.current?.abort();
     routeAbortRef.current?.abort();
     setRouteBusy(false);
@@ -258,18 +268,46 @@ export function PassengerTripsManager({
     return controller;
   }
 
-  async function handleSelectSuggestion(s?: PlaceSuggestionDto) {
+  async function handleSearch() {
     const query = destQuery.trim();
-    if (!s && query.length < 3) return;
+    if (query.length < 3) return;
+    explicitSearchQueryRef.current = query;
     const controller = beginDestinationSelection();
     setManualPin(false);
     setSelectedDest(null);
     try {
       const token = await getToken();
-      const param = s ? `placeId=${encodeURIComponent(s.placeId)}` : `address=${encodeURIComponent(query)}`;
+      const result = await apiFetch<PlaceAutocompleteResponseDto>(
+        `/maps/autocomplete?mode=search&query=${encodeURIComponent(query)}`,
+        { token, signal: controller.signal },
+      );
+      if (controller.signal.aborted) return;
+      setPlacesMode(result.providerMode);
+      setSuggestions(result.suggestions);
+      setDestinationMessage(result.suggestions.length
+        ? "Select the correct full address below to calculate your route."
+        : "No matching place found. Try searching the nearby locality, then drop or drag the pin to your exact location.");
+    } catch (err) {
+      if (!controller.signal.aborted) {
+        setDestinationMessage(err instanceof Error ? err.message : "Address search unavailable. Select a map pin instead.");
+      }
+    } finally {
+      if (geocodeAbortRef.current === controller) setDestinationBusy(false);
+    }
+  }
+
+  async function handleSelectSuggestion(s: PlaceSuggestionDto) {
+    explicitSearchQueryRef.current = destQuery.trim();
+    const controller = beginDestinationSelection();
+    setManualPin(false);
+    setSelectedDest(null);
+    try {
+      const token = await getToken();
+      const param = `placeId=${encodeURIComponent(s.placeId)}`;
       const geo = await apiFetch<GeocodeResultDto>(`/maps/geocode?${param}`,
         { token, signal: controller.signal });
       if (controller.signal.aborted) return;
+      if (geo.placeId !== s.placeId) throw new Error("The selected place could not be confirmed. Search again or select a map pin.");
       setPlacesMode(geo.providerMode);
       setSelectedDest({
         placeId: geo.placeId, address: geo.formattedAddress,
@@ -382,6 +420,9 @@ export function PassengerTripsManager({
     setFlightResult(null);
     setUseManualTime(false);
     setManualArrivalLocal("");
+    explicitSearchQueryRef.current = null;
+    autocompleteAbortRef.current?.abort();
+    setSuggestions([]);
     setDestQuery("");
     setSelectedDest(null);
     setRouteEstimate(null);
@@ -414,6 +455,9 @@ export function PassengerTripsManager({
     setArrivalDate(trip.arrivalDate);
     setUseManualTime(trip.arrivalTimeSource === "MANUAL");
     setManualArrivalLocal(toDatetimeLocalValue(trip.estimatedArrivalAt));
+    explicitSearchQueryRef.current = null;
+    autocompleteAbortRef.current?.abort();
+    setSuggestions([]);
     setDestQuery(trip.destinationAddress);
     setSelectedDest({
       placeId: trip.destinationPlaceId ?? "",
@@ -497,7 +541,9 @@ export function PassengerTripsManager({
               maxAdditionalTravelMinutes: Number(maxAdditionalTravelMinutes),
               matchingPreference,
               optInPooling,
-              womenOnlyPreference,
+              womenOnlyPreference: requiresWomenOnlyPool(safetyPreference),
+              safetyPreference,
+              noSoloLegPreference,
               allowCrossTerminal,
               maxCoPassengers: Number(maxCoPassengers),
               boardingPassConsent: boardingPassConsent && boardingPassRef ? true : undefined,
@@ -533,7 +579,9 @@ export function PassengerTripsManager({
               maxAdditionalTravelMinutes: Number(maxAdditionalTravelMinutes),
               matchingPreference,
               optInPooling,
-              womenOnlyPreference,
+              womenOnlyPreference: requiresWomenOnlyPool(safetyPreference),
+              safetyPreference,
+              noSoloLegPreference,
               allowCrossTerminal,
               maxCoPassengers: Number(maxCoPassengers),
               boardingPassConsent,
@@ -825,6 +873,9 @@ export function PassengerTripsManager({
                     value={destQuery}
                     onChange={(e) => {
                       geocodeAbortRef.current?.abort();
+                      autocompleteAbortRef.current?.abort();
+                      explicitSearchQueryRef.current = null;
+                      setSuggestions([]);
                       routeAbortRef.current?.abort();
                       setDestinationBusy(false);
                       setRouteBusy(false);
@@ -839,16 +890,17 @@ export function PassengerTripsManager({
                     onKeyDown={(e) => {
                       if (e.key === "Enter") {
                         e.preventDefault();
-                        if (!destinationBusy && destQuery.trim().length >= 3) void handleSelectSuggestion();
+                        if (!destinationBusy && destQuery.trim().length >= 3) void handleSearch();
                       }
                     }}
                     placeholder="Society, street, landmark, city or PIN code"
                     autoComplete="off"
+                    maxLength={250}
                     required
                   />
                   <Button type="button" disabled={destinationBusy || destQuery.trim().length < 3}
-                    onClick={() => void handleSelectSuggestion()}>
-                    {destinationBusy ? "Locating..." : "Search"}
+                    onClick={() => void handleSearch()}>
+                    {destinationBusy ? "Searching..." : "Search"}
                   </Button>
                 </div>
                 {destinationMessage && <p role="status" className="text-xs text-amber-800">{destinationMessage}</p>}
@@ -863,7 +915,7 @@ export function PassengerTripsManager({
                           className="w-full px-3.5 py-2.5 text-left text-xs transition-colors hover:bg-[#E6F9F6]"
                         >
                           <p className="font-semibold text-[#0B1426]">{s.primaryText}</p>
-                          <p className="text-slate-500">{s.secondaryText}</p>
+                          <p className="mt-0.5 text-slate-500">{s.description}</p>
                         </button>
                       </li>
                     ))}
@@ -1095,14 +1147,37 @@ export function PassengerTripsManager({
                     />
                     Opt in to shared cab pooling
                   </label>
+                  <label className="flex flex-col gap-1 text-slate-600">
+                    <span className="font-medium text-[#0B1426]">AeroShield Safety Preference</span>
+                    <select
+                      value={safetyPreference}
+                      onChange={(e) => {
+                        const next = e.target.value as SafetyPoolingPreference;
+                        setSafetyPreference(next);
+                        setWomenOnlyPreference(requiresWomenOnlyPool(next));
+                      }}
+                      className="h-9 rounded-lg border border-slate-300 bg-white px-2 text-xs text-[#0B1426]"
+                    >
+                      {SAFETY_POOLING_PREFERENCES.map((pref) => (
+                        <option key={pref} value={pref}>
+                          {SAFETY_POOLING_PREFERENCE_LABELS[pref]}
+                        </option>
+                      ))}
+                    </select>
+                    {womenOnlyPreference && (
+                      <span className="text-[10px] text-amber-700">
+                        Requires verified eligibility in AeroShield Settings below.
+                      </span>
+                    )}
+                  </label>
                   <label className="flex items-center gap-2 text-slate-600">
                     <input
                       type="checkbox"
-                      checked={womenOnlyPreference}
-                      onChange={(e) => setWomenOnlyPreference(e.target.checked)}
+                      checked={noSoloLegPreference}
+                      onChange={(e) => setNoSoloLegPreference(e.target.checked)}
                       className="h-4 w-4 rounded border-slate-300 text-[#00897B] focus:ring-[#38BDF8]"
                     />
-                    Women-only sharing preference
+                    No solo journey segment (do not drop me last alone)
                   </label>
                   <label className="flex items-center gap-2 text-slate-600">
                     <input
@@ -1244,7 +1319,9 @@ export function PassengerTripsManager({
                 )}
 
                 {trip.status === "UNMATCHED" && (
-                  <div className="flex flex-wrap gap-2 pt-1">
+                  <>
+                    <AeroShieldTripCompanions tripId={trip.id} seatCount={trip.seatCount} />
+                    <div className="flex flex-wrap gap-2 pt-1">
                     <Button
                       size="sm"
                       variant="teal"
@@ -1281,6 +1358,7 @@ export function PassengerTripsManager({
                       Cancel
                     </Button>
                   </div>
+                  </>
                 )}
               </div>
             ))

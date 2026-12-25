@@ -1,13 +1,16 @@
 import crypto from "node:crypto";
-import type {
-  ArrivalTimeSource,
-  FlightStatus,
-  IntegrationMode,
-  LuggageSize,
-  MatchingPreference,
-  PassengerTripDto,
-  TravelProofStatus,
-  TripRequestStatus,
+import {
+  normalizeSafetyPreference,
+  requiresWomenOnlyPool,
+  type ArrivalTimeSource,
+  type FlightStatus,
+  type IntegrationMode,
+  type LuggageSize,
+  type MatchingPreference,
+  type PassengerTripDto,
+  type SafetyPoolingPreference,
+  type TravelProofStatus,
+  type TripRequestStatus,
 } from "@aeropool/shared";
 import type { PrismaClient } from "@prisma/client";
 import { AppError } from "../../shared/errors/app-error.js";
@@ -67,6 +70,8 @@ export interface CreateTripData {
   matchingPreference: MatchingPreference;
   optInPooling?: boolean;
   womenOnlyPreference?: boolean;
+  safetyPreference?: SafetyPoolingPreference;
+  noSoloLegPreference?: boolean;
   allowCrossTerminal?: boolean;
   maxCoPassengers?: number;
   travelProofStatus: TravelProofStatus;
@@ -102,6 +107,8 @@ export interface UpdateTripData {
   matchingPreference?: MatchingPreference;
   optInPooling?: boolean;
   womenOnlyPreference?: boolean;
+  safetyPreference?: SafetyPoolingPreference;
+  noSoloLegPreference?: boolean;
   allowCrossTerminal?: boolean;
   maxCoPassengers?: number;
   travelProofStatus?: TravelProofStatus;
@@ -152,6 +159,8 @@ function mapRowToDto(row: {
   matchingPreference: string;
   optInPooling: boolean;
   womenOnlyPreference: boolean;
+  safetyPreference?: string;
+  noSoloLegPreference?: boolean;
   allowCrossTerminal: boolean;
   maxCoPassengers: number;
   travelProofStatus: string;
@@ -194,6 +203,11 @@ function mapRowToDto(row: {
     matchingPreference: row.matchingPreference as MatchingPreference,
     optInPooling: row.optInPooling,
     womenOnlyPreference: row.womenOnlyPreference,
+    safetyPreference: normalizeSafetyPreference(
+      row.safetyPreference as SafetyPoolingPreference | undefined,
+      row.womenOnlyPreference,
+    ),
+    noSoloLegPreference: Boolean(row.noSoloLegPreference),
     allowCrossTerminal: row.allowCrossTerminal,
     maxCoPassengers: row.maxCoPassengers,
     travelProofStatus: row.travelProofStatus as TravelProofStatus,
@@ -352,6 +366,8 @@ interface StoredInMemoryTrip {
   matchingPreference: MatchingPreference;
   optInPooling: boolean;
   womenOnlyPreference: boolean;
+  safetyPreference: SafetyPoolingPreference;
+  noSoloLegPreference: boolean;
   allowCrossTerminal: boolean;
   maxCoPassengers: number;
   travelProofStatus: TravelProofStatus;
@@ -403,7 +419,11 @@ export class InMemoryTripsRepository implements TripsRepository {
       status: "UNMATCHED",
       ...data,
       optInPooling: data.optInPooling ?? true,
-      womenOnlyPreference: data.womenOnlyPreference ?? false,
+      womenOnlyPreference: requiresWomenOnlyPool(
+        normalizeSafetyPreference(data.safetyPreference, data.womenOnlyPreference),
+      ),
+      safetyPreference: normalizeSafetyPreference(data.safetyPreference, data.womenOnlyPreference),
+      noSoloLegPreference: data.noSoloLegPreference ?? false,
       allowCrossTerminal: data.allowCrossTerminal ?? false,
       maxCoPassengers: data.maxCoPassengers ?? 3,
       cancelledAt: null,

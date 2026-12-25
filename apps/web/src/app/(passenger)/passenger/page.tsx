@@ -6,6 +6,7 @@ import type {
 } from "@aeropool/shared";
 import { CalendarCheck, PlaneLanding, ShieldCheck, Users } from "lucide-react";
 import { VerificationBadge } from "@/components/auth/verification-badge";
+import { AeroShieldSettingsPanel } from "@/components/dashboards/aeroshield-settings-panel";
 import { PassengerTripsManager } from "@/components/dashboards/passenger-trips-manager";
 import { PassengerVerificationForm } from "@/components/dashboards/passenger-verification-form";
 import { MetricTile, PageHeroHeader, StateBanner } from "@/components/ui/aero-primitives";
@@ -157,6 +158,12 @@ export default async function PassengerDashboardPage({
             >
               Verification
             </a>
+            <a
+              href="#aeroshield"
+              className="whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-semibold text-[#007A6A] transition-colors hover:bg-[#E6F9F6]"
+            >
+              AeroShield Safety
+            </a>
           </nav>
 
           <div className="grid gap-5 md:grid-cols-2">
@@ -240,6 +247,8 @@ export default async function PassengerDashboardPage({
               />
             </CardContent>
           </Card>
+
+          <AeroShieldSettingsPanel />
 
           <div className="md:col-span-2">
             <PassengerTripsManager

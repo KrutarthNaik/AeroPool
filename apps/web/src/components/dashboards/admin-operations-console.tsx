@@ -29,6 +29,7 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { VerificationBadge } from "@/components/auth/verification-badge";
+import { AdminAeroShieldPanel } from "@/components/dashboards/admin-aeroshield-panel";
 import { AdminReconciliationPanel } from "@/components/dashboards/admin-reconciliation-panel";
 import { HorizontalBarChart, MetricTile, StateBanner } from "@/components/ui/aero-primitives";
 import { Badge } from "@/components/ui/badge";
@@ -1889,6 +1890,10 @@ export function AdminOperationsConsole({
             )}
           </CardContent>
         </Card>
+      )}
+
+      {tab === "incidents" && (
+        <AdminAeroShieldPanel />
       )}
 
       {tab === "audit" && (

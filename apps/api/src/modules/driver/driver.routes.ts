@@ -15,6 +15,7 @@ import { parseBody } from "../../shared/utils/validate.js";
 import type { RealtimeHub } from "../../realtime/socket.js";
 import type { NotificationsService } from "../notifications/notifications.service.js";
 import type { SafetyTrackingService } from "../safety/safety.service.js";
+import type { AeroShieldService } from "../aeroshield/aeroshield.service.js";
 import type { AuthRepository } from "../auth/auth.repository.js";
 import type { AuthIdentityResolver } from "../auth/supabase-verifier.js";
 import type { DriverDispatchRepository } from "./dispatch.repository.js";
@@ -29,6 +30,7 @@ export function createDriverRouter(
     realtimeHub?: RealtimeHub;
     safetyService?: SafetyTrackingService;
     notificationsService?: NotificationsService;
+    aeroShieldService?: AeroShieldService;
   },
 ): Router {
   const router = Router();
@@ -150,6 +152,14 @@ export function createDriverRouter(
         data.action,
         data.reason,
       );
+      if (data.action === "ACCEPT" && realtimeHooks?.aeroShieldService) {
+        await realtimeHooks.aeroShieldService
+          .handleDriverOrCompositionChange(
+            result.assignment.rideBookingId,
+            "An assigned driver and vehicle have been confirmed.",
+          )
+          .catch(() => undefined);
+      }
       res.status(200).json({ success: true, ...result });
     } catch (error) {
       next(error);
@@ -202,6 +212,15 @@ export function createDriverRouter(
         status: assignment.bookingStatus,
         event: "PASSENGER_BOARDED",
       });
+      if (realtimeHooks?.aeroShieldService) {
+        void realtimeHooks.aeroShieldService
+          .notifyGuardiansForBookingEvent(
+            assignment.rideBookingId,
+            "GUARDIAN_BOARDED",
+            "Verified passenger boarding OTP completed at Mumbai Airport.",
+          )
+          .catch(() => undefined);
+      }
       res.status(200).json({ success: true, assignment });
     } catch (error) {
       next(error);
@@ -219,6 +238,16 @@ export function createDriverRouter(
         status: assignment.bookingStatus,
         event: "TRIP_STARTED",
       });
+      if (realtimeHooks?.aeroShieldService) {
+        realtimeHooks.aeroShieldService.markTripStarted(assignment.rideBookingId);
+        void realtimeHooks.aeroShieldService
+          .notifyGuardiansForBookingEvent(
+            assignment.rideBookingId,
+            "GUARDIAN_TRIP_STARTED",
+            "The AeroPool airport journey has started.",
+          )
+          .catch(() => undefined);
+      }
       res.status(200).json({ success: true, assignment });
     } catch (error) {
       next(error);
@@ -241,7 +270,13 @@ export function createDriverRouter(
         status: assignment.bookingStatus,
         event: assignment.bookingStatus === "COMPLETED" ? "RIDE_COMPLETED" : "PASSENGER_DROPPED_OFF",
       });
+      if (realtimeHooks?.aeroShieldService) {
+        await realtimeHooks.aeroShieldService
+          .handleDropoffSequenceCheck(assignment.rideBookingId, data.bookingMemberId)
+          .catch(() => undefined);
+      }
       if (assignment.bookingStatus === "COMPLETED") {
+        realtimeHooks?.aeroShieldService?.clearRideBuffer(assignment.rideBookingId);
         await realtimeHooks?.safetyService?.stopTrackingForRide(
           assignment.rideBookingId,
           "RIDE_COMPLETED",
@@ -279,6 +314,14 @@ export function createDriverRouter(
         profileId,
         data.reason,
       );
+      if (realtimeHooks?.aeroShieldService) {
+        await realtimeHooks.aeroShieldService
+          .handleDriverOrCompositionChange(
+            result.assignment.rideBookingId,
+            "Assigned driver cancelled — renewed manifest consent is required for the replacement driver.",
+          )
+          .catch(() => undefined);
+      }
       realtimeHooks?.realtimeHub?.emitRideStatus(result.assignment.rideBookingId, {
         bookingId: result.assignment.rideBookingId,
         status: result.assignment.bookingStatus,

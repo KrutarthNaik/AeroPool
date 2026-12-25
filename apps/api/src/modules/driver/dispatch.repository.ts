@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import {
+  AEROSHIELD_CODE_OF_CONDUCT_VERSION,
   MUMBAI_AIRPORT,
   VEHICLE_SPECS,
   type DriverAssignmentDto,
@@ -75,6 +76,7 @@ export function evaluateDriverCompliance(
     licenseExpiryDate: Date | null;
     insuranceExpiryDate?: Date | null;
     permitExpiryDate?: Date | null;
+    codeOfConductAccepted?: boolean;
   },
   now: Date = new Date(),
 ): ComplianceCheckResult {
@@ -84,6 +86,9 @@ export function evaluateDriverCompliance(
   }
   if (input.verificationStatus !== "VERIFIED") {
     reasons.push(`Driver compliance verification is ${input.verificationStatus ?? "PENDING"}.`);
+  }
+  if (input.codeOfConductAccepted === false) {
+    reasons.push("AeroShield Code of Conduct must be accepted before going ONLINE or accepting rides.");
   }
   if (!input.licenseExpiryDate || input.licenseExpiryDate <= now) {
     reasons.push("Driving license is expired.");
@@ -120,6 +125,8 @@ export interface DispatchBookingSnapshot {
   assignedDriverProfileId: string | null;
   excludedDriverProfileIds: string[];
   hasActiveOffer: boolean;
+  womanDriverRequired?: boolean;
+  passengerUserIds?: string[];
 }
 
 export interface UpdateVehicleInput {
@@ -150,6 +157,8 @@ export interface DriverDispatchRepository {
     requiredLuggageUnits: number;
     excludeDriverProfileIds: string[];
     maxRadiusMeters: number;
+    womanDriverRequired?: boolean;
+    passengerUserIds?: string[];
     now?: Date;
   }): Promise<EligibleOnlineDriver[]>;
   createAssignmentOffer(input: {
@@ -361,7 +370,7 @@ export class PrismaDriverDispatchRepository implements DriverDispatchRepository 
     const profile = await this.prisma.driverProfile.findUnique({
       where: { userId },
       include: {
-        user: { select: { isActive: true } },
+        user: { select: { isActive: true, codeOfConductVersion: true } },
         verification: true,
         assignments: {
           include: ASSIGNMENT_INCLUDE,
@@ -379,6 +388,8 @@ export class PrismaDriverDispatchRepository implements DriverDispatchRepository 
         licenseExpiryDate: profile.verification?.licenseExpiryDate ?? null,
         insuranceExpiryDate: profile.verification?.insuranceExpiryDate ?? null,
         permitExpiryDate: profile.verification?.permitExpiryDate ?? null,
+        codeOfConductAccepted:
+          profile.user.codeOfConductVersion === AEROSHIELD_CODE_OF_CONDUCT_VERSION,
       },
       now,
     );
@@ -494,7 +505,13 @@ export class PrismaDriverDispatchRepository implements DriverDispatchRepository 
   public async getBookingForDispatch(bookingId: string): Promise<DispatchBookingSnapshot | null> {
     const booking = await this.prisma.rideBooking.findUnique({
       where: { id: bookingId },
-      include: { assignments: true },
+      include: {
+        assignments: true,
+        members: {
+          where: { status: { in: ["RESERVED", "ACCEPTED", "REACCEPTANCE_REQUIRED"] } },
+          include: { passengerProfile: { select: { userId: true } } },
+        },
+      },
     });
     if (!booking) return null;
 
@@ -506,6 +523,7 @@ export class PrismaDriverDispatchRepository implements DriverDispatchRepository 
           (a.status === "CANCELLED" && a.cancellationReason !== SYSTEM_SUPERSEDED_REASON),
       )
       .map((a) => a.driverProfileId);
+    const prefs = (booking.safetyPreferencesJson as { womanDriverRequired?: boolean } | null) ?? {};
 
     return {
       id: booking.id,
@@ -518,6 +536,8 @@ export class PrismaDriverDispatchRepository implements DriverDispatchRepository 
       assignedDriverProfileId: booking.assignedDriverProfileId,
       excludedDriverProfileIds: [...new Set(excluded)],
       hasActiveOffer: booking.assignments.some((a) => a.status === "OFFERED"),
+      womanDriverRequired: Boolean(prefs.womanDriverRequired),
+      passengerUserIds: booking.members.map((m) => m.passengerProfile.userId),
     };
   }
 
@@ -528,6 +548,8 @@ export class PrismaDriverDispatchRepository implements DriverDispatchRepository 
     requiredLuggageUnits: number;
     excludeDriverProfileIds: string[];
     maxRadiusMeters: number;
+    womanDriverRequired?: boolean;
+    passengerUserIds?: string[];
     now?: Date;
   }): Promise<EligibleOnlineDriver[]> {
     const now = params.now ?? new Date();
@@ -536,26 +558,51 @@ export class PrismaDriverDispatchRepository implements DriverDispatchRepository 
       MUMBAI_AIRPORT.terminals[0]!;
     const minRank = getVehicleTierRank(params.requiredCategory);
 
+    // Load bidirectional Never-Match-Again blocks for every passenger in this booking.
+    const blockedDriverUserIds = new Set<string>();
+    if (params.passengerUserIds && params.passengerUserIds.length > 0) {
+      const blocks = await this.prisma.safetyBlock.findMany({
+        where: {
+          OR: [
+            { blockerUserId: { in: params.passengerUserIds } },
+            { blockedUserId: { in: params.passengerUserIds } },
+          ],
+        },
+        select: { blockerUserId: true, blockedUserId: true },
+      });
+      const pSet = new Set(params.passengerUserIds);
+      for (const blk of blocks) {
+        if (!pSet.has(blk.blockerUserId)) blockedDriverUserIds.add(blk.blockerUserId);
+        if (!pSet.has(blk.blockedUserId)) blockedDriverUserIds.add(blk.blockedUserId);
+      }
+    }
+
     const rows = await this.prisma.driverProfile.findMany({
       where: {
         availabilityStatus: "ONLINE",
         seatCapacity: { gte: params.requiredSeats },
         luggageCapacity: { gte: Math.ceil(params.requiredLuggageUnits) },
         id: { notIn: params.excludeDriverProfileIds },
-        user: { isActive: true },
+        user: {
+          isActive: true,
+          ...(params.womanDriverRequired
+            ? { genderEligibilityStatus: "VERIFIED_WOMAN" }
+            : {}),
+        },
         verification: { status: "VERIFIED" },
         assignments: {
           none: { status: { in: ["OFFERED", "ACCEPTED"] } },
         },
       },
       include: {
-        user: { select: { isActive: true } },
+        user: { select: { isActive: true, codeOfConductVersion: true, genderEligibilityStatus: true } },
         verification: true,
       },
     });
 
     const eligible: EligibleOnlineDriver[] = [];
     for (const d of rows) {
+      if (blockedDriverUserIds.has(d.userId)) continue;
       if (getVehicleTierRank(d.vehicleCategory as VehicleCategory) < minRank) continue;
       const compliance = evaluateDriverCompliance(
         {
@@ -564,6 +611,8 @@ export class PrismaDriverDispatchRepository implements DriverDispatchRepository 
           licenseExpiryDate: d.verification?.licenseExpiryDate ?? null,
           insuranceExpiryDate: d.verification?.insuranceExpiryDate ?? null,
           permitExpiryDate: d.verification?.permitExpiryDate ?? null,
+          codeOfConductAccepted:
+            d.user.codeOfConductVersion === AEROSHIELD_CODE_OF_CONDUCT_VERSION,
         },
         now,
       );
@@ -905,7 +954,25 @@ export class PrismaDriverDispatchRepository implements DriverDispatchRepository 
     const updated = await this.prisma.$transaction(async (tx) => {
       const existing = await tx.driverAssignment.findUnique({
         where: { id: assignmentId },
-        include: { rideBooking: { include: { members: true } } },
+        include: {
+          rideBooking: {
+            include: {
+              members: {
+                include: {
+                  tripRequest: {
+                    select: {
+                      seatCount: true,
+                      companions: {
+                        where: { isAdult: true, verificationStatus: "VERIFIED" },
+                        select: { id: true },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
       });
       if (!existing || existing.driverProfileId !== driverProfileId || existing.status !== "ACCEPTED") {
         throw new AppError("Active assignment not found.", 404, "ASSIGNMENT_NOT_FOUND");
@@ -929,6 +996,16 @@ export class PrismaDriverDispatchRepository implements DriverDispatchRepository 
           409,
           "BOARDING_INCOMPLETE",
         );
+      }
+      for (const m of activeMembers) {
+        const required = Math.max(0, m.tripRequest.seatCount - 1);
+        if (required > 0 && m.tripRequest.companions.length < required) {
+          throw new AppError(
+            "All accompanying adult travellers must be individually verified before starting the trip.",
+            403,
+            "UNVERIFIED_COMPANIONS",
+          );
+        }
       }
       await tx.rideBooking.update({
         where: { id: existing.rideBookingId },
@@ -1027,6 +1104,9 @@ interface StoredInMemoryAssignment {
  */
 export class InMemoryDriverDispatchRepository implements DriverDispatchRepository {
   public readonly assignments = new Map<string, StoredInMemoryAssignment>();
+
+  public blockedUserIdsResolver?: (userId: string) => Promise<Set<string>>;
+  public verifiedCompanionCountResolver?: (tripIds: string[]) => Promise<Map<string, number>>;
 
   constructor(
     private readonly authRepo: InMemoryAuthRepository,
@@ -1141,6 +1221,10 @@ export class InMemoryDriverDispatchRepository implements DriverDispatchRepositor
           licenseExpiryDate: d.verification.licenseExpiryDate,
           insuranceExpiryDate: d.verification.insuranceExpiryDate,
           permitExpiryDate: d.verification.permitExpiryDate,
+          codeOfConductAccepted:
+            user.codeOfConductVersion === undefined
+              ? true
+              : user.codeOfConductVersion === AEROSHIELD_CODE_OF_CONDUCT_VERSION,
         },
         now,
       );
@@ -1163,7 +1247,11 @@ export class InMemoryDriverDispatchRepository implements DriverDispatchRepositor
   }
 
   public async getBookingForDispatch(bookingId: string): Promise<DispatchBookingSnapshot | null> {
-    const b = this.bookingsRepo.bookings.get(bookingId);
+    const b = this.bookingsRepo.bookings.get(bookingId) as
+      | (ReturnType<typeof this.bookingsRepo.bookings.get> & {
+          safetyPreferences?: { womanDriverRequired?: boolean };
+        })
+      | undefined;
     if (!b) return null;
     const rel = [...this.assignments.values()].filter((a) => a.rideBookingId === bookingId);
     const excluded = rel
@@ -1174,6 +1262,10 @@ export class InMemoryDriverDispatchRepository implements DriverDispatchRepositor
           (a.status === "CANCELLED" && a.cancellationReason !== SYSTEM_SUPERSEDED_REASON),
       )
       .map((a) => a.driverProfileId);
+    const passengerUserIds = b.members
+      .filter((m) => m.status === "ACCEPTED" || m.status === "RESERVED" || m.status === "REACCEPTANCE_REQUIRED")
+      .map((m) => this.authRepo.passengers.get(m.passengerProfileId)?.userId)
+      .filter((id): id is string => Boolean(id));
     return {
       id: b.id,
       status: b.status,
@@ -1185,6 +1277,8 @@ export class InMemoryDriverDispatchRepository implements DriverDispatchRepositor
       assignedDriverProfileId: b.assignedDriverProfileId ?? null,
       excludedDriverProfileIds: [...new Set(excluded)],
       hasActiveOffer: rel.some((a) => a.status === "OFFERED"),
+      womanDriverRequired: Boolean(b.safetyPreferences?.womanDriverRequired),
+      passengerUserIds,
     };
   }
 
@@ -1195,6 +1289,8 @@ export class InMemoryDriverDispatchRepository implements DriverDispatchRepositor
     requiredLuggageUnits: number;
     excludeDriverProfileIds: string[];
     maxRadiusMeters: number;
+    womanDriverRequired?: boolean;
+    passengerUserIds?: string[];
     now?: Date;
   }): Promise<EligibleOnlineDriver[]> {
     const now = params.now ?? new Date();
@@ -1203,12 +1299,21 @@ export class InMemoryDriverDispatchRepository implements DriverDispatchRepositor
       MUMBAI_AIRPORT.terminals[0]!;
     const minRank = getVehicleTierRank(params.requiredCategory);
     const excluded = new Set(params.excludeDriverProfileIds);
+    const blockedDriverUserIds = new Set<string>();
+    if (this.blockedUserIdsResolver && params.passengerUserIds) {
+      for (const pUserId of params.passengerUserIds) {
+        const set = await this.blockedUserIdsResolver(pUserId);
+        for (const id of set) blockedDriverUserIds.add(id);
+      }
+    }
     const out: EligibleOnlineDriver[] = [];
 
     for (const d of this.authRepo.drivers.values()) {
       const user = this.authRepo.users.get(d.userId);
       if (!user) continue;
       if (excluded.has(d.id)) continue;
+      if (blockedDriverUserIds.has(d.userId)) continue;
+      if (params.womanDriverRequired && user.genderEligibilityStatus !== "VERIFIED_WOMAN") continue;
       if (d.availabilityStatus !== "ONLINE") continue;
       if (d.seatCapacity < params.requiredSeats) continue;
       if (d.luggageCapacity < Math.ceil(params.requiredLuggageUnits)) continue;
@@ -1228,6 +1333,10 @@ export class InMemoryDriverDispatchRepository implements DriverDispatchRepositor
           licenseExpiryDate: d.verification.licenseExpiryDate,
           insuranceExpiryDate: d.verification.insuranceExpiryDate,
           permitExpiryDate: d.verification.permitExpiryDate,
+          codeOfConductAccepted:
+            user.codeOfConductVersion === undefined
+              ? true
+              : user.codeOfConductVersion === AEROSHIELD_CODE_OF_CONDUCT_VERSION,
         },
         now,
       );
@@ -1474,6 +1583,22 @@ export class InMemoryDriverDispatchRepository implements DriverDispatchRepositor
         409,
         "BOARDING_INCOMPLETE",
       );
+    }
+    if (this.verifiedCompanionCountResolver) {
+      const counts = await this.verifiedCompanionCountResolver(
+        active.map((m) => m.tripRequestId),
+      );
+      for (const m of active) {
+        const seatCount = this.tripsRepo.trips.get(m.tripRequestId)?.seatCount ?? 1;
+        const required = Math.max(0, seatCount - 1);
+        if (required > 0 && (counts.get(m.tripRequestId) ?? 0) < required) {
+          throw new AppError(
+            "All accompanying adult travellers must be individually verified before starting the trip.",
+            403,
+            "UNVERIFIED_COMPANIONS",
+          );
+        }
+      }
     }
     booking.status = "IN_PROGRESS";
     offer.updatedAt = now;

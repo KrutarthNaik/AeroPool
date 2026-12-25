@@ -181,6 +181,11 @@ export interface PassengerFareBreakdownDto {
 
 export interface RideBookingMemberDto {
   isCurrentUser: boolean;
+  maskedFirstName?: string;
+  completedJourneyCount?: number;
+  companionsVerified?: boolean;
+  manifestAcceptedVersion?: number | null;
+  arrivalConfirmedAt?: string | null;
   status: RideMemberStatus;
   verificationStatus: "VERIFIED";
   generalArea: string;
@@ -229,6 +234,20 @@ export interface RideBookingDto {
   activeMemberCount: number;
   acceptedMemberCount: number;
   reacceptanceRequiredCount: number;
+  manifestVersion?: number;
+  safetyPreferences?: {
+    womenOnlyPassengers: boolean;
+    womanDriverRequired: boolean;
+    noSoloLegRequired: boolean;
+  };
+  driverVerificationSummary?: {
+    verified: boolean;
+    displayName: string;
+    vehicleMakeModel: string;
+    vehiclePlateNumber: string;
+    vehicleCategory: VehicleCategory;
+    womanDriverVerified: boolean;
+  } | null;
   cancellationReason: string | null;
   currentUserTripId: string;
   currentUserMemberStatus: RideMemberStatus;

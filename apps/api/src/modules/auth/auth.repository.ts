@@ -1,15 +1,17 @@
 import crypto from "node:crypto";
-import type {
-  AccountRole,
-  AdminDashboardDto,
-  AdminVerificationQueueItem,
-  AuthUserDto,
-  DriverAvailabilityStatus,
-  DriverDashboardDto,
-  IdentityDocumentType,
-  PassengerDashboardDto,
-  VehicleCategory,
-  VerificationStatus,
+import {
+  AEROSHIELD_CODE_OF_CONDUCT_VERSION,
+  type AccountRole,
+  type AdminDashboardDto,
+  type AdminVerificationQueueItem,
+  type AuthUserDto,
+  type DriverAvailabilityStatus,
+  type DriverDashboardDto,
+  type GenderEligibilityStatus,
+  type IdentityDocumentType,
+  type PassengerDashboardDto,
+  type VehicleCategory,
+  type VerificationStatus,
 } from "@aeropool/shared";
 import type {
   AccountRole as PrismaAccountRole,
@@ -29,6 +31,12 @@ export interface StoredUserRecord {
   fullName: string | null;
   role: AccountRole;
   isActive: boolean;
+  codeOfConductVersion?: string | null;
+  codeOfConductAcceptedAt?: Date | null;
+  genderEligibilityStatus?: GenderEligibilityStatus;
+  genderEligibilityConsentAt?: Date | null;
+  genderEligibilityReviewedAt?: Date | null;
+  genderEligibilityNotes?: string | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -677,6 +685,11 @@ export class InMemoryAuthRepository implements AuthRepository {
   public readonly users = new Map<string, StoredUserRecord>();
   public readonly passengers = new Map<string, InMemoryPassengerData>();
   public readonly drivers = new Map<string, InMemoryDriverData>();
+  private readonly defaultCodeOfConductAccepted: boolean;
+
+  constructor(options?: { defaultCodeOfConductAccepted?: boolean }) {
+    this.defaultCodeOfConductAccepted = options?.defaultCodeOfConductAccepted ?? true;
+  }
 
   private mapUser(user: StoredUserRecord): AuthUserDto {
     let verificationStatus: VerificationStatus | null = null;
@@ -726,6 +739,14 @@ export class InMemoryAuthRepository implements AuthRepository {
       fullName: input.fullName,
       role: "PASSENGER",
       isActive: true,
+      codeOfConductVersion: this.defaultCodeOfConductAccepted
+        ? AEROSHIELD_CODE_OF_CONDUCT_VERSION
+        : null,
+      codeOfConductAcceptedAt: this.defaultCodeOfConductAccepted ? now : null,
+      genderEligibilityStatus: "NOT_REQUESTED",
+      genderEligibilityConsentAt: null,
+      genderEligibilityReviewedAt: null,
+      genderEligibilityNotes: null,
       createdAt: now,
       updatedAt: now,
     };
@@ -771,6 +792,14 @@ export class InMemoryAuthRepository implements AuthRepository {
       fullName: input.fullName,
       role: "DRIVER",
       isActive: true,
+      codeOfConductVersion: this.defaultCodeOfConductAccepted
+        ? AEROSHIELD_CODE_OF_CONDUCT_VERSION
+        : null,
+      codeOfConductAcceptedAt: this.defaultCodeOfConductAccepted ? now : null,
+      genderEligibilityStatus: "NOT_REQUESTED",
+      genderEligibilityConsentAt: null,
+      genderEligibilityReviewedAt: null,
+      genderEligibilityNotes: null,
       createdAt: now,
       updatedAt: now,
     };

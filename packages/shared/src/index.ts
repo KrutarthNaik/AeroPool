@@ -8,3 +8,4 @@ export * from "./schemas/driver.js";
 export * from "./schemas/payments.js";
 export * from "./schemas/realtime-safety.js";
 export * from "./schemas/admin.js";
+export * from "./schemas/aeroshield.js";

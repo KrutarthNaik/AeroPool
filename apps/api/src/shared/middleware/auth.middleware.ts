@@ -164,5 +164,37 @@ export function createAuthMiddleware(
     };
   }
 
-  return { requireSupabaseIdentity, requireAuth, requireRole };
+  async function requireAuthAllowSuspended(
+    req: Request,
+    _res: Response,
+    next: NextFunction,
+  ): Promise<void> {
+    try {
+      if (!resolver) {
+        throw new AppError("Authentication resolver is not configured.", 500, "INTERNAL_ERROR");
+      }
+      const identity = req.authIdentity ?? (await resolver.resolveRequestIdentity(req));
+      if (!identity) {
+        throw new AppError("Authentication required.", 401, "AUTH_REQUIRED");
+      }
+      assertTestAccountAllowedInEnv(identity.email);
+      req.authIdentity = identity;
+
+      const user = await resolveAndLinkUser(repository, identity);
+      if (!user) {
+        throw new AppError(
+          "AeroPool registration or account relinking is required before accessing appeals.",
+          403,
+          "REGISTRATION_REQUIRED",
+        );
+      }
+
+      req.aeroAuth = { user, authIdentity: identity };
+      next();
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  return { requireSupabaseIdentity, requireAuth, requireAuthAllowSuspended, requireRole };
 }

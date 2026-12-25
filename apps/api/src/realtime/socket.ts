@@ -5,6 +5,8 @@ import {
   type LiveRideTrackingDto,
   type NotificationLogDto,
   type PublicSharedTripDto,
+  type SafetyAnomalyAlertDto,
+  type SafetyCheckInDto,
 } from "@aeropool/shared";
 import type { Request } from "express";
 import { Server as SocketIOServer } from "socket.io";
@@ -258,6 +260,14 @@ export class RealtimeHub {
 
   public emitUserNotification(userId: string, notification: NotificationLogDto): void {
     this.io?.to(`user:${userId}`).emit("notification:new", notification);
+  }
+
+  public emitSafetyAnomaly(bookingId: string, anomaly: SafetyAnomalyAlertDto): void {
+    this.io?.to(`ride:${bookingId}`).emit("safety:anomaly", anomaly);
+  }
+
+  public emitCheckInPrompt(userId: string, checkIn: SafetyCheckInDto): void {
+    this.io?.to(`user:${userId}`).emit("safety:checkin_prompt", checkIn);
   }
 }
 

@@ -3,6 +3,12 @@ import express, { type Express } from "express";
 import helmet from "helmet";
 import type { AppEnv } from "./config/env.js";
 import {
+  PrismaAeroShieldRepository,
+  type AeroShieldRepository,
+} from "./modules/aeroshield/aeroshield.repository.js";
+import { createAeroShieldRouter } from "./modules/aeroshield/aeroshield.routes.js";
+import { AeroShieldService } from "./modules/aeroshield/aeroshield.service.js";
+import {
   PrismaAdminOperationsRepository,
   type AdminOperationsRepository,
 } from "./modules/admin/admin.repository.js";
@@ -85,6 +91,7 @@ export interface AppDependencies {
   paymentsRepository?: PaymentsRepository;
   paymentGateway?: PaymentGateway;
   safetyRepository?: SafetyRepository;
+  aeroShieldRepository?: AeroShieldRepository;
   notificationsRepository?: NotificationsRepository;
   adminOperationsRepository?: AdminOperationsRepository;
   pushProvider?: PushProvider;
@@ -106,6 +113,8 @@ export function createApp(env: AppEnv, deps: AppDependencies = {}): Express {
   const paymentsRepository = deps.paymentsRepository ?? new PrismaPaymentsRepository(prisma);
   const paymentGateway = deps.paymentGateway ?? createPaymentGateway(env);
   const safetyRepository = deps.safetyRepository ?? new PrismaSafetyRepository(prisma);
+  const aeroShieldRepository =
+    deps.aeroShieldRepository ?? new PrismaAeroShieldRepository(prisma);
   const enableAdminOps =
     Boolean(deps.adminOperationsRepository) || env.NODE_ENV !== "test";
   const adminOpsRepository = enableAdminOps
@@ -157,6 +166,32 @@ export function createApp(env: AppEnv, deps: AppDependencies = {}): Express {
     undefined,
     enableNotificationHooks ? { notificationsService, safetyService } : undefined,
   );
+  const aeroShieldService = new AeroShieldService(
+    aeroShieldRepository,
+    {
+      realtimeHub,
+      notificationsService,
+      bookingsService,
+      paymentsService,
+      listAdminUserIds: () => safetyRepository.listAdminUserIds(),
+    },
+    {
+      humanResponderAvailable: env.AEROSHIELD_HUMAN_RESPONDER_AVAILABLE,
+      responderHoursNote: env.AEROSHIELD_RESPONDER_HOURS_NOTE,
+      routeDeviationMeters: env.AEROSHIELD_ROUTE_DEVIATION_METERS,
+      prolongedStopSeconds: env.AEROSHIELD_PROLONGED_STOP_SECONDS,
+      delayThresholdMinutes: env.AEROSHIELD_DELAY_THRESHOLD_MINUTES,
+      anomalyCooldownSeconds: env.AEROSHIELD_ANOMALY_COOLDOWN_SECONDS,
+      staleGpsThresholdSeconds: env.GPS_STALE_THRESHOLD_SECONDS,
+    },
+  );
+  const enableAeroShieldHooks =
+    Boolean(deps.aeroShieldRepository) || env.NODE_ENV !== "test";
+  if (enableAeroShieldHooks) {
+    safetyService.setLocationRecordedHook((bookingId, ping, dur) =>
+      aeroShieldService.evaluateDriverLocationPing(bookingId, ping, dur),
+    );
+  }
   const enforcePaymentOnConfirm =
     Boolean(deps.paymentsRepository) ||
     env.PAYMENT_PROVIDER_MODE !== "mock" ||
@@ -201,6 +236,10 @@ export function createApp(env: AppEnv, deps: AppDependencies = {}): Express {
   app.use(
     "/api/v1/safety",
     createSafetyRouter(authRepository, identityResolver, safetyService),
+  );
+  app.use(
+    "/api/v1/aeroshield",
+    createAeroShieldRouter(authRepository, identityResolver, aeroShieldService),
   );
   app.use(
     "/api/v1/flights",
@@ -254,6 +293,7 @@ export function createApp(env: AppEnv, deps: AppDependencies = {}): Express {
       matchingRepository,
       matchingEngine,
       enableNotificationHooks ? notificationsService : undefined,
+      aeroShieldRepository,
     ),
   );
   app.use("/api/v1/passenger", createPassengerRouter(authRepository, identityResolver));
@@ -271,6 +311,7 @@ export function createApp(env: AppEnv, deps: AppDependencies = {}): Express {
             realtimeHub,
             safetyService,
             notificationsService,
+            ...(enableAeroShieldHooks ? { aeroShieldService } : {}),
           }
         : undefined,
     ),
@@ -287,6 +328,7 @@ export function createApp(env: AppEnv, deps: AppDependencies = {}): Express {
       adminOpsRepository,
       env.bookingPricingConfig,
       bookingsService,
+      aeroShieldService,
     ),
   );
 

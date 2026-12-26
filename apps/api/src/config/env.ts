@@ -1,3 +1,5 @@
+import fs from "node:fs";
+import dotenv from "dotenv";
 import { z } from "zod";
 import {
   DEFAULT_MATCHING_WEIGHTS,
@@ -176,6 +178,39 @@ function isPlaceholderSecret(value: string | undefined): boolean {
   return trimmed.includes("REPLACE_WITH") || trimmed.includes("PASTE_YOUR");
 }
 
+function isNonEmptyPlaceholder(value: string | undefined): boolean {
+  const trimmed = value?.trim();
+  if (!trimmed) return false;
+  return trimmed.includes("REPLACE_WITH") || trimmed.includes("PASTE_YOUR");
+}
+
+/**
+ * Loads backend-local `.env` first, then fills missing or empty values from the
+ * monorepo root `.env` without overriding non-empty values or logging secrets.
+ */
+export function loadMonorepoEnv(
+  apiEnvPath: string,
+  rootEnvPath: string,
+  target: Record<string, string | undefined> = process.env,
+): void {
+  if (fs.existsSync(apiEnvPath)) {
+    const apiParsed = dotenv.parse(fs.readFileSync(apiEnvPath, "utf8"));
+    for (const [key, value] of Object.entries(apiParsed)) {
+      if (target[key] === undefined || target[key] === "") {
+        target[key] = value;
+      }
+    }
+  }
+  if (fs.existsSync(rootEnvPath)) {
+    const rootParsed = dotenv.parse(fs.readFileSync(rootEnvPath, "utf8"));
+    for (const [key, value] of Object.entries(rootParsed)) {
+      if ((target[key] === undefined || target[key] === "") && value.length > 0) {
+        target[key] = value;
+      }
+    }
+  }
+}
+
 function assertRequiredKeys(
   raw: Record<string, string | undefined>,
   modeLabel: string,
@@ -336,23 +371,45 @@ export function loadEnv(source: Record<string, string | undefined> = process.env
     );
   }
 
-  assertRequiredKeys(source, "PAYMENT_PROVIDER_MODE", parsed.PAYMENT_PROVIDER_MODE, [
-    "RAZORPAY_KEY_ID",
-    "RAZORPAY_KEY_SECRET",
-    "RAZORPAY_WEBHOOK_SECRET",
-  ]);
+  const razorpayKeyId = parsed.RAZORPAY_KEY_ID?.trim() ?? "";
+  const razorpayKeySecret = parsed.RAZORPAY_KEY_SECRET?.trim() ?? "";
+  const razorpayWebhookSecret = parsed.RAZORPAY_WEBHOOK_SECRET?.trim() ?? "";
 
   if (parsed.PAYMENT_PROVIDER_MODE === "sandbox") {
-    const keyId = parsed.RAZORPAY_KEY_ID?.trim() ?? "";
-    if (!keyId.startsWith("rzp_test_")) {
+    assertRequiredKeys(source, "PAYMENT_PROVIDER_MODE", parsed.PAYMENT_PROVIDER_MODE, [
+      "RAZORPAY_KEY_ID",
+      "RAZORPAY_KEY_SECRET",
+    ]);
+    if (!razorpayKeyId.startsWith("rzp_test_") || razorpayKeyId.startsWith("rzp_test_mock")) {
       throw new Error(
-        'Invalid configuration: RAZORPAY_KEY_ID must start with "rzp_test_" when PAYMENT_PROVIDER_MODE=sandbox.',
+        'Invalid configuration: RAZORPAY_KEY_ID must be a real test key starting with "rzp_test_" (and not "rzp_test_mock") when PAYMENT_PROVIDER_MODE=sandbox.',
       );
+    }
+    if (isNonEmptyPlaceholder(source.RAZORPAY_WEBHOOK_SECRET)) {
+      throw new Error(
+        'Invalid configuration: PAYMENT_PROVIDER_MODE is set to "sandbox" but RAZORPAY_WEBHOOK_SECRET contains a placeholder value.',
+      );
+    }
+    if (!razorpayWebhookSecret) {
+      if (parsed.NODE_ENV === "production") {
+        throw new Error(
+          'Invalid configuration: PAYMENT_PROVIDER_MODE is set to "sandbox" but missing or placeholder environment variables: RAZORPAY_WEBHOOK_SECRET',
+        );
+      }
+      if (parsed.NODE_ENV !== "test") {
+        console.warn(
+          '[AeroPool env] PAYMENT_PROVIDER_MODE="sandbox" is active without RAZORPAY_WEBHOOK_SECRET. Standard Checkout and /payments/verify will work, while /api/v1/payments/webhooks/razorpay will return 503 until configured.',
+        );
+      }
     }
   }
   if (parsed.PAYMENT_PROVIDER_MODE === "live") {
-    const keyId = parsed.RAZORPAY_KEY_ID?.trim() ?? "";
-    if (!keyId.startsWith("rzp_live_")) {
+    assertRequiredKeys(source, "PAYMENT_PROVIDER_MODE", parsed.PAYMENT_PROVIDER_MODE, [
+      "RAZORPAY_KEY_ID",
+      "RAZORPAY_KEY_SECRET",
+      "RAZORPAY_WEBHOOK_SECRET",
+    ]);
+    if (!razorpayKeyId.startsWith("rzp_live_")) {
       throw new Error(
         'Invalid configuration: RAZORPAY_KEY_ID must start with "rzp_live_" when PAYMENT_PROVIDER_MODE=live.',
       );
@@ -448,6 +505,9 @@ export function loadEnv(source: Record<string, string | undefined> = process.env
   return {
     ...parsed,
     API_PORT: effectivePort,
+    RAZORPAY_KEY_ID: razorpayKeyId || undefined,
+    RAZORPAY_KEY_SECRET: razorpayKeySecret || undefined,
+    RAZORPAY_WEBHOOK_SECRET: razorpayWebhookSecret || undefined,
     AUTH_PROVIDER_MODE: authProviderMode,
     MAPS_PROVIDER_MODE: mapsProviderMode,
     NOTIFICATIONS_PROVIDER_MODE: notificationsProviderMode,

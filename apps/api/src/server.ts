@@ -1,14 +1,16 @@
 import path from "node:path";
-import dotenv from "dotenv";
+import { fileURLToPath } from "node:url";
 import { createServer } from "node:http";
 import { createApp } from "./app.js";
-import { loadEnv } from "./config/env.js";
+import { loadEnv, loadMonorepoEnv } from "./config/env.js";
 import { createSocketServer, type SocketServerDeps } from "./realtime/socket.js";
 import { prisma } from "./shared/db/prisma.js";
 
-// Load backend-local .env first, then fall back to workspace root .env without overriding.
-dotenv.config();
-dotenv.config({ path: path.resolve(process.cwd(), "../../.env"), override: false });
+// Load backend-local apps/api/.env first, then fill missing/empty values from root .env.
+const serverDir = path.dirname(fileURLToPath(import.meta.url));
+const apiEnvPath = path.resolve(serverDir, "../.env");
+const rootEnvPath = path.resolve(serverDir, "../../../.env");
+loadMonorepoEnv(apiEnvPath, rootEnvPath);
 
 const env = loadEnv();
 const app = createApp(env);

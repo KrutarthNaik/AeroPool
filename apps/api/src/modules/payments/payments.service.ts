@@ -347,12 +347,43 @@ export class PaymentsService {
       );
     }
 
+    // Recompute exact commission/driver share server-side from locked booking totals
+    const splits = allocateMemberFinancialSplit(
+      activeMembers.map((m) => ({ id: m.id, totalFarePaise: m.totalFarePaise })),
+      booking.platformCommissionPaise,
+      booking.driverPayoutPaise,
+    );
+    const memberSplit = splits.find((s) => s.bookingMemberId === member.id)!;
+
+    // Supersede any stale CREATED order from a different provider mode, mock ID, or altered fare.
+    for (const p of existingPayments) {
+      if (
+        p.bookingMemberId === member.id &&
+        p.quoteVersion === booking.quoteVersion &&
+        p.status === "CREATED" &&
+        (p.providerMode !== this.gateway.mode ||
+          (this.gateway.mode !== "mock" && p.razorpayOrderId.startsWith("order_mock_")) ||
+          p.amountPaise !== memberSplit.amountPaise)
+      ) {
+        await this.repository.markPaymentCancelled(
+          p.id,
+          "Superseded because payment provider mode or locked fare changed.",
+        );
+      }
+    }
+
     const existingActiveOrder = await this.repository.findActiveOrderForMember(
       member.id,
       booking.quoteVersion,
       now,
+      this.gateway.mode,
     );
-    if (existingActiveOrder) {
+    if (
+      existingActiveOrder &&
+      existingActiveOrder.providerMode === this.gateway.mode &&
+      existingActiveOrder.amountPaise === memberSplit.amountPaise &&
+      (this.gateway.mode === "mock" || !existingActiveOrder.razorpayOrderId.startsWith("order_mock_"))
+    ) {
       return {
         success: true,
         payment: existingActiveOrder,
@@ -365,14 +396,6 @@ export class PaymentsService {
         reusedExistingOrder: true,
       };
     }
-
-    // Recompute exact commission/driver share server-side from locked booking totals
-    const splits = allocateMemberFinancialSplit(
-      activeMembers.map((m) => ({ id: m.id, totalFarePaise: m.totalFarePaise })),
-      booking.platformCommissionPaise,
-      booking.driverPayoutPaise,
-    );
-    const memberSplit = splits.find((s) => s.bookingMemberId === member.id)!;
 
     const gatewayOrder = await this.gateway.createOrder({
       amountPaise: memberSplit.amountPaise,
@@ -474,6 +497,16 @@ export class PaymentsService {
     if (!member) {
       throw new AppError("Booking member not found.", 404, "NOT_FOUND");
     }
+    if (
+      stored.dto.amountPaise !== member.totalFarePaise ||
+      gatewayPayment.amountPaise !== member.totalFarePaise
+    ) {
+      throw new AppError(
+        "Gateway payment details do not match server-calculated booking fare.",
+        400,
+        "PAYMENT_AMOUNT_MISMATCH",
+      );
+    }
 
     const receiptNumber = stored.dto.receiptNumber ?? buildReceiptNumber(now);
     const receiptSnapshot =
@@ -514,6 +547,24 @@ export class PaymentsService {
     if (!stored || stored.passengerProfileId !== passengerProfileId) {
       throw new AppError("Payment order not found.", 404, "PAYMENT_NOT_FOUND");
     }
+    if (
+      this.gateway.mode !== "mock" &&
+      (stored.dto.providerMode !== this.gateway.mode ||
+        stored.dto.razorpayOrderId.startsWith("order_mock_"))
+    ) {
+      throw new AppError(
+        "This payment order was created in a different payment mode. Please initiate a new payment.",
+        409,
+        "PAYMENT_MODE_MISMATCH",
+      );
+    }
+    if (!this.config.keySecret) {
+      throw new AppError(
+        "Razorpay key secret is not configured on the server.",
+        503,
+        "PAYMENT_CONFIGURATION_ERROR",
+      );
+    }
 
     const valid = verifyRazorpayCheckoutSignature(
       input.razorpayOrderId,
@@ -545,25 +596,28 @@ export class PaymentsService {
       return { payment: stored.dto, bookingConfirmed: false };
     }
 
-    // Before cancelling, verify with gateway whether a payment was already captured for this order.
-    try {
-      const gwPayments = await this.gateway.fetchOrderPayments(orderId);
-      const captured = gwPayments.find((p) => p.status === "captured");
-      if (captured) {
-        return this.finalizePaymentFromGateway(orderId, captured.paymentId);
+    // Before cancelling, verify with gateway whether a payment was already captured for this order
+    // (skip gateway lookup for stale orders from a different provider mode such as mock).
+    if (stored.dto.providerMode === this.gateway.mode) {
+      try {
+        const gwPayments = await this.gateway.fetchOrderPayments(orderId);
+        const captured = gwPayments.find((p) => p.status === "captured");
+        if (captured) {
+          return this.finalizePaymentFromGateway(orderId, captured.paymentId);
+        }
+        const authorized = gwPayments.find((p) => p.status === "authorized");
+        if (authorized) {
+          const updated = await this.repository.markPaymentAuthorized(
+            stored.dto.id,
+            authorized.paymentId,
+            authorized.method,
+            authorized.methodHint,
+          );
+          return { payment: updated, bookingConfirmed: false };
+        }
+      } catch {
+        // Safe fallback: if gateway check fails during dismiss, mark only uncaptured CREATED order cancelled.
       }
-      const authorized = gwPayments.find((p) => p.status === "authorized");
-      if (authorized) {
-        const updated = await this.repository.markPaymentAuthorized(
-          stored.dto.id,
-          authorized.paymentId,
-          authorized.method,
-          authorized.methodHint,
-        );
-        return { payment: updated, bookingConfirmed: false };
-      }
-    } catch {
-      // Safe fallback: if gateway check fails during dismiss, mark only uncaptured CREATED order cancelled.
     }
 
     const cancelled = await this.repository.markPaymentCancelled(stored.dto.id, reason);
@@ -589,6 +643,13 @@ export class PaymentsService {
       stored.dto.status === "REFUNDED"
     ) {
       return { payment: stored.dto, bookingConfirmed: false };
+    }
+    if (this.gateway.mode !== "mock" && stored.dto.providerMode !== this.gateway.mode) {
+      throw new AppError(
+        "This payment order was created in a different payment mode. Please initiate a new payment.",
+        409,
+        "PAYMENT_MODE_MISMATCH",
+      );
     }
 
     const targetPaymentId = hintRazorpayPaymentId ?? stored.dto.razorpayPaymentId;

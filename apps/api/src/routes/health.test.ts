@@ -1,11 +1,14 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
+import os from "node:os";
+import path from "node:path";
 import { describe, it } from "node:test";
 import type { ApiHealthResponse } from "@aeropool/shared";
 import type { Request, Response } from "express";
 import { createApp } from "../app.js";
-import { loadEnv } from "../config/env.js";
+import { loadEnv, loadMonorepoEnv } from "../config/env.js";
 import { errorHandler } from "../shared/middleware/error-handler.js";
 import { createRateLimiter } from "../shared/middleware/rate-limiter.js";
 
@@ -314,5 +317,110 @@ describe("@aeropool/api configuration and health endpoint", () => {
     // Trigger bucket eviction without crashing
     assert.equal(invoke("10.0.0.2").nextCalled, true);
     assert.equal(invoke("10.0.0.3").nextCalled, true);
+  });
+
+  it("validates Razorpay sandbox/live credentials strictly and merges monorepo .env cleanly", () => {
+    // Sandbox in dev/test succeeds with valid rzp_test_ key + secret even without webhook secret
+    const sbDev = loadEnv({
+      NODE_ENV: "test",
+      PAYMENT_PROVIDER_MODE: "sandbox",
+      RAZORPAY_KEY_ID: " rzp_test_RealFormat1234 ",
+      RAZORPAY_KEY_SECRET: " test_secret_value_1234 ",
+    });
+    assert.equal(sbDev.PAYMENT_PROVIDER_MODE, "sandbox");
+    assert.equal(sbDev.RAZORPAY_KEY_ID, "rzp_test_RealFormat1234");
+    assert.equal(sbDev.RAZORPAY_KEY_SECRET, "test_secret_value_1234");
+    assert.equal(sbDev.RAZORPAY_WEBHOOK_SECRET, undefined);
+
+    // Rejects rzp_test_mock_*, rzp_live_*, missing secret, or placeholder webhook secret
+    assert.throws(
+      () =>
+        loadEnv({
+          NODE_ENV: "test",
+          PAYMENT_PROVIDER_MODE: "sandbox",
+          RAZORPAY_KEY_ID: "rzp_test_mock_disabled",
+          RAZORPAY_KEY_SECRET: "test_secret_value_1234",
+        }),
+      /rzp_test_mock/,
+    );
+    assert.throws(
+      () =>
+        loadEnv({
+          NODE_ENV: "test",
+          PAYMENT_PROVIDER_MODE: "sandbox",
+          RAZORPAY_KEY_ID: "rzp_live_1234567890",
+          RAZORPAY_KEY_SECRET: "test_secret_value_1234",
+        }),
+      /rzp_test_/,
+    );
+    assert.throws(
+      () =>
+        loadEnv({
+          NODE_ENV: "test",
+          PAYMENT_PROVIDER_MODE: "sandbox",
+          RAZORPAY_KEY_ID: "rzp_test_RealFormat1234",
+        }),
+      /RAZORPAY_KEY_SECRET/,
+    );
+    assert.throws(
+      () =>
+        loadEnv({
+          NODE_ENV: "test",
+          PAYMENT_PROVIDER_MODE: "sandbox",
+          RAZORPAY_KEY_ID: "rzp_test_RealFormat1234",
+          RAZORPAY_KEY_SECRET: "test_secret_value_1234",
+          RAZORPAY_WEBHOOK_SECRET: "REPLACE_WITH_WEBHOOK_SECRET",
+        }),
+      /RAZORPAY_WEBHOOK_SECRET/,
+    );
+
+    // Production sandbox and live mode both require RAZORPAY_WEBHOOK_SECRET
+    assert.throws(
+      () =>
+        loadEnv({
+          NODE_ENV: "production",
+          DATABASE_URL: "postgresql://user:pass@db.example.com:5432/aeropool?sslmode=require",
+          SUPABASE_URL: "https://demo.supabase.co",
+          SUPABASE_SECRET_KEY: "sb_secret_live_valid",
+          CORS_ORIGIN: "https://app.aeropool.example",
+          PAYMENT_PROVIDER_MODE: "sandbox",
+          RAZORPAY_KEY_ID: "rzp_test_RealFormat1234",
+          RAZORPAY_KEY_SECRET: "test_secret_value_1234",
+        }),
+      /RAZORPAY_WEBHOOK_SECRET/,
+    );
+    assert.throws(
+      () =>
+        loadEnv({
+          NODE_ENV: "test",
+          PAYMENT_PROVIDER_MODE: "live",
+          RAZORPAY_KEY_ID: "rzp_live_RealFormat1234",
+          RAZORPAY_KEY_SECRET: "live_secret_value_1234",
+        }),
+      /RAZORPAY_WEBHOOK_SECRET/,
+    );
+
+    // loadMonorepoEnv keeps non-empty apps/api/.env keys and fills missing/empty keys from root .env
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "aeropool-env-"));
+    try {
+      const apiEnv = path.join(tmpDir, "api.env");
+      const rootEnv = path.join(tmpDir, "root.env");
+      fs.writeFileSync(
+        apiEnv,
+        "PAYMENT_PROVIDER_MODE=sandbox\nRAZORPAY_KEY_ID=\nAPI_PORT=4001\n",
+      );
+      fs.writeFileSync(
+        rootEnv,
+        "PAYMENT_PROVIDER_MODE=mock\nRAZORPAY_KEY_ID=rzp_test_FromRoot\nRAZORPAY_KEY_SECRET=secret_from_root\nAPI_PORT=4000\n",
+      );
+      const target: Record<string, string | undefined> = {};
+      loadMonorepoEnv(apiEnv, rootEnv, target);
+      assert.equal(target.PAYMENT_PROVIDER_MODE, "sandbox");
+      assert.equal(target.API_PORT, "4001");
+      assert.equal(target.RAZORPAY_KEY_ID, "rzp_test_FromRoot");
+      assert.equal(target.RAZORPAY_KEY_SECRET, "secret_from_root");
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
   });
 });

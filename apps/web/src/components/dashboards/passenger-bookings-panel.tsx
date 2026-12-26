@@ -24,7 +24,7 @@ import {
   Star,
   XCircle,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { LiveRideSafetyPanel } from "@/components/dashboards/live-ride-safety-panel";
 import { StateBanner, VehicleIllustration } from "@/components/ui/aero-primitives";
 import { Badge } from "@/components/ui/badge";
@@ -50,57 +50,15 @@ import {
   type BookingTabKey,
 } from "@/lib/booking-presentation";
 
-interface RazorpayCheckoutResponse {
-  razorpay_order_id: string;
-  razorpay_payment_id: string;
-  razorpay_signature: string;
-}
-
-interface RazorpayFailedEvent {
-  error?: {
-    code?: string;
-    description?: string;
-    metadata?: {
-      order_id?: string;
-      payment_id?: string;
-    };
-  };
-}
-
-interface RazorpayCheckoutInstance {
-  open: () => void;
-  on: (event: string, handler: (resp: RazorpayFailedEvent) => void) => void;
-}
-
-declare global {
-  interface Window {
-    Razorpay?: new (options: Record<string, unknown>) => RazorpayCheckoutInstance;
-  }
-}
+import {
+  buildRazorpayPrefill,
+  loadRazorpayCheckoutScript,
+  validateCheckoutConfigForLaunch,
+  type RazorpayCheckoutResponse,
+} from "@/lib/razorpay-checkout";
 
 const BOOKINGS_TAB_STORAGE_KEY = "aeropool_bookings_tab";
 const VALID_TAB_KEYS = new Set<BookingTabKey>(BOOKING_TABS.map((t) => t.key));
-
-function loadRazorpayCheckoutScript(): Promise<boolean> {
-  if (typeof window === "undefined") return Promise.resolve(false);
-  if (window.Razorpay) return Promise.resolve(true);
-  return new Promise((resolve) => {
-    const existing = document.querySelector<HTMLScriptElement>(
-      'script[src="https://checkout.razorpay.com/v1/checkout.js"]',
-    );
-    if (existing) {
-      existing.addEventListener("load", () => resolve(Boolean(window.Razorpay)), { once: true });
-      existing.addEventListener("error", () => resolve(false), { once: true });
-      return;
-    }
-    const script = document.createElement("script");
-    script.src = "https://checkout.razorpay.com/v1/checkout.js";
-    script.async = true;
-    script.onload = () => resolve(Boolean(window.Razorpay));
-    script.onerror = () => resolve(false);
-    document.body.appendChild(script);
-  });
-}
 
 function formatIst(iso: string): string {
   const d = new Date(iso);
@@ -142,6 +100,7 @@ export function PassengerBookingsPanel({
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const activeCheckoutBookingRef = useRef<string | null>(null);
 
   useEffect(() => {
     setBookings(initialBookings);
@@ -227,9 +186,14 @@ export function PassengerBookingsPanel({
   }
 
   async function startUpiPayment(bookingId: string) {
+    if (activeCheckoutBookingRef.current) {
+      return;
+    }
+    activeCheckoutBookingRef.current = bookingId;
     setBusyId(bookingId);
     setError(null);
     setNotice(null);
+    let checkoutOpened = false;
     try {
       const token = await getToken();
       const orderRes = await apiFetch<CreatePaymentOrderResponseDto>("/payments/orders", {
@@ -239,16 +203,17 @@ export function PassengerBookingsPanel({
       });
       void loadPayments();
 
-      if (orderRes.checkoutConfig.providerMode === "mock") {
-        setNotice(
-          `Order ${orderRes.payment.razorpayOrderId} created in mock mode (${formatPaiseToInr(orderRes.payment.amountPaise)}). Set PAYMENT_PROVIDER_MODE=sandbox with Razorpay test keys in apps/api/.env to launch Standard Checkout.`,
-        );
+      const cfgValidation = validateCheckoutConfigForLaunch(orderRes.checkoutConfig);
+      if (!cfgValidation.ok) {
+        setError(cfgValidation.message);
         return;
       }
 
       const loaded = await loadRazorpayCheckoutScript();
-      if (!loaded || !window.Razorpay) {
-        setError("Unable to load Razorpay Checkout script. Please check your connection and retry.");
+      if (!loaded || typeof window.Razorpay !== "function") {
+        setError(
+          "Unable to load Razorpay Standard Checkout script. Check your internet connection or ad blocker and retry.",
+        );
         return;
       }
 
@@ -263,7 +228,7 @@ export function PassengerBookingsPanel({
         currency: cfg.currency,
         name: cfg.name,
         description: cfg.description,
-        prefill: cfg.prefill,
+        prefill: buildRazorpayPrefill(cfg.prefill),
         method: cfg.method,
         config: cfg.config,
         theme: { color: "#0f172a" },
@@ -272,6 +237,7 @@ export function PassengerBookingsPanel({
           confirm_close: true,
           ondismiss: async () => {
             if (checkoutTerminalEvent) return;
+            setBusyId(bookingId);
             try {
               const cancelToken = await getToken();
               const cancelRes = await apiFetch<{
@@ -305,11 +271,15 @@ export function PassengerBookingsPanel({
             } catch {
               setNotice("Payment window closed. Use 'Check Payment Status' if amount was debited.");
               void loadPayments();
+            } finally {
+              activeCheckoutBookingRef.current = null;
+              setBusyId(null);
             }
           },
         },
         handler: async (resp: RazorpayCheckoutResponse) => {
           checkoutTerminalEvent = true;
+          setBusyId(bookingId);
           try {
             const verifyToken = await getToken();
             const verified = await apiFetch<{
@@ -344,6 +314,9 @@ export function PassengerBookingsPanel({
                 ? verifyErr.message
                 : "Payment verification failed. Contact support if debited.",
             );
+          } finally {
+            activeCheckoutBookingRef.current = null;
+            setBusyId(null);
           }
         },
       });
@@ -354,26 +327,34 @@ export function PassengerBookingsPanel({
           resp.error?.description ?? "Payment failed at gateway. Please retry with another method.",
         );
         void (async () => {
-          if (failedPaymentId) {
-            try {
+          try {
+            if (failedPaymentId) {
               const syncToken = await getToken();
               await apiFetch(`/payments/${encodeURIComponent(paymentRecordId)}/sync`, {
                 method: "POST",
                 body: JSON.stringify({ razorpayPaymentId: failedPaymentId }),
                 token: syncToken,
               });
-            } catch {
-              // Non-fatal: webhook or manual sync can reconcile.
             }
+          } catch {
+            // Non-fatal: webhook or manual sync can reconcile.
+          } finally {
+            activeCheckoutBookingRef.current = null;
+            setBusyId(null);
+            void loadPayments();
           }
-          void loadPayments();
         })();
       });
+      checkoutOpened = true;
       rzp.open();
     } catch (err) {
+      checkoutOpened = false;
       setError(err instanceof Error ? err.message : "Unable to initiate Razorpay payment.");
     } finally {
-      setBusyId(null);
+      if (!checkoutOpened) {
+        activeCheckoutBookingRef.current = null;
+        setBusyId(null);
+      }
     }
   }
 

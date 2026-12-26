@@ -147,6 +147,7 @@ export interface PaymentsRepository {
     bookingMemberId: string,
     quoteVersion: number,
     now: Date,
+    providerMode?: PaymentProviderMode,
   ): Promise<PassengerPaymentDto | null>;
   createPassengerPayment(input: CreatePassengerPaymentInput): Promise<PassengerPaymentDto>;
   findPaymentById(paymentId: string): Promise<StoredPaymentWithReceipt | null>;
@@ -508,6 +509,7 @@ export class PrismaPaymentsRepository implements PaymentsRepository {
     bookingMemberId: string,
     quoteVersion: number,
     now: Date,
+    providerMode?: PaymentProviderMode,
   ): Promise<PassengerPaymentDto | null> {
     const row = await this.prisma.passengerPayment.findFirst({
       where: {
@@ -515,6 +517,10 @@ export class PrismaPaymentsRepository implements PaymentsRepository {
         quoteVersion,
         status: "CREATED",
         expiresAt: { gt: now },
+        ...(providerMode ? { providerMode } : {}),
+        ...(providerMode && providerMode !== "mock"
+          ? { NOT: { razorpayOrderId: { startsWith: "order_mock_" } } }
+          : {}),
       },
       include: { refunds: { orderBy: { createdAt: "desc" } } },
       orderBy: { createdAt: "desc" },
@@ -1238,6 +1244,7 @@ export class InMemoryPaymentsRepository implements PaymentsRepository {
     bookingMemberId: string,
     quoteVersion: number,
     now: Date,
+    providerMode?: PaymentProviderMode,
   ): Promise<PassengerPaymentDto | null> {
     const found = [...this.payments.values()]
       .filter(
@@ -1245,7 +1252,9 @@ export class InMemoryPaymentsRepository implements PaymentsRepository {
           p.bookingMemberId === bookingMemberId &&
           p.quoteVersion === quoteVersion &&
           p.status === "CREATED" &&
-          p.expiresAt > now,
+          p.expiresAt > now &&
+          (!providerMode || p.providerMode === providerMode) &&
+          (!providerMode || providerMode === "mock" || !p.razorpayOrderId.startsWith("order_mock_")),
       )
       .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())[0];
     return found ? this.toDto(found) : null;

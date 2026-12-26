@@ -425,6 +425,20 @@ describe("@aeropool/api Razorpay payments, webhooks, refunds & Route settlements
       () =>
         loadEnv({
           NODE_ENV: "test",
+          PAYMENT_PROVIDER_MODE: "live",
+          RAZORPAY_KEY_ID: "rzp_live_valid",
+          RAZORPAY_KEY_SECRET: "sec",
+        }),
+      /RAZORPAY_WEBHOOK_SECRET/,
+    );
+    assert.throws(
+      () =>
+        loadEnv({
+          NODE_ENV: "production",
+          DATABASE_URL: "postgresql://user:pass@db.example.com:5432/aeropool?sslmode=require",
+          SUPABASE_URL: "https://demo.supabase.co",
+          SUPABASE_SECRET_KEY: "sb_secret_live_valid",
+          CORS_ORIGIN: "https://app.aeropool.example",
           PAYMENT_PROVIDER_MODE: "sandbox",
           RAZORPAY_KEY_ID: "rzp_test_valid",
           RAZORPAY_KEY_SECRET: "sec",
@@ -1256,5 +1270,247 @@ describe("@aeropool/api Razorpay payments, webhooks, refunds & Route settlements
     });
     assert.equal(whDup.status, 200);
     assert.equal(((await whDup.json()) as { duplicate?: boolean }).duplicate, true);
+  });
+
+  it("cancels stale mock orders instead of reusing them in sandbox mode and surfaces 401 as PAYMENT_CONFIGURATION_ERROR", async () => {
+    const testKeyId = "rzp_test_SandboxGuard01";
+    const testSecret = "sandbox_guard_secret_only";
+    const env = loadEnv({
+      NODE_ENV: "test",
+      AUTH_PROVIDER_MODE: "mock",
+      MAPS_PROVIDER_MODE: "mock",
+      FLIGHT_PROVIDER_MODE: "mock",
+      PAYMENT_PROVIDER_MODE: "sandbox",
+      RAZORPAY_KEY_ID: testKeyId,
+      RAZORPAY_KEY_SECRET: testSecret,
+    });
+
+    // 1. Gateway maps HTTP 401 to 503 PAYMENT_CONFIGURATION_ERROR without leaking auth headers
+    const unauthorizedGateway = new RazorpayHttpGateway({
+      mode: "sandbox",
+      keyId: testKeyId,
+      keySecret: testSecret,
+      fetchImpl: async () =>
+        new Response(JSON.stringify({ error: { description: "Authentication failed" } }), {
+          status: 401,
+        }),
+    });
+    await assert.rejects(
+      () =>
+        unauthorizedGateway.createOrder({
+          amountPaise: 58000,
+          receipt: "rcpt_401",
+          notes: {},
+        }),
+      (err: unknown) =>
+        typeof err === "object" &&
+        err !== null &&
+        (err as { statusCode?: number }).statusCode === 503 &&
+        (err as { code?: string }).code === "PAYMENT_CONFIGURATION_ERROR" &&
+        !(err as { message?: string }).message?.includes(testSecret),
+    );
+
+    // 2. Stale mock CREATED order is superseded & never reused or verified in sandbox mode
+    const sandboxGateway = new RazorpayHttpGateway({
+      mode: "sandbox",
+      keyId: testKeyId,
+      keySecret: testSecret,
+      fetchImpl: async (_input, init) => {
+        const body = typeof init?.body === "string" ? JSON.parse(init.body) : {};
+        return new Response(
+          JSON.stringify({
+            id: "order_test_fresh_01",
+            amount: body.amount,
+            currency: "INR",
+            status: "created",
+          }),
+          { status: 200 },
+        );
+      },
+    });
+
+    const authRepo = new InMemoryAuthRepository();
+    const tripsRepo = new InMemoryTripsRepository();
+    const matchingRepo = new InMemoryMatchingRepository(tripsRepo, authRepo);
+    const bookingsRepo = new InMemoryRideBookingsRepository(tripsRepo, authRepo);
+    const dispatchRepo = new InMemoryDriverDispatchRepository(authRepo, bookingsRepo, tripsRepo);
+    const paymentsRepo = new InMemoryPaymentsRepository(
+      authRepo,
+      tripsRepo,
+      bookingsRepo,
+      dispatchRepo,
+    );
+
+    const app = createApp(env, {
+      authRepository: authRepo,
+      identityResolver: new MockAuthIdentityResolver(),
+      tripsRepository: tripsRepo,
+      matchingRepository: matchingRepo,
+      bookingsRepository: bookingsRepo,
+      dispatchRepository: dispatchRepo,
+      paymentsRepository: paymentsRepo,
+      paymentGateway: sandboxGateway,
+      flightProvider: new MockFlightAdapter(),
+      mapsProvider: new CorridorMapsAdapter(),
+      apiUsageBudgetStore: new InMemoryApiUsageBudgetStore(),
+    });
+    const server = createServer(app);
+    servers.push(server);
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+    const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/v1`;
+
+    const mkUser = async (id: string) => {
+      const email = `${id}@modeguard.test`;
+      const phone = `+9196${Math.floor(10000000 + Math.random() * 89999999)}`;
+      const u = await authRepo.createPassengerUser({
+        supabaseUserId: `mock:${id}`,
+        email,
+        phone,
+        fullName: `Guard ${id}`,
+        documentType: "PASSPORT",
+        documentReference: `MG-${id}`,
+      });
+      const prof = [...authRepo.passengers.values()].find((p) => p.userId === u.id)!;
+      prof.verification.status = "VERIFIED";
+      prof.verification.reviewedAt = new Date();
+      tripsRepo.profileByUserId.set(u.id, prof.id);
+      return { token: `mock-auth:${id}:${email}`, profileId: prof.id };
+    };
+
+    const p1 = await mkUser("mg1");
+    const p2 = await mkUser("mg2");
+    const start = new Date(Date.now() + 10 * 60_000);
+    const t1 = await tripsRepo.createTrip(p1.profileId, {
+      airportCode: "BOM",
+      terminalCode: "T2",
+      flightNumber: "AI301",
+      arrivalDate: "2026-12-22",
+      flightStatus: "SCHEDULED",
+      flightProviderMode: "mock",
+      arrivalTimeSource: "MANUAL",
+      scheduledArrivalAt: new Date(start.getTime() - 30 * 60_000),
+      estimatedArrivalAt: new Date(start.getTime() - 30 * 60_000),
+      delayMinutes: 0,
+      destinationPlaceId: null,
+      destinationAddress: "Bandra West, Mumbai",
+      destinationLatitude: 19.06,
+      destinationLongitude: 72.83,
+      routeDistanceMeters: 8500,
+      routeDurationSeconds: 1080,
+      routeSummary: "WEH",
+      routePolyline: null,
+      seatCount: 1,
+      luggageCount: 1,
+      luggageSize: "MEDIUM",
+      pickupReadinessMinutes: 30,
+      maxWaitingMinutes: 45,
+      maxAdditionalTravelMinutes: 30,
+      pickupWindowStart: start,
+      pickupWindowEnd: new Date(start.getTime() + 45 * 60_000),
+      matchingPreference: "SAME_OR_DIFFERENT_FLIGHT",
+      optInPooling: true,
+      allowCrossTerminal: false,
+      maxCoPassengers: 3,
+      travelProofStatus: "NOT_SUBMITTED",
+      travelProofConsentAt: null,
+      travelProofMethod: null,
+      travelProofFlightHash: null,
+    });
+    const t2 = await tripsRepo.createTrip(p2.profileId, {
+      airportCode: "BOM",
+      terminalCode: "T2",
+      flightNumber: "6E302",
+      arrivalDate: "2026-12-22",
+      flightStatus: "SCHEDULED",
+      flightProviderMode: "mock",
+      arrivalTimeSource: "MANUAL",
+      scheduledArrivalAt: new Date(start.getTime() - 30 * 60_000),
+      estimatedArrivalAt: new Date(start.getTime() - 30 * 60_000),
+      delayMinutes: 0,
+      destinationPlaceId: null,
+      destinationAddress: "Worli, Mumbai",
+      destinationLatitude: 19.018,
+      destinationLongitude: 72.816,
+      routeDistanceMeters: 13500,
+      routeDurationSeconds: 1680,
+      routeSummary: "Sea Link",
+      routePolyline: null,
+      seatCount: 1,
+      luggageCount: 1,
+      luggageSize: "MEDIUM",
+      pickupReadinessMinutes: 30,
+      maxWaitingMinutes: 45,
+      maxAdditionalTravelMinutes: 30,
+      pickupWindowStart: start,
+      pickupWindowEnd: new Date(start.getTime() + 45 * 60_000),
+      matchingPreference: "SAME_OR_DIFFERENT_FLIGHT",
+      optInPooling: true,
+      allowCrossTerminal: false,
+      maxCoPassengers: 3,
+      travelProofStatus: "NOT_SUBMITTED",
+      travelProofConsentAt: null,
+      travelProofMethod: null,
+      travelProofFlightHash: null,
+    });
+
+    const createBooking = await fetch(`${baseUrl}/passenger/bookings`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${p1.token}` },
+      body: JSON.stringify({ tripId: t1.id, candidateTripIds: [t2.id], departureMode: "DEPART_IMMEDIATELY" }),
+    });
+    const { booking } = (await createBooking.json()) as { booking: RideBookingDto };
+    await fetch(`${baseUrl}/passenger/bookings/${booking.id}/respond`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${p1.token}` },
+      body: JSON.stringify({ action: "ACCEPT", expectedQuoteVersion: 1 }),
+    });
+    await fetch(`${baseUrl}/passenger/bookings/${booking.id}/respond`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${p2.token}` },
+      body: JSON.stringify({ action: "ACCEPT", expectedQuoteVersion: 1 }),
+    });
+
+    const bookingRow = bookingsRepo.bookings.get(booking.id)!;
+    const p1Member = bookingRow.members.find((m) => m.passengerProfileId === p1.profileId)!;
+
+    // Seed stale mock CREATED order for p1
+    const staleMockPayment = await paymentsRepo.createPassengerPayment({
+      rideBookingId: booking.id,
+      bookingMemberId: p1Member.id,
+      passengerProfileId: p1.profileId,
+      quoteVersion: 1,
+      providerMode: "mock",
+      amountPaise: p1Member.totalFarePaise,
+      platformCommissionPaise: 1000,
+      driverPayoutSharePaise: p1Member.totalFarePaise - 1000,
+      razorpayOrderId: "order_mock_stale_001",
+      expiresAt: new Date(Date.now() + 10 * 60_000),
+    });
+
+    // Attempting to verify the stale mock order in sandbox mode fails with 409 PAYMENT_MODE_MISMATCH
+    const badVerify = await fetch(`${baseUrl}/payments/verify`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${p1.token}` },
+      body: JSON.stringify({
+        razorpayOrderId: "order_mock_stale_001",
+        razorpayPaymentId: "pay_fake_001",
+        razorpaySignature: computeRazorpayCheckoutSignature("order_mock_stale_001", "pay_fake_001", testSecret),
+      }),
+    });
+    assert.equal(badVerify.status, 409);
+    assert.equal(((await badVerify.json()) as { error: { code: string } }).error.code, "PAYMENT_MODE_MISMATCH");
+
+    // Requesting an order cancels the stale mock order and creates a fresh sandbox order
+    const freshOrderRes = await fetch(`${baseUrl}/payments/orders`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${p1.token}` },
+      body: JSON.stringify({ bookingId: booking.id }),
+    });
+    assert.equal(freshOrderRes.status, 201);
+    const freshOrder = (await freshOrderRes.json()) as CreatePaymentOrderResponseDto;
+    assert.equal(freshOrder.reusedExistingOrder, false);
+    assert.equal(freshOrder.checkoutConfig.providerMode, "sandbox");
+    assert.equal(freshOrder.payment.razorpayOrderId, "order_test_fresh_01");
+    assert.equal(paymentsRepo.payments.get(staleMockPayment.id)?.status, "CANCELLED");
   });
 });

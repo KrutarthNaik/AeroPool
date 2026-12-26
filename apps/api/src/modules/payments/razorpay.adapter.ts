@@ -186,9 +186,33 @@ export class RazorpayHttpGateway implements PaymentGateway {
     keySecret: string;
     fetchImpl?: typeof fetch;
   }) {
+    const keyId = params.keyId.trim();
+    const keySecret = params.keySecret.trim();
+    if (!keyId || !keySecret) {
+      throw new AppError(
+        "Razorpay API credentials (RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET) are missing.",
+        503,
+        "PAYMENT_CONFIGURATION_ERROR",
+      );
+    }
+    if (
+      params.mode === "sandbox" &&
+      (!keyId.startsWith("rzp_test_") || keyId.startsWith("rzp_test_mock"))
+    ) {
+      throw new AppError(
+        'Invalid Razorpay sandbox key: RAZORPAY_KEY_ID must start with "rzp_test_" (and not "rzp_test_mock").',
+        503,
+        "PAYMENT_CONFIGURATION_ERROR",
+      );
+    }
+    if (params.mode === "live" && !keyId.startsWith("rzp_live_")) {
+      throw new Error(
+        'Invalid Razorpay live key: RAZORPAY_KEY_ID must start with "rzp_live_".',
+      );
+    }
     this.mode = params.mode;
-    this.keyId = params.keyId;
-    this.authHeader = `Basic ${Buffer.from(`${params.keyId}:${params.keySecret}`).toString("base64")}`;
+    this.keyId = keyId;
+    this.authHeader = `Basic ${Buffer.from(`${keyId}:${keySecret}`).toString("base64")}`;
     this.fetchImpl = params.fetchImpl ?? fetch;
   }
 
@@ -221,6 +245,13 @@ export class RazorpayHttpGateway implements PaymentGateway {
     }
 
     if (!response.ok) {
+      if (response.status === 401) {
+        throw new AppError(
+          "Razorpay API credentials were rejected (HTTP 401). Verify RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET in apps/api/.env.",
+          503,
+          "PAYMENT_CONFIGURATION_ERROR",
+        );
+      }
       let gatewayMessage = `Razorpay gateway rejected request (HTTP ${response.status}).`;
       try {
         const errJson = (await response.json()) as {
@@ -257,6 +288,18 @@ export class RazorpayHttpGateway implements PaymentGateway {
         notes: input.notes,
       },
     });
+    if (
+      typeof data.id !== "string" ||
+      !data.id.startsWith("order_") ||
+      data.id.startsWith("order_mock_") ||
+      data.amount !== input.amountPaise
+    ) {
+      throw new AppError(
+        "Razorpay returned an unexpected order payload.",
+        502,
+        "PAYMENT_GATEWAY_ERROR",
+      );
+    }
     return {
       orderId: data.id,
       amountPaise: data.amount,

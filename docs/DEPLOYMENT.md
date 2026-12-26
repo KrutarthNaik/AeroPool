@@ -32,7 +32,8 @@
 ### Render (recommended via `render.yaml`)
 1. Connect the GitHub repository in Render and create a Blueprint from [render.yaml](../render.yaml).
 2. Set every secret marked `sync: false` in the Render dashboard:
-   - `CORS_ORIGIN`: Exact production frontend origin(s), comma-separated (e.g. `https://aeropool.example.com`). **No `*` wildcard and no `localhost`/`127.0.0.1` allowed in production.**
+   - `CORS_ORIGIN`: **Required in production** (no localhost fallback when `NODE_ENV=production`). Set to the exact deployed frontend origin(s), comma-separated (e.g. `https://<your-vercel-app>.vercel.app`). **No `*` wildcard, no `localhost`/`127.0.0.1`/`[::1]`/`0.0.0.0`, no placeholders, and no path/query/hash allowed.**
+   - Render environment variables always take precedence over local `.env` files (`loadMonorepoEnv` skips local `.env` files completely when `RENDER=true`).
    - `DATABASE_URL`, `DIRECT_URL`
    - `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`, `SUPABASE_SECRET_KEY` (`sb_secret_...` server-side only; never expose to the browser)
    - `ADMIN_PROVISIONING_SECRET` (minimum 16 chars), `PROVISIONED_ADMIN_EMAILS` / `PROVISIONED_ADMIN_PHONES`

@@ -18,6 +18,8 @@ services:
         value: BOM
       - key: AUTH_PROVIDER_MODE
         value: live
+      # Required in production: set exact deployed frontend origin(s) in Render Dashboard
+      # (e.g. https://your-app.vercel.app, comma-separated). No localhost or "*" wildcard.
       - key: CORS_ORIGIN
         sync: false
       - key: DATABASE_URL

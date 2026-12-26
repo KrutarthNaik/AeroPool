@@ -11,12 +11,14 @@ import {
   type VehicleCategory,
 } from "@aeropool/shared";
 
+const DEV_DEFAULT_CORS_ORIGIN = "http://localhost:3000,http://localhost:3001";
+
 const EnvSchema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
   API_HOST: z.string().min(1).default("0.0.0.0"),
   API_PORT: z.coerce.number().int().min(1).max(65535).default(4000),
   PORT: z.coerce.number().int().min(1).max(65535).optional(),
-  CORS_ORIGIN: z.string().min(1).default("http://localhost:3000,http://localhost:3001"),
+  CORS_ORIGIN: z.string().optional(),
   DEFAULT_AIRPORT_CODE: z.literal("BOM").default("BOM"),
 
   DATABASE_URL: z.string().optional(),
@@ -158,8 +160,9 @@ export interface BookingPricingConfig {
 
 export type AppEnv = Omit<
   z.infer<typeof EnvSchema>,
-  "AUTH_PROVIDER_MODE" | "NOTIFICATIONS_PROVIDER_MODE" | "MAPS_PROVIDER_MODE"
+  "AUTH_PROVIDER_MODE" | "NOTIFICATIONS_PROVIDER_MODE" | "MAPS_PROVIDER_MODE" | "CORS_ORIGIN"
 > & {
+  CORS_ORIGIN: string;
   AUTH_PROVIDER_MODE: "mock" | "live";
   MAPS_PROVIDER_MODE: "mock" | "live";
   NOTIFICATIONS_PROVIDER_MODE: "mock" | "live";
@@ -188,17 +191,21 @@ function isNonEmptyPlaceholder(value: string | undefined): boolean {
 
 /**
  * Loads backend-local `.env` first, then fills missing or empty values from the
- * monorepo root `.env` without overriding non-empty values or logging secrets.
+ * monorepo root `.env` without overriding non-empty host/platform variables or
+ * logging secrets. Skips local `.env` files entirely on Render (`RENDER=true`).
  */
 export function loadMonorepoEnv(
   apiEnvPath: string,
   rootEnvPath: string,
   target: Record<string, string | undefined> = process.env,
 ): void {
+  if (target.RENDER === "true") {
+    return;
+  }
   if (fs.existsSync(apiEnvPath)) {
     const apiParsed = dotenv.parse(fs.readFileSync(apiEnvPath, "utf8"));
     for (const [key, value] of Object.entries(apiParsed)) {
-      if (target[key] === undefined || target[key] === "") {
+      if ((target[key] === undefined || target[key]!.trim() === "") && value.trim().length > 0) {
         target[key] = value;
       }
     }
@@ -206,11 +213,100 @@ export function loadMonorepoEnv(
   if (fs.existsSync(rootEnvPath)) {
     const rootParsed = dotenv.parse(fs.readFileSync(rootEnvPath, "utf8"));
     for (const [key, value] of Object.entries(rootParsed)) {
-      if ((target[key] === undefined || target[key] === "") && value.length > 0) {
+      if ((target[key] === undefined || target[key]!.trim() === "") && value.trim().length > 0) {
         target[key] = value;
       }
     }
   }
+}
+
+function isLocalhostHostname(hostname: string): boolean {
+  const host = hostname.toLowerCase();
+  return (
+    host === "localhost" ||
+    host === "127.0.0.1" ||
+    host === "::1" ||
+    host === "[::1]" ||
+    host === "0.0.0.0" ||
+    host.endsWith(".localhost")
+  );
+}
+
+function parseAndValidateCorsOrigins(
+  rawCorsOrigin: string | undefined,
+  nodeEnv: "development" | "test" | "production",
+): string[] {
+  const trimmedRaw = (rawCorsOrigin ?? "").trim();
+  const effectiveRaw = trimmedRaw || (nodeEnv === "production" ? "" : DEV_DEFAULT_CORS_ORIGIN);
+
+  if (!effectiveRaw) {
+    throw new Error(
+      'Invalid configuration: CORS_ORIGIN is required when NODE_ENV=production. Set CORS_ORIGIN to your deployed frontend origin(s), e.g. "https://your-app.vercel.app".',
+    );
+  }
+
+  const rawEntries = effectiveRaw
+    .split(",")
+    .map((entry) => entry.trim())
+    .filter((entry) => entry.length > 0);
+
+  if (rawEntries.length === 0) {
+    if (nodeEnv === "production") {
+      throw new Error(
+        'Invalid configuration: CORS_ORIGIN is required when NODE_ENV=production. Set CORS_ORIGIN to your deployed frontend origin(s), e.g. "https://your-app.vercel.app".',
+      );
+    }
+    throw new Error(
+      "Invalid configuration: CORS_ORIGIN cannot be empty when explicitly set.",
+    );
+  }
+
+  const normalizedOrigins: string[] = [];
+  for (const entry of rawEntries) {
+    if (entry.includes("*")) {
+      throw new Error(
+        'Invalid configuration: CORS_ORIGIN cannot contain wildcard "*" when credentials are enabled.',
+      );
+    }
+    if (isPlaceholderSecret(entry)) {
+      throw new Error(
+        `Invalid configuration: CORS_ORIGIN entry "${entry}" cannot be a placeholder value.`,
+      );
+    }
+    let originUrl: URL;
+    try {
+      originUrl = new URL(entry);
+    } catch {
+      throw new Error(
+        `Invalid configuration: CORS_ORIGIN entry "${entry}" must be a valid http(s) origin URL (e.g. "https://your-app.vercel.app").`,
+      );
+    }
+    if (originUrl.protocol !== "http:" && originUrl.protocol !== "https:") {
+      throw new Error(
+        `Invalid configuration: CORS_ORIGIN entry "${entry}" must use http or https.`,
+      );
+    }
+    if (
+      (originUrl.pathname !== "/" && originUrl.pathname !== "") ||
+      originUrl.search !== "" ||
+      originUrl.hash !== ""
+    ) {
+      throw new Error(
+        `Invalid configuration: CORS_ORIGIN entry "${entry}" must be an origin only without path, query, or hash.`,
+      );
+    }
+    if (nodeEnv === "production" && isLocalhostHostname(originUrl.hostname)) {
+      throw new Error(
+        `Invalid configuration: CORS_ORIGIN cannot allow localhost origin "${entry}" when NODE_ENV=production. Set CORS_ORIGIN to your deployed frontend origin (e.g. "https://your-app.vercel.app").`,
+      );
+    }
+    const normalized = originUrl.origin;
+    if (!normalizedOrigins.includes(normalized)) {
+      normalizedOrigins.push(normalized);
+    }
+  }
+
+  return normalizedOrigins;
 }
 
 function assertRequiredKeys(
@@ -431,37 +527,7 @@ export function loadEnv(source: Record<string, string | undefined> = process.env
     ? parsed.API_PORT
     : (parsed.PORT ?? parsed.API_PORT);
 
-  const corsOrigins = parsed.CORS_ORIGIN.split(",")
-    .map((entry) => entry.trim())
-    .filter((entry) => entry.length > 0);
-
-  if (corsOrigins.includes("*")) {
-    throw new Error(
-      'Invalid configuration: CORS_ORIGIN cannot contain wildcard "*" when credentials are enabled.',
-    );
-  }
-  if (parsed.NODE_ENV === "production") {
-    for (const origin of corsOrigins) {
-      let originUrl: URL;
-      try {
-        originUrl = new URL(origin);
-      } catch {
-        throw new Error(
-          `Invalid configuration: CORS_ORIGIN entry "${origin}" must be a valid http(s) origin URL in production.`,
-        );
-      }
-      if (originUrl.protocol !== "http:" && originUrl.protocol !== "https:") {
-        throw new Error(
-          `Invalid configuration: CORS_ORIGIN entry "${origin}" must use http or https.`,
-        );
-      }
-      if (originUrl.hostname === "localhost" || originUrl.hostname === "127.0.0.1") {
-        throw new Error(
-          `Invalid configuration: CORS_ORIGIN cannot allow localhost origin "${origin}" when NODE_ENV=production.`,
-        );
-      }
-    }
-  }
+  const corsOrigins = parseAndValidateCorsOrigins(parsed.CORS_ORIGIN, parsed.NODE_ENV);
 
   const provisionedAdminEmails = (parsed.PROVISIONED_ADMIN_EMAILS ?? "")
     .split(",")
@@ -506,6 +572,7 @@ export function loadEnv(source: Record<string, string | undefined> = process.env
 
   return {
     ...parsed,
+    CORS_ORIGIN: corsOrigins.join(","),
     API_PORT: effectivePort,
     RAZORPAY_KEY_ID: razorpayKeyId || undefined,
     RAZORPAY_KEY_SECRET: razorpayKeySecret || undefined,

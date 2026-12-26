@@ -423,4 +423,115 @@ describe("@aeropool/api configuration and health endpoint", () => {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
+
+  it("enforces environment-specific CORS_ORIGIN validation and Render env precedence", () => {
+    const prodBase = {
+      NODE_ENV: "production",
+      DATABASE_URL: "postgresql://user:pass@db.example.com:5432/aeropool?sslmode=require",
+      SUPABASE_URL: "https://demo.supabase.co",
+      SUPABASE_SECRET_KEY: "sb_secret_live_valid",
+    };
+
+    // Development and test fall back to localhost defaults when omitted or blank
+    for (const nodeEnv of ["development", "test"] as const) {
+      assert.deepEqual(loadEnv({ NODE_ENV: nodeEnv }).corsOrigins, [
+        "http://localhost:3000",
+        "http://localhost:3001",
+      ]);
+      assert.deepEqual(loadEnv({ NODE_ENV: nodeEnv, CORS_ORIGIN: "   " }).corsOrigins, [
+        "http://localhost:3000",
+        "http://localhost:3001",
+      ]);
+    }
+
+    // Production rejects missing/blank CORS_ORIGIN with a clear missing-config error (not localhost)
+    for (const bad of [undefined, "", "   ", ", ,"]) {
+      assert.throws(
+        () => loadEnv({ ...prodBase, CORS_ORIGIN: bad }),
+        (err: unknown) =>
+          err instanceof Error &&
+          err.message.includes("CORS_ORIGIN is required when NODE_ENV=production") &&
+          !err.message.includes("localhost origin"),
+      );
+    }
+
+    // Production accepts valid single/multiple HTTPS origins and normalizes trailing slashes & duplicates
+    const prodValid = loadEnv({
+      ...prodBase,
+      CORS_ORIGIN: "https://aeropool.vercel.app/, https://admin.aeropool.in, https://aeropool.vercel.app",
+    });
+    assert.deepEqual(prodValid.corsOrigins, [
+      "https://aeropool.vercel.app",
+      "https://admin.aeropool.in",
+    ]);
+    assert.equal(
+      prodValid.CORS_ORIGIN,
+      "https://aeropool.vercel.app,https://admin.aeropool.in",
+    );
+
+    // Production rejects localhost variants
+    for (const localOrigin of [
+      "http://localhost:3000",
+      "https://127.0.0.1:3000",
+      "http://[::1]:3000",
+      "http://0.0.0.0:3000",
+      "https://app.localhost:3000",
+    ]) {
+      assert.throws(
+        () => loadEnv({ ...prodBase, CORS_ORIGIN: localOrigin }),
+        /localhost origin/,
+      );
+    }
+
+    // Rejects wildcards, invalid URLs, unsupported schemes, paths, queries, hashes, and placeholders
+    for (const invalidOrigin of [
+      "*",
+      "https://*.vercel.app",
+      "not-a-url",
+      "ftp://app.example.com",
+      "https://app.example.com/api",
+      "https://app.example.com?foo=bar",
+      "https://app.example.com#section",
+      "https://REPLACE_WITH_APP.vercel.app",
+    ]) {
+      assert.throws(
+        () => loadEnv({ ...prodBase, CORS_ORIGIN: invalidOrigin }),
+        /CORS_ORIGIN/,
+      );
+    }
+
+    // Host/Render env vars take precedence over local .env files, and RENDER=true skips them entirely
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "aeropool-render-env-"));
+    try {
+      const apiEnv = path.join(tmpDir, "api.env");
+      const rootEnv = path.join(tmpDir, "root.env");
+      fs.writeFileSync(
+        apiEnv,
+        "CORS_ORIGIN=http://localhost:3000\nAPI_PORT=4001\n",
+      );
+      fs.writeFileSync(
+        rootEnv,
+        "CORS_ORIGIN=http://localhost:3001\nEXTRA_KEY=from_root\n",
+      );
+
+      const hostTarget: Record<string, string | undefined> = {
+        CORS_ORIGIN: "https://aeropool.vercel.app",
+      };
+      loadMonorepoEnv(apiEnv, rootEnv, hostTarget);
+      assert.equal(hostTarget.CORS_ORIGIN, "https://aeropool.vercel.app");
+      assert.equal(hostTarget.API_PORT, "4001");
+      assert.equal(hostTarget.EXTRA_KEY, "from_root");
+
+      const renderTarget: Record<string, string | undefined> = {
+        RENDER: "true",
+        CORS_ORIGIN: "https://aeropool.vercel.app",
+      };
+      loadMonorepoEnv(apiEnv, rootEnv, renderTarget);
+      assert.equal(renderTarget.CORS_ORIGIN, "https://aeropool.vercel.app");
+      assert.equal(renderTarget.API_PORT, undefined);
+      assert.equal(renderTarget.EXTRA_KEY, undefined);
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
 });

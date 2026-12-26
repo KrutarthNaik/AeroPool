@@ -1,14 +1,19 @@
+import crypto from "node:crypto";
 import path from "node:path";
 import dotenv from "dotenv";
 import {
   AEROSHIELD_CODE_OF_CONDUCT_VERSION,
   MUMBAI_AIRPORT,
   OPERATOR_RATE_CARDS_PAISE,
+  maskFirstName,
+  maskPhoneNumber,
   type PassengerFareBreakdownDto,
   type PaymentReceiptDto,
+  type SafetyPoolingPreference,
   type VehicleCategory,
 } from "@aeropool/shared";
 import prismaPkg, { type Prisma } from "@prisma/client";
+import { encryptSensitiveText, maskEmailAddress } from "../src/shared/security/crypto.js";
 
 // Load backend-local .env first, then fall back to workspace root .env without overriding.
 dotenv.config();
@@ -200,6 +205,9 @@ async function upsertDemoTrip(params: {
   seatCount?: number;
   luggageCount?: number;
   luggageSize?: "SMALL" | "MEDIUM" | "LARGE";
+  safetyPreference?: SafetyPoolingPreference;
+  womenOnlyPreference?: boolean;
+  noSoloLegPreference?: boolean;
   pickupWindowStart: Date;
   pickupWindowEnd: Date;
 }): Promise<void> {
@@ -233,7 +241,9 @@ async function upsertDemoTrip(params: {
     pickupWindowEnd: params.pickupWindowEnd,
     matchingPreference: "SAME_OR_DIFFERENT_FLIGHT" as const,
     optInPooling: true,
-    womenOnlyPreference: false,
+    womenOnlyPreference: params.womenOnlyPreference ?? false,
+    safetyPreference: params.safetyPreference ?? "STANDARD_VERIFIED",
+    noSoloLegPreference: params.noSoloLegPreference ?? false,
     allowCrossTerminal: false,
     maxCoPassengers: 3,
     cancelledAt: null,
@@ -719,7 +729,16 @@ async function main(): Promise<void> {
       crossTerminal: false,
       vehicleCategory: "SUV",
       quoteVersion: 1,
-      manifestVersion: 1,
+      manifestVersion: 2,
+      safetyPreferencesJson: {
+        womenOnlyPassengers: false,
+        womanDriverRequired: false,
+        noSoloLegRequired: true,
+      } as Prisma.InputJsonValue,
+      plannedDropoffSequenceJson: [
+        "Powai, Mumbai",
+        "Vikhroli West, Mumbai",
+      ] as Prisma.InputJsonValue,
       plannedPickupAt: pickupTime,
       waitDeadlineAt: new Date(now.getTime() + 20 * MIN_MS),
       reservationExpiresAt: new Date(now.getTime() + 4 * HOUR_MS),
@@ -745,7 +764,16 @@ async function main(): Promise<void> {
       vehicleCategory: "SUV",
       maxSeats: 4,
       maxLuggageUnits: 6,
-      manifestVersion: 1,
+      manifestVersion: 2,
+      safetyPreferencesJson: {
+        womenOnlyPassengers: false,
+        womanDriverRequired: false,
+        noSoloLegRequired: true,
+      } as Prisma.InputJsonValue,
+      plannedDropoffSequenceJson: [
+        "Powai, Mumbai",
+        "Vikhroli West, Mumbai",
+      ] as Prisma.InputJsonValue,
       plannedPickupAt: pickupTime,
       waitDeadlineAt: new Date(now.getTime() + 20 * MIN_MS),
       reservationExpiresAt: new Date(now.getTime() + 4 * HOUR_MS),
@@ -781,12 +809,16 @@ async function main(): Promise<void> {
       acceptedQuoteVersion: 1,
       quoteLockedAt: new Date(now.getTime() - 12 * MIN_MS),
       boardingOtpCode: "4821",
+      manifestAcceptedVersion: 1,
+      manifestAcceptedAt: new Date(now.getTime() - 10 * MIN_MS),
     },
     update: {
       status: "ACCEPTED",
       boardingOtpCode: "4821",
       boardedAt: null,
       droppedOffAt: null,
+      manifestAcceptedVersion: 1,
+      manifestAcceptedAt: new Date(now.getTime() - 10 * MIN_MS),
       fareBreakdownJson: pickupFare1 as unknown as Prisma.InputJsonValue,
     },
   });
@@ -2203,10 +2235,601 @@ async function main(): Promise<void> {
     },
   });
 
+  // 12. AeroShield Safety Framework Demo Data (idempotent across Passenger, Driver & Admin).
+  // 12a. Human-reviewed women-only eligibility for demo testing accounts.
+  await prisma.user.updateMany({
+    where: {
+      email: {
+        in: ["passenger@example.com", "driver@example.com", "demo.copax1@aeropool.local"],
+      },
+    },
+    data: {
+      genderEligibilityStatus: "VERIFIED_WOMAN",
+      genderEligibilityConsentAt: now,
+      genderEligibilityReviewedAt: now,
+      genderEligibilityNotes: "Demo human-reviewed eligibility",
+    },
+  });
+
+  // 12b. Three synthetic @aeropool.local support users for Admin AeroShield review queues & blocks.
+  const pendingWomanUser = await prisma.user.upsert({
+    where: { email: "demo.pending.woman@aeropool.local" },
+    update: {
+      fullName: "Neha Kapoor",
+      isActive: true,
+      genderEligibilityStatus: "PENDING_REVIEW",
+      genderEligibilityConsentAt: now,
+      genderEligibilityReviewedAt: null,
+      genderEligibilityNotes: "Demo consent submitted; awaiting human admin review.",
+      codeOfConductVersion: AEROSHIELD_CODE_OF_CONDUCT_VERSION,
+      codeOfConductAcceptedAt: now,
+    },
+    create: {
+      supabaseUserId: "mock:demo_pending_woman",
+      phone: "+919000010301",
+      email: "demo.pending.woman@aeropool.local",
+      fullName: "Neha Kapoor",
+      role: "PASSENGER",
+      isActive: true,
+      genderEligibilityStatus: "PENDING_REVIEW",
+      genderEligibilityConsentAt: now,
+      genderEligibilityNotes: "Demo consent submitted; awaiting human admin review.",
+      codeOfConductVersion: AEROSHIELD_CODE_OF_CONDUCT_VERSION,
+      codeOfConductAcceptedAt: now,
+      passengerProfile: {
+        create: {
+          preferredTerminal: "T2",
+          verification: {
+            create: {
+              status: "VERIFIED",
+              documentType: "PASSPORT",
+              documentReference: "MOCK-DEMO-PW1",
+              reviewedById: adminUser.id,
+              reviewedAt: now,
+            },
+          },
+        },
+      },
+    },
+  });
+
+  const blockedRiderUser = await prisma.user.upsert({
+    where: { email: "demo.blocked.rider@aeropool.local" },
+    update: {
+      fullName: "Vikram Joshi",
+      isActive: true,
+      codeOfConductVersion: AEROSHIELD_CODE_OF_CONDUCT_VERSION,
+      codeOfConductAcceptedAt: now,
+    },
+    create: {
+      supabaseUserId: "mock:demo_blocked_rider",
+      phone: "+919000010302",
+      email: "demo.blocked.rider@aeropool.local",
+      fullName: "Vikram Joshi",
+      role: "PASSENGER",
+      isActive: true,
+      codeOfConductVersion: AEROSHIELD_CODE_OF_CONDUCT_VERSION,
+      codeOfConductAcceptedAt: now,
+      passengerProfile: {
+        create: {
+          preferredTerminal: "T2",
+          verification: {
+            create: {
+              status: "VERIFIED",
+              documentType: "AADHAAR_REDACTED",
+              documentReference: "XXXX-XXXX-9012",
+              reviewedById: adminUser.id,
+              reviewedAt: now,
+            },
+          },
+        },
+      },
+    },
+  });
+
+  const suspendedAppealUser = await prisma.user.upsert({
+    where: { email: "demo.suspended.appeal@aeropool.local" },
+    update: {
+      fullName: "Karan Verma",
+      isActive: false,
+      codeOfConductVersion: AEROSHIELD_CODE_OF_CONDUCT_VERSION,
+      codeOfConductAcceptedAt: now,
+    },
+    create: {
+      supabaseUserId: "mock:demo_suspended_appeal",
+      phone: "+919000010303",
+      email: "demo.suspended.appeal@aeropool.local",
+      fullName: "Karan Verma",
+      role: "PASSENGER",
+      isActive: false,
+      codeOfConductVersion: AEROSHIELD_CODE_OF_CONDUCT_VERSION,
+      codeOfConductAcceptedAt: now,
+      passengerProfile: {
+        create: {
+          preferredTerminal: "T1",
+          verification: {
+            create: {
+              status: "VERIFIED",
+              documentType: "PASSPORT",
+              documentReference: "MOCK-DEMO-SA1",
+              reviewedById: adminUser.id,
+              reviewedAt: now,
+            },
+          },
+        },
+      },
+    },
+  });
+
+  // 12c. Passenger (passenger@example.com): 2 encrypted TrustedContacts + 1 SafetyBlock.
+  await prisma.trustedContact.upsert({
+    where: { id: "demo_tc_pax_1" },
+    create: {
+      id: "demo_tc_pax_1",
+      userId: passengerUser.id,
+      name: "Ananya Sharma",
+      relationship: "Sister",
+      phoneEncrypted: encryptSensitiveText("+919820114321"),
+      phoneMasked: maskPhoneNumber("+919820114321"),
+      emailEncrypted: encryptSensitiveText("ananya.sharma@aeropool.local"),
+      emailMasked: maskEmailAddress("ananya.sharma@aeropool.local"),
+      linkedUserId: copax1User.id,
+      consentGrantedAt: now,
+      notifyOnBoarding: true,
+      notifyOnStart: true,
+      notifyOnDelay: true,
+      notifyOnSafetyAlert: true,
+      notifyOnDropoff: true,
+    },
+    update: {
+      name: "Ananya Sharma",
+      relationship: "Sister",
+      phoneEncrypted: encryptSensitiveText("+919820114321"),
+      phoneMasked: maskPhoneNumber("+919820114321"),
+      emailEncrypted: encryptSensitiveText("ananya.sharma@aeropool.local"),
+      emailMasked: maskEmailAddress("ananya.sharma@aeropool.local"),
+      linkedUserId: copax1User.id,
+    },
+  });
+
+  await prisma.trustedContact.upsert({
+    where: { id: "demo_tc_pax_2" },
+    create: {
+      id: "demo_tc_pax_2",
+      userId: passengerUser.id,
+      name: "Rajesh Mehta",
+      relationship: "Father",
+      phoneEncrypted: encryptSensitiveText("+919820228765"),
+      phoneMasked: maskPhoneNumber("+919820228765"),
+      emailEncrypted: null,
+      emailMasked: null,
+      linkedUserId: null,
+      consentGrantedAt: now,
+      notifyOnBoarding: true,
+      notifyOnStart: true,
+      notifyOnDelay: false,
+      notifyOnSafetyAlert: true,
+      notifyOnDropoff: true,
+    },
+    update: {
+      name: "Rajesh Mehta",
+      relationship: "Father",
+      phoneEncrypted: encryptSensitiveText("+919820228765"),
+      phoneMasked: maskPhoneNumber("+919820228765"),
+      linkedUserId: null,
+    },
+  });
+
+  await prisma.safetyBlock.upsert({
+    where: {
+      blockerUserId_blockedUserId: {
+        blockerUserId: passengerUser.id,
+        blockedUserId: blockedRiderUser.id,
+      },
+    },
+    create: {
+      id: "demo_block_pax_1",
+      blockerUserId: passengerUser.id,
+      blockedUserId: blockedRiderUser.id,
+      scope: "CO_PASSENGER",
+      note: "Demo passenger block: do not pool with this rider.",
+    },
+    update: {
+      scope: "CO_PASSENGER",
+      note: "Demo passenger block: do not pool with this rider.",
+    },
+  });
+
+  // 12d. Passenger women-only + No Solo Leg 2-seat trip with PENDING adult companion + matching trip.
+  const asArrival = new Date(now.getTime() + 5 * HOUR_MS);
+  const asDate = formatDateYmd(asArrival);
+  const asWinStart = new Date(now.getTime() + 5 * HOUR_MS + 25 * MIN_MS);
+  const asWinEnd = new Date(now.getTime() + 6 * HOUR_MS + 15 * MIN_MS);
+
+  await upsertDemoTrip({
+    id: "demo_trip_pax_aeroshield",
+    passengerProfileId: mainPassenger.id,
+    status: "UNMATCHED",
+    terminalCode: "T2",
+    flightNumber: "UK 945",
+    arrivalDate: asDate,
+    flightStatus: "SCHEDULED",
+    scheduledArrivalAt: asArrival,
+    estimatedArrivalAt: asArrival,
+    destinationPlaceId: "demo:bandra-west-aeroshield",
+    destinationAddress: "Turner Road, Bandra West, Mumbai",
+    destinationLatitude: 19.0596,
+    destinationLongitude: 72.8305,
+    routeDistanceMeters: 10500,
+    routeDurationSeconds: 1920,
+    routeSummary: "Western Express Hwy → Bandra West (AeroShield)",
+    seatCount: 2,
+    luggageCount: 2,
+    luggageSize: "MEDIUM",
+    safetyPreference: "WOMEN_ONLY_AND_WOMAN_DRIVER",
+    womenOnlyPreference: true,
+    noSoloLegPreference: true,
+    pickupWindowStart: asWinStart,
+    pickupWindowEnd: asWinEnd,
+  });
+
+  await upsertDemoTrip({
+    id: "demo_trip_copax1_women_only",
+    passengerProfileId: copax1.id,
+    status: "UNMATCHED",
+    terminalCode: "T2",
+    flightNumber: "UK 945",
+    arrivalDate: asDate,
+    flightStatus: "SCHEDULED",
+    scheduledArrivalAt: new Date(asArrival.getTime() + 5 * MIN_MS),
+    estimatedArrivalAt: new Date(asArrival.getTime() + 5 * MIN_MS),
+    destinationPlaceId: "demo:worli-women-only",
+    destinationAddress: "Worli Sea Face, Mumbai",
+    destinationLatitude: 19.0138,
+    destinationLongitude: 72.8154,
+    routeDistanceMeters: 14600,
+    routeDurationSeconds: 2460,
+    routeSummary: "Bandra-Worli Sea Link → Worli (Women-only)",
+    seatCount: 1,
+    luggageCount: 1,
+    luggageSize: "MEDIUM",
+    safetyPreference: "WOMEN_ONLY_AND_WOMAN_DRIVER",
+    womenOnlyPreference: true,
+    noSoloLegPreference: false,
+    pickupWindowStart: asWinStart,
+    pickupWindowEnd: asWinEnd,
+  });
+
+  await prisma.tripCompanion.upsert({
+    where: { id: "demo_companion_pending" },
+    create: {
+      id: "demo_companion_pending",
+      tripRequestId: "demo_trip_pax_aeroshield",
+      linkedUserId: null,
+      fullNameEncrypted: encryptSensitiveText("Kavita Rao"),
+      maskedName: maskFirstName("Kavita Rao"),
+      isAdult: true,
+      documentType: "PASSPORT",
+      documentReferenceMasked: "Z****8821",
+      verificationStatus: "PENDING",
+      consentConfirmedAt: now,
+      rejectionReason: null,
+      reviewedById: null,
+      reviewedAt: null,
+    },
+    update: {
+      fullNameEncrypted: encryptSensitiveText("Kavita Rao"),
+      maskedName: maskFirstName("Kavita Rao"),
+      isAdult: true,
+      documentType: "PASSPORT",
+      documentReferenceMasked: "Z****8821",
+      verificationStatus: "PENDING",
+      rejectionReason: null,
+      reviewedById: null,
+      reviewedAt: null,
+    },
+  });
+
+  // 12e. Live Ride (demo_booking_active_pickup): anomaly, 2 check-ins, 2 guardian logs, 1 share link.
+  await prisma.safetyAnomalyAlert.upsert({
+    where: { id: "demo_anomaly_pickup_1" },
+    create: {
+      id: "demo_anomaly_pickup_1",
+      rideBookingId: "demo_booking_active_pickup",
+      incidentType: "ROUTE_DEVIATION",
+      severity: "MEDIUM",
+      status: "OPEN",
+      summary: "Demo anomaly: SUV deviated ~650m off JVLR corridor due to traffic diversion.",
+      metadataJson: { deviationMeters: 650, corridor: "JVLR", demo: true },
+      dedupeKey: "demo-anomaly-pickup-route-dev",
+    },
+    update: {
+      status: "OPEN",
+      severity: "MEDIUM",
+      summary: "Demo anomaly: SUV deviated ~650m off JVLR corridor due to traffic diversion.",
+      acknowledgedBy: null,
+      acknowledgedAt: null,
+      resolvedBy: null,
+      resolvedAt: null,
+    },
+  });
+
+  await prisma.safetyCheckIn.upsert({
+    where: { id: "demo_checkin_pickup_open" },
+    create: {
+      id: "demo_checkin_pickup_open",
+      rideBookingId: "demo_booking_active_pickup",
+      userId: passengerUser.id,
+      triggerReason: "Routine active-ride safety check-in (BOM T2 → Powai)",
+      response: null,
+      notes: null,
+      dueAt: new Date(now.getTime() + 15 * MIN_MS),
+      respondedAt: null,
+    },
+    update: {
+      response: null,
+      notes: null,
+      dueAt: new Date(now.getTime() + 15 * MIN_MS),
+      respondedAt: null,
+    },
+  });
+
+  await prisma.safetyCheckIn.upsert({
+    where: { id: "demo_checkin_pickup_overdue" },
+    create: {
+      id: "demo_checkin_pickup_overdue",
+      rideBookingId: "demo_booking_active_pickup",
+      userId: passengerUser.id,
+      triggerReason: "Route deviation follow-up check-in (overdue demo)",
+      response: null,
+      notes: null,
+      dueAt: new Date(now.getTime() - 15 * MIN_MS),
+      respondedAt: null,
+    },
+    update: {
+      response: null,
+      notes: null,
+      dueAt: new Date(now.getTime() - 15 * MIN_MS),
+      respondedAt: null,
+    },
+  });
+
+  await prisma.guardianNotificationLog.upsert({
+    where: { id: "demo_guard_log_1" },
+    create: {
+      id: "demo_guard_log_1",
+      rideBookingId: "demo_booking_active_pickup",
+      userId: passengerUser.id,
+      trustedContactId: "demo_tc_pax_1",
+      contactName: "Ananya Sharma",
+      eventType: "GUARDIAN_BOARDED",
+      deliveryStatus: "NOT_CONFIGURED",
+      channelUsed: "ONESIGNAL",
+      detailMessage: "Demo log: linked guardian push queued; OneSignal guardian channel not configured.",
+      dedupeKey: "demo-guard-log-pickup-boarded",
+    },
+    update: {
+      deliveryStatus: "NOT_CONFIGURED",
+      detailMessage: "Demo log: linked guardian push queued; OneSignal guardian channel not configured.",
+    },
+  });
+
+  await prisma.guardianNotificationLog.upsert({
+    where: { id: "demo_guard_log_2" },
+    create: {
+      id: "demo_guard_log_2",
+      rideBookingId: "demo_booking_active_pickup",
+      userId: passengerUser.id,
+      trustedContactId: "demo_tc_pax_2",
+      contactName: "Rajesh Mehta",
+      eventType: "GUARDIAN_TRIP_STARTED",
+      deliveryStatus: "MANUAL_SHARE_ONLY",
+      channelUsed: "SHARE_LINK",
+      detailMessage: "Demo log: unlinked contact requires manual share link from passenger.",
+      dedupeKey: "demo-guard-log-pickup-started",
+    },
+    update: {
+      deliveryStatus: "MANUAL_SHARE_ONLY",
+      detailMessage: "Demo log: unlinked contact requires manual share link from passenger.",
+    },
+  });
+
+  const demoShareTokenHash = crypto
+    .createHash("sha256")
+    .update("aeropool-demo-guardian-share-token-pickup-1")
+    .digest("hex");
+
+  await prisma.tripShareLink.upsert({
+    where: { id: "demo_share_link_guardian" },
+    create: {
+      id: "demo_share_link_guardian",
+      rideBookingId: "demo_booking_active_pickup",
+      createdByUserId: passengerUser.id,
+      passengerProfileId: mainPassenger.id,
+      shareOwnAreaOnly: true,
+      tokenHash: demoShareTokenHash,
+      recipientLabel: "Ananya Sharma (Demo Guardian)",
+      expiresAt: new Date(now.getTime() + 3 * HOUR_MS),
+      revokedAt: null,
+    },
+    update: {
+      passengerProfileId: mainPassenger.id,
+      shareOwnAreaOnly: true,
+      tokenHash: demoShareTokenHash,
+      recipientLabel: "Ananya Sharma (Demo Guardian)",
+      expiresAt: new Date(now.getTime() + 3 * HOUR_MS),
+      revokedAt: null,
+    },
+  });
+
+  // 12f. Driver (driver@example.com): 1 encrypted TrustedContact + 1 SafetyBlock.
+  await prisma.trustedContact.upsert({
+    where: { id: "demo_tc_drv_1" },
+    create: {
+      id: "demo_tc_drv_1",
+      userId: driverUser.id,
+      name: "Meera Patil",
+      relationship: "Spouse",
+      phoneEncrypted: encryptSensitiveText("+919820335512"),
+      phoneMasked: maskPhoneNumber("+919820335512"),
+      emailEncrypted: null,
+      emailMasked: null,
+      linkedUserId: null,
+      consentGrantedAt: now,
+      notifyOnBoarding: false,
+      notifyOnStart: true,
+      notifyOnDelay: true,
+      notifyOnSafetyAlert: true,
+      notifyOnDropoff: true,
+    },
+    update: {
+      name: "Meera Patil",
+      relationship: "Spouse",
+      phoneEncrypted: encryptSensitiveText("+919820335512"),
+      phoneMasked: maskPhoneNumber("+919820335512"),
+    },
+  });
+
+  await prisma.safetyBlock.upsert({
+    where: {
+      blockerUserId_blockedUserId: {
+        blockerUserId: driverUser.id,
+        blockedUserId: blockedRiderUser.id,
+      },
+    },
+    create: {
+      id: "demo_block_drv_1",
+      blockerUserId: driverUser.id,
+      blockedUserId: blockedRiderUser.id,
+      scope: "CO_PASSENGER",
+      note: "Demo driver block: avoid assigning this passenger.",
+    },
+    update: {
+      scope: "CO_PASSENGER",
+      note: "Demo driver block: avoid assigning this passenger.",
+    },
+  });
+
+  // 12g. Admin (admin@example.com): 2 AeroShield incidents + 1 SafetyRestrictionAppeal.
+  await prisma.safetySosAlert.upsert({
+    where: { id: "demo_as_incident_safe_exit" },
+    create: {
+      id: "demo_as_incident_safe_exit",
+      rideBookingId: "demo_booking_active_pickup",
+      reporterUserId: passengerUser.id,
+      reporterRole: "PASSENGER",
+      incidentType: "SAFE_EXIT_REQUEST",
+      severity: "CRITICAL",
+      subjectType: "RIDE",
+      subjectUserId: null,
+      ownerAdminId: adminUser.id,
+      isConfidential: true,
+      safetyRefundStatus: "PENDING_REVIEW",
+      safetyRefundNotes: "Demo review: passenger requested fee-waived exit near staffed transit hub.",
+      latitude: 19.1157,
+      longitude: 72.8569,
+      notes: "Demo Safe Exit request near Western Express Highway Metro Station.",
+      trustedContactShared: true,
+      emergencyServicesAutoContacted: false,
+      status: "OPEN",
+      escalationHistoryJson: [
+        {
+          at: new Date(now.getTime() - 6 * MIN_MS).toISOString(),
+          actorId: passengerUser.id,
+          actorRole: "PASSENGER",
+          note: "Safe Exit requested near WEH Metro Station (demo).",
+          status: "OPEN",
+          severity: "CRITICAL",
+        },
+      ] as Prisma.InputJsonValue,
+    },
+    update: {
+      status: "OPEN",
+      severity: "CRITICAL",
+      safetyRefundStatus: "PENDING_REVIEW",
+      ownerAdminId: adminUser.id,
+      emergencyServicesAutoContacted: false,
+    },
+  });
+
+  await prisma.safetySosAlert.upsert({
+    where: { id: "demo_as_incident_harassment" },
+    create: {
+      id: "demo_as_incident_harassment",
+      rideBookingId: "demo_booking_completed_1",
+      reporterUserId: copax1User.id,
+      reporterRole: "PASSENGER",
+      incidentType: "HARASSMENT_CO_PASSENGER",
+      severity: "HIGH",
+      subjectType: "CO_PASSENGER",
+      subjectUserId: blockedRiderUser.id,
+      ownerAdminId: adminUser.id,
+      isConfidential: true,
+      safetyRefundStatus: null,
+      latitude: 19.1197,
+      longitude: 72.8464,
+      notes: "Demo confidential report: co-passenger ignored personal boundary guidelines.",
+      trustedContactShared: false,
+      emergencyServicesAutoContacted: false,
+      status: "INVESTIGATING",
+      acknowledgedAt: new Date(now.getTime() - 2 * HOUR_MS),
+      escalationHistoryJson: [
+        {
+          at: new Date(now.getTime() - 3 * HOUR_MS).toISOString(),
+          actorId: copax1User.id,
+          actorRole: "PASSENGER",
+          note: "Confidential incident logged (HARASSMENT_CO_PASSENGER).",
+          status: "OPEN",
+          severity: "HIGH",
+        },
+        {
+          at: new Date(now.getTime() - 2 * HOUR_MS).toISOString(),
+          actorId: adminUser.id,
+          actorRole: "ADMIN",
+          note: "Assigned to safety operations for human review.",
+          status: "INVESTIGATING",
+          severity: "HIGH",
+        },
+      ] as Prisma.InputJsonValue,
+    },
+    update: {
+      status: "INVESTIGATING",
+      severity: "HIGH",
+      isConfidential: true,
+      subjectType: "CO_PASSENGER",
+      subjectUserId: blockedRiderUser.id,
+      ownerAdminId: adminUser.id,
+      emergencyServicesAutoContacted: false,
+    },
+  });
+
+  await prisma.safetyRestrictionAppeal.upsert({
+    where: { id: "demo_as_appeal_1" },
+    create: {
+      id: "demo_as_appeal_1",
+      userId: suspendedAppealUser.id,
+      status: "OPEN",
+      reason: "Demo appeal: requesting human review of temporary account restriction after misunderstanding at pickup bay.",
+      resolutionNotes: null,
+      reviewedById: null,
+      reviewedAt: null,
+    },
+    update: {
+      status: "OPEN",
+      reason: "Demo appeal: requesting human review of temporary account restriction after misunderstanding at pickup bay.",
+      resolutionNotes: null,
+      reviewedById: null,
+      reviewedAt: null,
+    },
+  });
+
   console.log("[demo-seed] Demo data seeded successfully (idempotent).");
   console.log("  Passenger (passenger@example.com): 1 AWAITING_PAYMENT Current Booking (₹580.00 ready to pay), 1 active PICKUP Live Ride paired with driver@example.com (OTP 4821), 1 UNMATCHED matchable trip (AI 665), 1 COMPLETED booking");
   console.log("  Driver (driver@example.com): ON_TRIP on active PICKUP Live Ride with passenger@example.com (OTPs 4821 / 7394; payout ₹918.40), 2 COMPLETED bookings (1 SETTLED, 1 DEFERRED)");
   console.log("  Admin (admin@example.com): 3 PricingRuleConfigs, mock CAPTURED payments, 2 settlements, 1 OPEN dispute, 1 OPEN SOS alert, 1 safety complaint, audit logs");
+  console.log(
+    `  AeroShield: ${pendingWomanUser.email} (PENDING_REVIEW woman eligibility), 1 PENDING adult companion (demo_companion_pending), 2 passenger & 1 driver trusted contacts, blocks, women-only/No-Solo-Leg trip pair, 1 route anomaly, 2 check-ins (1 overdue), 2 guardian logs, 1 passenger-scoped share link, 2 incidents & 1 appeal`,
+  );
 }
 
 main()

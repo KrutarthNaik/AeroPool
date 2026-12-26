@@ -529,6 +529,15 @@ export function loadEnv(source: Record<string, string | undefined> = process.env
 
   const corsOrigins = parseAndValidateCorsOrigins(parsed.CORS_ORIGIN, parsed.NODE_ENV);
 
+  if (parsed.NODE_ENV === "production") {
+    const encryptionKey = parsed.AEROSHIELD_ENCRYPTION_KEY?.trim() ?? "";
+    if (!encryptionKey || isPlaceholderSecret(encryptionKey) || encryptionKey.length < 32) {
+      throw new Error(
+        "Invalid configuration: AEROSHIELD_ENCRYPTION_KEY (minimum 32 characters) is required when NODE_ENV=production.",
+      );
+    }
+  }
+
   const provisionedAdminEmails = (parsed.PROVISIONED_ADMIN_EMAILS ?? "")
     .split(",")
     .map((entry) => entry.trim().toLowerCase())

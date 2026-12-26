@@ -100,7 +100,15 @@ export function errorHandler(
     return;
   }
 
-  console.error("Unhandled API error:", err);
+  const sanitizedError =
+    err instanceof Error
+      ? {
+          name: err.name,
+          message: err.message,
+          ...(process.env.NODE_ENV !== "production" ? { stack: err.stack } : {}),
+        }
+      : { name: "NonError", message: "Unexpected non-Error thrown." };
+  console.error("Unhandled API error:", sanitizedError);
 
   res.status(500).json({
     success: false,

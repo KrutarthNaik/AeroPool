@@ -15,6 +15,7 @@ import {
 } from "@aeropool/shared";
 import type { Request } from "express";
 import { Server as SocketIOServer } from "socket.io";
+import { isDevelopmentTestAccountEmail } from "../shared/middleware/auth.middleware.js";
 import type { AuthRepository } from "../modules/auth/auth.repository.js";
 import type { AuthIdentityResolver } from "../modules/auth/supabase-verifier.js";
 
@@ -108,9 +109,23 @@ export class RealtimeHub {
             next(new Error("UNAUTHORIZED"));
             return;
           }
+          if (
+            process.env.NODE_ENV === "production" &&
+            isDevelopmentTestAccountEmail(identity.email)
+          ) {
+            next(new Error("DEV_TEST_ACCOUNT_FORBIDDEN"));
+            return;
+          }
           const user = await deps.authRepository.findUserBySupabaseUserId(identity.supabaseUserId);
           if (!user || !user.isActive) {
             next(new Error("UNAUTHORIZED"));
+            return;
+          }
+          if (
+            process.env.NODE_ENV === "production" &&
+            isDevelopmentTestAccountEmail(user.email)
+          ) {
+            next(new Error("DEV_TEST_ACCOUNT_FORBIDDEN"));
             return;
           }
           socket.data.user = user;

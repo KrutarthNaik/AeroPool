@@ -17,5 +17,9 @@ export const webEnv = {
   geoapifyMapsApiKey: (process.env.NEXT_PUBLIC_GEOAPIFY_MAPS_API_KEY ?? "").trim(),
   oneSignalAppId: (process.env.NEXT_PUBLIC_ONESIGNAL_APP_ID ?? "").trim(),
   oneSignalSafariWebId: (process.env.NEXT_PUBLIC_ONESIGNAL_SAFARI_WEB_ID ?? "").trim(),
-  appMode: (process.env.NEXT_PUBLIC_APP_MODE === "mock" ? "mock" : "live") as "mock" | "live",
+  appMode: (
+    process.env.NODE_ENV !== "production" && process.env.NEXT_PUBLIC_APP_MODE === "mock"
+      ? "mock"
+      : "live"
+  ) as "mock" | "live",
 } as const;

@@ -37,6 +37,8 @@
    - `DATABASE_URL`, `DIRECT_URL`
    - `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`, `SUPABASE_SECRET_KEY` (`sb_secret_...` server-side only; never expose to the browser)
    - `ADMIN_PROVISIONING_SECRET` (minimum 16 chars), `PROVISIONED_ADMIN_EMAILS` / `PROVISIONED_ADMIN_PHONES`
+   - `AEROSHIELD_ENCRYPTION_KEY` (**required in production**, minimum 32 chars, used for AES-256-GCM encryption of trusted contacts and companion names)
+   - AeroShield escalation defaults (`AEROSHIELD_HUMAN_RESPONDER_AVAILABLE=false`, `AEROSHIELD_SOS_ESCALATION_REMINDER_SECONDS=120`, `AEROSHIELD_SOS_ESCALATION_CRITICAL_SECONDS=300`)
    - Provider keys when switching modes from `mock` → `sandbox`/`live`
 3. Render automatically injects `PORT`; the API binds `0.0.0.0:$PORT` and trusts 1 proxy hop (`trust proxy: 1`) so client IP rate limiting works accurately.
 4. Health check path: `/api/v1/health`.
@@ -108,10 +110,10 @@
 
 | Area | Status | Notes |
 | --- | --- | --- |
-| Auth, RBAC, Admin Provisioning, Socket.IO Live Auth | **Verified in code/tests** | Supabase Auth (`getUser()` + PKCE SSR cookies); configure prod redirect URLs, Google OAuth & SMTP |
+| Auth, RBAC, Admin Provisioning, Socket.IO Live Auth | **Verified in code/tests** | Supabase Auth (`getUser()` + PKCE SSR cookies); dev test emails blocked in prod on HTTP & Socket.IO; configure prod redirect URLs, Google OAuth & SMTP |
 | Matching, Detour, Capacity, Fare Splitting, OTP | **Verified in code/tests** | Integer-paise math & transactional concurrency tested |
-| Payment Signatures, Webhooks, Refunds, Admin Ops | **Verified in code/tests** | Requires Razorpay live KYC & Route approval |
-| Live Tracking, Safety, Share Links, PWA | **Verified in code/tests** | Requires browser HTTPS; foreground GPS limit disclosed |
-| Maps & Flight Integrations | **Verified in code/tests** | Currently `mock` in local env; requires live keys/quotas |
+| Post-Ride UPI/Cash Payments, Commission Ledger, Webhooks & Refunds | **Verified in code/tests** | Rate-limited signed webhooks + dual-confirmed cash; requires Razorpay live KYC & Route approval |
+| Live Tracking, AeroShield 2.0, Share Links, PWA | **Verified in code/tests** | Requires `AEROSHIELD_ENCRYPTION_KEY` (32+ chars) in prod & browser HTTPS; foreground GPS & non-24/7 staffing honestly disclosed |
+| Maps & Flight Integrations | **Verified in code/tests** | Geoapify + Aviationstack live locally with free-tier quotas (100 req/month flights); `render.yaml` defaults to `mock` until prod keys/quotas are set |
 | Commercial Fleet & Airport Pickup Permissions | **External dependency** | Partner taxi contracts & Mumbai Airport (`BOM`) pickup approvals required |
 | Emergency Services Dispatch | **External dependency** | Manual `tel:` dial links only (`112`/`100`/`1091`/`108`); no automated PSAP integration |

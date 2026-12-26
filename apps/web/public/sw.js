@@ -1,13 +1,14 @@
 // AeroPool Safe Service Worker
 // Caches ONLY non-sensitive static shell assets and /offline fallback.
 // NEVER caches /api/*, authenticated routes (/passenger, /driver, /admin),
-// /track/* live share pages, Clerk auth, or Razorpay checkout traffic.
+// /track/* live share pages, Supabase auth, or Razorpay checkout traffic.
 
-const CACHE_NAME = "aeropool-shell-v1";
+const CACHE_NAME = "aeropool-shell-v2";
 const STATIC_ASSETS = ["/offline", "/icons/icon.svg", "/icons/icon-192.png", "/icons/icon-512.png"];
 
 const BYPASS_PREFIXES = [
   "/api/",
+  "/auth/",
   "/push/onesignal/",
   "/passenger",
   "/driver",
@@ -15,6 +16,9 @@ const BYPASS_PREFIXES = [
   "/track/",
   "/sign-in",
   "/sign-up",
+  "/forgot-password",
+  "/reset-password",
+  "/unauthorized",
   "/register",
 ];
 

@@ -10,6 +10,7 @@ import {
 import { Router, type Request } from "express";
 import { AppError } from "../../shared/errors/app-error.js";
 import { createAuthMiddleware } from "../../shared/middleware/auth.middleware.js";
+import { createRateLimiter } from "../../shared/middleware/rate-limiter.js";
 import { parseBody } from "../../shared/utils/validate.js";
 import type { AuthRepository } from "../auth/auth.repository.js";
 import type { AuthIdentityResolver } from "../auth/supabase-verifier.js";
@@ -28,6 +29,12 @@ export function createPaymentsRouter(
 ): Router {
   const router = Router();
   const { requireAuth, requireRole } = createAuthMiddleware(authRepository, resolver);
+  const webhookLimiter = createRateLimiter({
+    windowMs: 60_000,
+    maxAttempts: 120,
+    keyPrefix: "razorpay-webhook",
+    maxBuckets: 5000,
+  });
 
   async function requirePassengerProfileId(userId: string): Promise<string> {
     const profileId = await tripsRepository.getPassengerProfileIdByUserId(userId);
@@ -38,7 +45,7 @@ export function createPaymentsRouter(
   }
 
   // Public signed webhook endpoint (verified via rawBody HMAC-SHA256 + replay window + eventId idempotency)
-  router.post("/webhooks/razorpay", async (req, res, next) => {
+  router.post("/webhooks/razorpay", webhookLimiter, async (req, res, next) => {
     try {
       const rawReq = req as RawBodyRequest;
       const rawBody =

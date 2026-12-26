@@ -78,5 +78,14 @@ services:
         sync: false
       - key: GPS_STALE_THRESHOLD_SECONDS
         value: "45"
+      # Required in production: minimum 32-character secret for AES-256-GCM encryption of AeroShield records.
+      - key: AEROSHIELD_ENCRYPTION_KEY
+        sync: false
+      - key: AEROSHIELD_HUMAN_RESPONDER_AVAILABLE
+        value: "false"
+      - key: AEROSHIELD_SOS_ESCALATION_REMINDER_SECONDS
+        value: "120"
+      - key: AEROSHIELD_SOS_ESCALATION_CRITICAL_SECONDS
+        value: "300"
       - key: PLATFORM_COMMISSION_BPS
         value: "1500"

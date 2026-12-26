@@ -9,6 +9,7 @@ import type { ApiHealthResponse } from "@aeropool/shared";
 import type { Request, Response } from "express";
 import { createApp } from "../app.js";
 import { loadEnv, loadMonorepoEnv } from "../config/env.js";
+import { isDevelopmentTestAccountEmail } from "../shared/middleware/auth.middleware.js";
 import { errorHandler } from "../shared/middleware/error-handler.js";
 import { createRateLimiter } from "../shared/middleware/rate-limiter.js";
 
@@ -430,6 +431,7 @@ describe("@aeropool/api configuration and health endpoint", () => {
       DATABASE_URL: "postgresql://user:pass@db.example.com:5432/aeropool?sslmode=require",
       SUPABASE_URL: "https://demo.supabase.co",
       SUPABASE_SECRET_KEY: "sb_secret_live_valid",
+      AEROSHIELD_ENCRYPTION_KEY: "prod-test-aeroshield-key-32-chars-min!!",
     };
 
     // Development and test fall back to localhost defaults when omitted or blank
@@ -532,6 +534,77 @@ describe("@aeropool/api configuration and health endpoint", () => {
       assert.equal(renderTarget.EXTRA_KEY, undefined);
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it("enforces AEROSHIELD_ENCRYPTION_KEY in production, blocks dev test emails, and sanitizes error logs", () => {
+    const prodBase = {
+      NODE_ENV: "production",
+      DATABASE_URL: "postgresql://user:pass@db.example.com:5432/aeropool?sslmode=require",
+      SUPABASE_URL: "https://demo.supabase.co",
+      SUPABASE_SECRET_KEY: "sb_secret_live_valid",
+      CORS_ORIGIN: "https://aeropool.vercel.app",
+    };
+
+    for (const badKey of [undefined, "", "REPLACE_WITH_KEY_32_CHARS_MINIMUM_VALUE", "too-short"]) {
+      assert.throws(
+        () => loadEnv({ ...prodBase, AEROSHIELD_ENCRYPTION_KEY: badKey }),
+        /AEROSHIELD_ENCRYPTION_KEY/,
+      );
+    }
+
+    const ok = loadEnv({
+      ...prodBase,
+      AEROSHIELD_ENCRYPTION_KEY: "a".repeat(32),
+    });
+    assert.equal(ok.AEROSHIELD_ENCRYPTION_KEY, "a".repeat(32));
+
+    // Dev test account filter blocks example/local domains and allows real addresses
+    assert.equal(isDevelopmentTestAccountEmail("admin@example.com"), true);
+    assert.equal(isDevelopmentTestAccountEmail("Passenger+clerk_test@Example.COM"), true);
+    assert.equal(isDevelopmentTestAccountEmail("ops@aeropool.local"), true);
+    assert.equal(isDevelopmentTestAccountEmail("rider@gmail.com"), false);
+    assert.equal(isDevelopmentTestAccountEmail(null), false);
+
+    // Unhandled error handler does not log raw headers/secret properties in production
+    const prevNodeEnv = process.env.NODE_ENV;
+    const prevConsoleError = console.error;
+    const logged: unknown[] = [];
+    try {
+      process.env.NODE_ENV = "production";
+      console.error = (...args: unknown[]) => {
+        logged.push(...args);
+      };
+      const secretErr = Object.assign(new Error("Upstream failure"), {
+        config: { headers: { Authorization: "Bearer secret_leak_123" } },
+      });
+      let status = 0;
+      let payload: unknown = null;
+      const res = {
+        status(code: number) {
+          status = code;
+          return this;
+        },
+        json(body: unknown) {
+          payload = body;
+          return this;
+        },
+      } as unknown as Response;
+      errorHandler(secretErr, {} as Request, res, () => undefined);
+      assert.equal(status, 500);
+      assert.deepEqual(payload, {
+        success: false,
+        error: {
+          code: "INTERNAL_ERROR",
+          message: "An unexpected server error occurred.",
+        },
+      });
+      const serialized = JSON.stringify(logged);
+      assert.ok(!serialized.includes("secret_leak_123"));
+      assert.ok(!serialized.includes("Authorization"));
+    } finally {
+      process.env.NODE_ENV = prevNodeEnv;
+      console.error = prevConsoleError;
     }
   });
 });

@@ -36,6 +36,9 @@ export const UpdateDriverVehicleSchema = z
       .optional(),
     vehicleCategory: z.enum(VEHICLE_CATEGORIES),
     vehicleMakeModel: z.string().trim().min(2).max(80),
+    vehicleColor: z
+      .union([z.literal("").transform(() => undefined), z.string().trim().min(2).max(40)])
+      .optional(),
     seatCapacity: z.coerce.number().int().min(1).max(6),
     luggageCapacity: z.coerce.number().int().min(1).max(9),
   })
@@ -180,6 +183,7 @@ export interface DriverDispatchConsoleDto {
   preferredTerminal: "T1" | "T2";
   partnerOperatorName: string | null;
   vehicleCategory: VehicleCategory;
+  vehicleColor?: string | null;
   seatCapacity: number;
   luggageCapacity: number;
   compliant: boolean;

@@ -68,6 +68,8 @@ const EnvSchema = z.object({
   AEROSHIELD_PROLONGED_STOP_SECONDS: z.coerce.number().int().min(120).max(3600).default(480),
   AEROSHIELD_DELAY_THRESHOLD_MINUTES: z.coerce.number().int().min(5).max(180).default(20),
   AEROSHIELD_ANOMALY_COOLDOWN_SECONDS: z.coerce.number().int().min(30).max(3600).default(300),
+  AEROSHIELD_SOS_ESCALATION_REMINDER_SECONDS: z.coerce.number().int().min(10).max(3600).default(120),
+  AEROSHIELD_SOS_ESCALATION_CRITICAL_SECONDS: z.coerce.number().int().min(30).max(7200).default(300),
 
   // Geoapify (server-side API key; never expose via NEXT_PUBLIC_*)
   GEOAPIFY_API_KEY: z.string().optional(),

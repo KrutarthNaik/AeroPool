@@ -76,6 +76,7 @@ export function DriverConsolePanel({
     initialConsole.vehicleCategory,
   );
   const [vehicleMakeModel, setVehicleMakeModel] = useState(initialVehicleMakeModel);
+  const [vehicleColor, setVehicleColor] = useState(initialConsole.vehicleColor ?? "");
   const [seatCapacity, setSeatCapacity] = useState(String(initialConsole.seatCapacity));
   const [luggageCapacity, setLuggageCapacity] = useState(String(initialConsole.luggageCapacity));
   const [terminal, setTerminal] = useState<"T1" | "T2">(initialConsole.preferredTerminal);
@@ -109,6 +110,7 @@ export function DriverConsolePanel({
           partnerOperatorName: partnerOperatorName || undefined,
           vehicleCategory,
           vehicleMakeModel,
+          vehicleColor: vehicleColor.trim() || undefined,
           seatCapacity: Number(seatCapacity),
           luggageCapacity: Number(luggageCapacity),
         }),
@@ -765,6 +767,14 @@ export function DriverConsolePanel({
                 value={vehicleMakeModel}
                 onChange={(e) => setVehicleMakeModel(e.target.value)}
                 required
+              />
+            </div>
+            <div className="space-y-1">
+              <label className="font-medium text-slate-700">Vehicle Colour</label>
+              <Input
+                value={vehicleColor}
+                onChange={(e) => setVehicleColor(e.target.value)}
+                placeholder="e.g. Pearl White"
               />
             </div>
             <div className="space-y-1">

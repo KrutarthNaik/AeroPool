@@ -88,13 +88,60 @@ export const SAFETY_INCIDENT_TYPES = [
   "SAFE_EXIT_REQUEST",
   "DISCREET_ASSISTANCE",
   "EMERGENCY_SOS",
+  "SILENT_SOS",
   "DRIVER_SUBSTITUTION_REPORT",
+  "VEHICLE_CHANGE_ALERT",
   "POST_RIDE_CONCERN",
 ] as const;
 export type SafetyIncidentType = (typeof SAFETY_INCIDENT_TYPES)[number];
 
-export const SAFETY_CHECKIN_RESPONSES = ["SAFE", "NEED_ASSISTANCE", "EMERGENCY"] as const;
+export const SAFETY_CHECKIN_RESPONSES = [
+  "SAFE",
+  "UNCOMFORTABLE",
+  "NEED_ASSISTANCE",
+  "EMERGENCY",
+] as const;
 export type SafetyCheckInResponse = (typeof SAFETY_CHECKIN_RESPONSES)[number];
+
+export const EMERGENCY_LOCATION_SOURCES = ["PASSENGER", "CAB"] as const;
+export type EmergencyLocationSource = (typeof EMERGENCY_LOCATION_SOURCES)[number];
+
+export const SOS_DELIVERY_STATES = [
+  "NOT_DELIVERED",
+  "RECEIVED_BY_SERVER",
+  "ACKNOWLEDGED_BY_RESPONDER",
+  "ASSISTANCE_COORDINATING",
+  "RESOLVED",
+] as const;
+export type SosDeliveryState = (typeof SOS_DELIVERY_STATES)[number];
+
+export const SOS_DELIVERY_STATE_LABELS: Readonly<Record<SosDeliveryState, string>> = {
+  NOT_DELIVERED: "SOS Not Delivered (Offline — Retrying)",
+  RECEIVED_BY_SERVER: "SOS Received by Server — Awaiting Human Responder",
+  ACKNOWLEDGED_BY_RESPONDER: "SOS Acknowledged by Human Responder",
+  ASSISTANCE_COORDINATING: "Assistance Being Coordinated",
+  RESOLVED: "Incident Resolved",
+};
+
+export function getSosDeliveryStateLabel(state: SosDeliveryState): string {
+  return SOS_DELIVERY_STATE_LABELS[state] ?? state;
+}
+
+export const ADMIN_EMERGENCY_ACTIONS = [
+  "ACKNOWLEDGE",
+  "ASSIGN_RESPONDER",
+  "MARK_CONTACTED_PASSENGER",
+  "MARK_CONTACTED_DRIVER",
+  "NOTIFY_TRUSTED_CONTACTS",
+  "COORDINATE_EMERGENCY_ASSISTANCE",
+  "ESCALATE",
+  "ADD_INVESTIGATION_NOTE",
+  "RESOLVE",
+] as const;
+export type AdminEmergencyAction = (typeof ADMIN_EMERGENCY_ACTIONS)[number];
+
+export const SAFE_EXIT_NON_GUARANTEE_DISCLAIMER =
+  "Suggested locations are informational public landmarks only. AeroPool cannot guarantee safety at any stopping location; exit only when safe to do so or call 112 directly.";
 
 export const SAFETY_BLOCK_SCOPES = ["CO_PASSENGER", "DRIVER", "ANY"] as const;
 export type SafetyBlockScope = (typeof SAFETY_BLOCK_SCOPES)[number];
@@ -659,6 +706,76 @@ export const ActivateGuardianShareSchema = z
     trustedContactIds: z.array(z.string().trim().min(1)).max(5).optional(),
     expiresInMinutes: z.coerce.number().int().min(15).max(360).default(180),
     shareOwnAreaOnly: z.boolean().default(true),
+    continueOnEmergencyExit: z.boolean().default(false),
+  })
+  .strict();
+
+export const TriggerAeroShieldSosSchema = z
+  .object({
+    rideBookingId: z.string().trim().min(1).optional(),
+    mode: z.enum(["EMERGENCY_SOS", "SILENT_SOS"]).default("EMERGENCY_SOS"),
+    clientIncidentId: z.string().trim().min(6).max(80).optional(),
+    notes: z.string().trim().max(600).optional(),
+    latitude: z.number().finite().min(-90).max(90).optional(),
+    longitude: z.number().finite().min(-180).max(180).optional(),
+    accuracyMeters: z.number().finite().min(0).max(50000).optional(),
+    heading: z.number().finite().min(0).max(360).optional(),
+    speedKmh: z.number().finite().min(0).max(300).optional(),
+    gpsUnavailableReason: z.string().trim().max(160).optional(),
+    notifyTrustedContacts: z.boolean().default(true),
+    safeExitRequested: z.boolean().default(false),
+    alternativeRideRequested: z.boolean().default(false),
+    passengerExitedVehicle: z.boolean().default(false),
+    postExitLocationConsent: z.boolean().default(false),
+  })
+  .strict();
+
+export const EmergencyLocationUpdateSchema = z
+  .object({
+    latitude: z.number().finite().min(-90).max(90),
+    longitude: z.number().finite().min(-180).max(180),
+    accuracyMeters: z.number().finite().min(0).max(50000).optional(),
+    heading: z.number().finite().min(0).max(360).optional(),
+    speedKmh: z.number().finite().min(0).max(300).optional(),
+    consentGranted: z.literal(true, {
+      errorMap: () => ({ message: "Explicit consent is required to share emergency location." }),
+    }),
+    isPostExit: z.boolean().default(false),
+  })
+  .strict();
+
+export const EmergencyLocationConsentSchema = z
+  .object({
+    consentGranted: z.boolean(),
+    passengerExitedVehicle: z.boolean().optional(),
+  })
+  .strict();
+
+export const PostRideArrivalCheckInSchema = z
+  .object({
+    reachedSafely: z.boolean().default(true),
+    experiencedUncomfortableBehavior: z.boolean().default(false),
+    reportConcern: z.boolean().default(false),
+    concernNotes: z.string().trim().max(600).optional(),
+    blockDriver: z.boolean().default(false),
+    blockCoPassengerDropOffOrder: z.coerce.number().int().min(1).max(6).optional(),
+    notifyTrustedContacts: z.boolean().default(false),
+  })
+  .strict();
+
+export const AdminEmergencyActionSchema = z
+  .object({
+    action: z.enum(ADMIN_EMERGENCY_ACTIONS),
+    note: z.string().trim().max(500).optional(),
+    assignAdminId: z.string().trim().min(1).optional(),
+    severity: z.enum(SAFETY_INCIDENT_SEVERITIES).optional(),
+  })
+  .strict();
+
+export const AdminDismissAnomalySchema = z
+  .object({
+    resolution: z.enum(["LEGITIMATE_DETOUR", "RESOLVED"]),
+    note: z.string().trim().min(3).max(500),
   })
   .strict();
 
@@ -843,6 +960,7 @@ export interface RideManifestDto {
     displayName: string;
     vehicleCategory: VehicleCategory;
     vehicleMakeModel: string;
+    vehicleColor: string | null;
     vehiclePlateNumber: string;
     genderEligibilityStatus: GenderEligibilityStatus;
     codeOfConductAccepted: boolean;
@@ -944,6 +1062,16 @@ export interface AdminSafetyIncidentDto {
   ownerAdminId: string | null;
   trustedContactShared: boolean;
   emergencyServicesAutoContacted: boolean;
+  isSilent: boolean;
+  deliveryState: SosDeliveryState;
+  escalationLevel: number;
+  lastEscalatedAt: string | null;
+  correlationGroupId: string | null;
+  correlatedIncidentCount: number;
+  safeExitRequested: boolean;
+  alternativeRideRequested: boolean;
+  passengerExitedVehicle: boolean;
+  postExitLocationConsent: boolean;
   safetyRefundStatus: string | null;
   safetyRefundNotes: string | null;
   escalationHistory: EscalationEntryDto[];
@@ -952,6 +1080,139 @@ export interface AdminSafetyIncidentDto {
   createdAt: string;
   acknowledgedAt: string | null;
   resolvedAt: string | null;
+  coordinatingAt: string | null;
+}
+
+export interface EmergencyLocationPointDto {
+  id: string;
+  incidentId: string;
+  source: EmergencyLocationSource;
+  latitude: number;
+  longitude: number;
+  accuracyMeters: number | null;
+  heading: number | null;
+  speedKmh: number | null;
+  consentGranted: boolean;
+  isPostExit: boolean;
+  recordedAt: string;
+}
+
+export interface EmergencyTrackSnapshotDto {
+  source: EmergencyLocationSource;
+  latest: EmergencyLocationPointDto | null;
+  isStale: boolean;
+  ageSeconds: number | null;
+  history: EmergencyLocationPointDto[];
+}
+
+export interface EmergencyIncidentDossierDto {
+  capturedAt: string;
+  passenger: {
+    userId: string;
+    passengerProfileId: string | null;
+    fullName: string | null;
+    verifiedPhone: string | null;
+    verificationStatus: VerificationStatus;
+    bookingId: string | null;
+    individualDestination: string | null;
+    generalArea: string | null;
+  };
+  driver: {
+    userId: string;
+    driverProfileId: string;
+    fullName: string | null;
+    verifiedPhone: string | null;
+    verificationStatus: VerificationStatus;
+  } | null;
+  vehicle: {
+    registrationNumber: string;
+    makeModel: string;
+    color: string | null;
+    category: VehicleCategory;
+    verificationStatus: VerificationStatus;
+  } | null;
+  journey: {
+    rideBookingId: string;
+    status: RideBookingStatus;
+    pickupTerminal: "T1" | "T2";
+    pickupLocationLabel: string;
+    pickupCoordinates: RoutePoint;
+    approvedRoutePoints: RoutePoint[];
+    dropOffSequence: Array<{
+      dropOffOrder: number;
+      generalArea: string;
+      status: string;
+      boardedAt: string | null;
+      droppedOffAt: string | null;
+    }>;
+    authorizedManifest: Array<{
+      userId: string;
+      maskedFirstName: string;
+      verificationStatus: VerificationStatus;
+      seatCount: number;
+      companionsVerified: number;
+      dropOffOrder: number;
+    }>;
+    sosActivatedAt: string;
+    recentAnomalies: Array<{
+      id: string;
+      incidentType: SafetyIncidentType;
+      severity: SafetyIncidentSeverity;
+      summary: string;
+      createdAt: string;
+    }>;
+  } | null;
+}
+
+export interface PassengerEmergencyIncidentDto {
+  id: string;
+  rideBookingId: string | null;
+  clientIncidentId: string | null;
+  incidentType: SafetyIncidentType;
+  severity: SafetyIncidentSeverity;
+  status: SafetyIncidentStatus;
+  isSilent: boolean;
+  deliveryState: SosDeliveryState;
+  deliveryStateLabel: string;
+  escalationLevel: number;
+  safeExitRequested: boolean;
+  alternativeRideRequested: boolean;
+  passengerExitedVehicle: boolean;
+  postExitLocationConsent: boolean;
+  trustedContactShared: boolean;
+  emergencyServicesAutoContacted: false;
+  latitude: number | null;
+  longitude: number | null;
+  acknowledgedAt: string | null;
+  coordinatingAt: string | null;
+  resolvedAt: string | null;
+  createdAt: string;
+  responderAvailability: ResponderAvailabilityDto;
+  safeExitLandmarks: SafeExitLandmark[];
+  safeExitNonGuaranteeDisclaimer: string;
+  emergencyNote: string;
+  guardianNotifications?: GuardianNotificationDto[];
+}
+
+export interface AdminEmergencyIncidentDetailDto extends AdminSafetyIncidentDto {
+  dossier: EmergencyIncidentDossierDto | null;
+  passengerTrack: EmergencyTrackSnapshotDto;
+  cabTrack: EmergencyTrackSnapshotDto;
+  sosActivationLocation: {
+    latitude: number | null;
+    longitude: number | null;
+    recordedAt: string;
+  };
+  correlatedIncidentIds: string[];
+  correlatedPassengerCount: number;
+  multiPassengerReviewNote: string | null;
+  safetyPaymentDisputes: Array<{
+    id: string;
+    status: string;
+    paymentChannel: string;
+    reason: string;
+    createdAt: string;
+  }>;
 }
 
 export interface ResponderAvailabilityDto {
@@ -963,14 +1224,18 @@ export interface ResponderAvailabilityDto {
 export interface AdminSafetyControlCenterDto {
   success: true;
   responderAvailability: ResponderAvailabilityDto;
+  onlineRespondersCount: number;
   analytics: {
     openIncidents: number;
+    unacknowledgedSosCount: number;
+    multiPassengerSosRides: number;
     acknowledgedIncidents: number;
     investigatingIncidents: number;
     resolvedIncidents: number;
     criticalOpenCount: number;
     staleGpsActiveRides: number;
     overdueCheckIns: number;
+    safetyPaymentDisputesCount: number;
     avgAcknowledgeMinutes: number | null;
     avgResolveMinutes: number | null;
   };

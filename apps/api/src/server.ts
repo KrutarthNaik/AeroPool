@@ -28,10 +28,22 @@ httpServer.listen(env.API_PORT, env.API_HOST, () => {
   );
 });
 
+const aeroShieldSvc = app.locals.aeroShieldService as
+  | { runSosEscalationCheck: () => Promise<number> }
+  | undefined;
+const escalationTimer =
+  env.NODE_ENV !== "test" && aeroShieldSvc
+    ? setInterval(() => {
+        void aeroShieldSvc.runSosEscalationCheck().catch(() => undefined);
+      }, 60_000)
+    : null;
+escalationTimer?.unref();
+
 let shuttingDown = false;
 async function shutdown(signal: string): Promise<void> {
   if (shuttingDown) return;
   shuttingDown = true;
+  if (escalationTimer) clearInterval(escalationTimer);
   console.log(`[aeropool-api] Received ${signal}, shutting down gracefully...`);
   const finalize = async () => {
     try {

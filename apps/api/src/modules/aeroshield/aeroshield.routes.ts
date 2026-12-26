@@ -6,14 +6,19 @@ import {
   CreateSafetyBlockSchema,
   CreateTripCompanionSchema,
   CreateTrustedContactSchema,
+  EmergencyLocationConsentSchema,
+  EmergencyLocationUpdateSchema,
+  PostRideArrivalCheckInSchema,
   RequestGenderEligibilitySchema,
   SafetyCenterActionSchema,
   SafetyCheckInRespondSchema,
+  TriggerAeroShieldSosSchema,
   UpdateTrustedContactSchema,
 } from "@aeropool/shared";
 import { Router } from "express";
 import { AppError } from "../../shared/errors/app-error.js";
 import { createAuthMiddleware } from "../../shared/middleware/auth.middleware.js";
+import { createRateLimiter } from "../../shared/middleware/rate-limiter.js";
 import { parseBody } from "../../shared/utils/validate.js";
 import type { AuthRepository } from "../auth/auth.repository.js";
 import type { AuthIdentityResolver } from "../auth/supabase-verifier.js";
@@ -52,6 +57,69 @@ export function createAeroShieldRouter(
 
   // All other AeroShield routes require an active authenticated account.
   router.use(requireAuth);
+
+  // Generous emergency rate limit (prevents runaway loops while never blocking genuine SOS retries)
+  const sosLimiter = createRateLimiter({
+    windowMs: 60_000,
+    maxAttempts: 30,
+    keyPrefix: "aeroshield-sos",
+  });
+
+  // AeroShield 2.0: Advanced Emergency SOS & Silent SOS (never delayed for GPS or unpaid fares)
+  router.post("/sos", sosLimiter, async (req, res, next) => {
+    try {
+      const data = parseBody(TriggerAeroShieldSosSchema, req.body ?? {});
+      const incident = await aeroShieldService.triggerAdvancedSos(req.aeroAuth!.user, data);
+      res.status(201).json({ success: true, incident });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.get("/incidents/my", async (req, res, next) => {
+    try {
+      const incidents = await aeroShieldService.listOwnEmergencyIncidents(req.aeroAuth!.user);
+      res.status(200).json({ success: true, incidents });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.post("/incidents/:incidentId/location", async (req, res, next) => {
+    try {
+      const incidentId = req.params.incidentId;
+      if (typeof incidentId !== "string" || !incidentId) {
+        throw new AppError("Incident ID is required.", 400, "VALIDATION_ERROR");
+      }
+      const data = parseBody(EmergencyLocationUpdateSchema, req.body);
+      const point = await aeroShieldService.recordPassengerEmergencyLocation(
+        req.aeroAuth!.user,
+        incidentId,
+        data,
+      );
+      res.status(201).json({ success: true, point });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.post("/incidents/:incidentId/location-consent", async (req, res, next) => {
+    try {
+      const incidentId = req.params.incidentId;
+      if (typeof incidentId !== "string" || !incidentId) {
+        throw new AppError("Incident ID is required.", 400, "VALIDATION_ERROR");
+      }
+      const data = parseBody(EmergencyLocationConsentSchema, req.body);
+      const incident = await aeroShieldService.updateEmergencyLocationConsent(
+        req.aeroAuth!.user,
+        incidentId,
+        data,
+      );
+      res.status(200).json({ success: true, incident });
+    } catch (error) {
+      next(error);
+    }
+  });
 
   router.get("/profile", async (req, res, next) => {
     try {
@@ -253,7 +321,14 @@ export function createAeroShieldRouter(
       if (typeof bookingId !== "string" || !bookingId) {
         throw new AppError("Booking ID is required.", 400, "VALIDATION_ERROR");
       }
-      const result = await aeroShieldService.confirmSafeArrival(req.aeroAuth!.user, bookingId);
+      const data = req.body && Object.keys(req.body).length > 0
+        ? parseBody(PostRideArrivalCheckInSchema, req.body)
+        : undefined;
+      const result = await aeroShieldService.confirmSafeArrival(
+        req.aeroAuth!.user,
+        bookingId,
+        data,
+      );
       res.status(200).json({ success: true, ...result });
     } catch (error) {
       next(error);

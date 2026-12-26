@@ -4,9 +4,13 @@ import {
   AEROSHIELD_CODE_OF_CONDUCT_VERSION,
   maskFirstName,
   maskPhoneNumber,
+  type AdminEmergencyAction,
   type AdminSafetyIncidentDto,
   type AppealStatus,
   type CompanionVerificationStatus,
+  type EmergencyIncidentDossierDto,
+  type EmergencyLocationPointDto,
+  type EmergencyLocationSource,
   type EscalationEntryDto,
   type GenderEligibilityStatus,
   type GuardianDeliveryStatus,
@@ -24,6 +28,7 @@ import {
   type SafetyIncidentStatus,
   type SafetyIncidentType,
   type SafetyRestrictionAppealDto,
+  type SosDeliveryState,
   type TripCompanionDto,
   type TrustedContactDto,
   type VehicleCategory,
@@ -73,9 +78,12 @@ export interface BookingManifestContext {
     driverProfileId: string;
     userId: string;
     fullName: string | null;
+    phone: string | null;
     verified: boolean;
+    verificationStatus: VerificationStatus;
     vehicleCategory: VehicleCategory;
     vehicleMakeModel: string;
+    vehicleColor: string | null;
     vehiclePlateNumber: string;
     genderEligibilityStatus: GenderEligibilityStatus;
     codeOfConductAccepted: boolean;
@@ -86,12 +94,14 @@ export interface BookingManifestContext {
     passengerProfileId: string;
     userId: string;
     fullName: string | null;
+    phone: string | null;
     verificationStatus: VerificationStatus;
     completedJourneyCount: number;
     seatCount: number;
     companionsVerified: number;
     dropOffOrder: number;
     generalArea: string;
+    destinationAddress: string | null;
     latitude: number;
     longitude: number;
     status: string;
@@ -115,7 +125,30 @@ export interface CreateSafetyIncidentInput {
   notes: string;
   trustedContactShared: boolean;
   isConfidential: boolean;
+  isSilent?: boolean;
+  deliveryState?: SosDeliveryState;
+  clientIncidentId?: string | null;
+  incidentDossier?: EmergencyIncidentDossierDto | null;
+  correlationGroupId?: string | null;
+  safeExitRequested?: boolean;
+  alternativeRideRequested?: boolean;
+  passengerExitedVehicle?: boolean;
+  postExitLocationConsent?: boolean;
   safetyRefundStatus?: string | null;
+}
+
+export interface IncidentInternalRecord extends AdminSafetyIncidentDto {
+  reporterUserId: string;
+  clientIncidentId: string | null;
+  dossier: EmergencyIncidentDossierDto | null;
+  correlatedIncidentIds: string[];
+  safetyPaymentDisputes: Array<{
+    id: string;
+    status: string;
+    paymentChannel: string;
+    reason: string;
+    createdAt: string;
+  }>;
 }
 
 export interface AdminIncidentRawData {
@@ -238,11 +271,18 @@ export interface AeroShieldRepository {
     createdByUserId: string;
     passengerProfileId: string;
     shareOwnAreaOnly: boolean;
+    continueOnEmergencyExit?: boolean;
+    activeEmergencyIncidentId?: string | null;
     tokenHash: string;
     recipientLabel: string;
     expiresAt: Date;
   }): Promise<{ id: string; expiresAt: Date }>;
   revokeShareLinksForPassenger(rideBookingId: string, passengerProfileId: string, now: Date): Promise<number>;
+  markShareLinksForEmergencyContinuity(
+    rideBookingId: string,
+    passengerProfileId: string,
+    incidentId: string,
+  ): Promise<number>;
 
   // Never Match Again blocks
   createSafetyBlock(input: {
@@ -295,6 +335,10 @@ export interface AeroShieldRepository {
 
   // Confidential incidents & admin control center
   createSafetyIncident(input: CreateSafetyIncidentInput): Promise<AdminSafetyIncidentDto>;
+  findIncidentByClientId(
+    reporterUserId: string,
+    clientIncidentId: string,
+  ): Promise<IncidentInternalRecord | null>;
   listOwnSafetyIncidents(reporterUserId: string): Promise<Array<{
     id: string;
     rideBookingId: string | null;
@@ -305,7 +349,58 @@ export interface AeroShieldRepository {
     safetyRefundStatus: string | null;
     createdAt: string;
   }>>;
+  listOwnEmergencyIncidents(reporterUserId: string): Promise<IncidentInternalRecord[]>;
   getIncidentById(incidentId: string): Promise<AdminSafetyIncidentDto | null>;
+  getIncidentDetailInternal(incidentId: string): Promise<IncidentInternalRecord | null>;
+  listActiveEmergencyIncidentsForBooking(rideBookingId: string): Promise<Array<{ id: string; reporterUserId: string }>>;
+  appendEmergencyLocation(input: {
+    incidentId: string;
+    rideBookingId: string | null;
+    userId: string;
+    source: EmergencyLocationSource;
+    latitude: number;
+    longitude: number;
+    accuracyMeters: number | null;
+    heading: number | null;
+    speedKmh: number | null;
+    consentGranted: boolean;
+    isPostExit: boolean;
+    recordedAt: Date;
+  }): Promise<EmergencyLocationPointDto>;
+  listEmergencyLocations(incidentId: string): Promise<EmergencyLocationPointDto[]>;
+  updateEmergencyLocationConsent(
+    incidentId: string,
+    reporterUserId: string,
+    patch: { consentGranted: boolean; passengerExitedVehicle?: boolean },
+    now: Date,
+  ): Promise<IncidentInternalRecord | null>;
+  applyAdminEmergencyAction(
+    incidentId: string,
+    adminUserId: string,
+    input: {
+      action: AdminEmergencyAction;
+      note?: string;
+      assignAdminId?: string;
+      severity?: SafetyIncidentSeverity;
+    },
+    now: Date,
+  ): Promise<IncidentInternalRecord | null>;
+  listUnacknowledgedSosForEscalation(): Promise<IncidentInternalRecord[]>;
+  recordSosEscalation(
+    incidentId: string,
+    escalationLevel: number,
+    severity: SafetyIncidentSeverity,
+    note: string,
+    now: Date,
+  ): Promise<IncidentInternalRecord | null>;
+  dismissAnomalyAlert(
+    anomalyId: string,
+    adminUserId: string,
+    resolution: "LEGITIMATE_DETOUR" | "RESOLVED",
+    note: string,
+    now: Date,
+  ): Promise<SafetyAnomalyAlertDto | null>;
+  listAdminUserIds(): Promise<string[]>;
   updateAdminIncident(
     incidentId: string,
     adminUserId: string,
@@ -367,16 +462,34 @@ function mapIncidentDto(
     ownerAdminId: string | null;
     trustedContactShared: boolean;
     emergencyServicesAutoContacted: boolean;
+    isSilent?: boolean;
+    deliveryState?: string;
+    escalationLevel?: number;
+    lastEscalatedAt?: Date | null;
+    correlationGroupId?: string | null;
+    safeExitRequested?: boolean;
+    alternativeRideRequested?: boolean;
+    passengerExitedVehicle?: boolean;
+    postExitLocationConsent?: boolean;
     safetyRefundStatus: string | null;
     safetyRefundNotes: string | null;
     escalationHistoryJson: unknown;
     createdAt: Date;
     acknowledgedAt: Date | null;
+    coordinatingAt?: Date | null;
     resolvedAt: Date | null;
   },
   gpsStale = false,
   hasOverdueCheckIn = false,
+  correlatedIncidentCount = 1,
 ): AdminSafetyIncidentDto {
+  const derivedDeliveryState: SosDeliveryState =
+    (row.deliveryState as SosDeliveryState | undefined) ??
+    (row.status === "RESOLVED"
+      ? "RESOLVED"
+      : row.status === "ACKNOWLEDGED" || row.status === "INVESTIGATING"
+        ? "ACKNOWLEDGED_BY_RESPONDER"
+        : "RECEIVED_BY_SERVER");
   return {
     id: row.id,
     rideBookingId: row.rideBookingId,
@@ -391,6 +504,16 @@ function mapIncidentDto(
     ownerAdminId: row.ownerAdminId,
     trustedContactShared: row.trustedContactShared,
     emergencyServicesAutoContacted: row.emergencyServicesAutoContacted,
+    isSilent: Boolean(row.isSilent),
+    deliveryState: derivedDeliveryState,
+    escalationLevel: row.escalationLevel ?? 0,
+    lastEscalatedAt: row.lastEscalatedAt ? row.lastEscalatedAt.toISOString() : null,
+    correlationGroupId: row.correlationGroupId ?? null,
+    correlatedIncidentCount,
+    safeExitRequested: Boolean(row.safeExitRequested),
+    alternativeRideRequested: Boolean(row.alternativeRideRequested),
+    passengerExitedVehicle: Boolean(row.passengerExitedVehicle),
+    postExitLocationConsent: Boolean(row.postExitLocationConsent),
     safetyRefundStatus: row.safetyRefundStatus,
     safetyRefundNotes: row.safetyRefundNotes,
     escalationHistory: parseEscalations(row.escalationHistoryJson),
@@ -398,7 +521,36 @@ function mapIncidentDto(
     hasOverdueCheckIn,
     createdAt: row.createdAt.toISOString(),
     acknowledgedAt: row.acknowledgedAt ? row.acknowledgedAt.toISOString() : null,
+    coordinatingAt: row.coordinatingAt ? row.coordinatingAt.toISOString() : null,
     resolvedAt: row.resolvedAt ? row.resolvedAt.toISOString() : null,
+  };
+}
+
+function mapEmergencyPointDto(row: {
+  id: string;
+  incidentId: string;
+  source: string;
+  latitude: number;
+  longitude: number;
+  accuracyMeters: number | null;
+  heading: number | null;
+  speedKmh: number | null;
+  consentGranted: boolean;
+  isPostExit: boolean;
+  recordedAt: Date;
+}): EmergencyLocationPointDto {
+  return {
+    id: row.id,
+    incidentId: row.incidentId,
+    source: row.source as EmergencyLocationSource,
+    latitude: row.latitude,
+    longitude: row.longitude,
+    accuracyMeters: row.accuracyMeters,
+    heading: row.heading,
+    speedKmh: row.speedKmh,
+    consentGranted: row.consentGranted,
+    isPostExit: row.isPostExit,
+    recordedAt: row.recordedAt.toISOString(),
   };
 }
 
@@ -469,6 +621,7 @@ export function buildManifestDto(
           displayName: maskFirstName(ctx.driver.fullName),
           vehicleCategory: ctx.driver.vehicleCategory,
           vehicleMakeModel: ctx.driver.vehicleMakeModel,
+          vehicleColor: ctx.driver.vehicleColor,
           vehiclePlateNumber: ctx.driver.vehiclePlateNumber,
           genderEligibilityStatus: ctx.driver.genderEligibilityStatus,
           codeOfConductAccepted: ctx.driver.codeOfConductAccepted,
@@ -957,6 +1110,8 @@ export class PrismaAeroShieldRepository implements AeroShieldRepository {
     createdByUserId: string;
     passengerProfileId: string;
     shareOwnAreaOnly: boolean;
+    continueOnEmergencyExit?: boolean;
+    activeEmergencyIncidentId?: string | null;
     tokenHash: string;
     recipientLabel: string;
     expiresAt: Date;
@@ -967,6 +1122,8 @@ export class PrismaAeroShieldRepository implements AeroShieldRepository {
         createdByUserId: input.createdByUserId,
         passengerProfileId: input.passengerProfileId,
         shareOwnAreaOnly: input.shareOwnAreaOnly,
+        continueOnEmergencyExit: Boolean(input.continueOnEmergencyExit),
+        activeEmergencyIncidentId: input.activeEmergencyIncidentId ?? null,
         tokenHash: input.tokenHash,
         recipientLabel: input.recipientLabel,
         expiresAt: input.expiresAt,
@@ -981,9 +1138,43 @@ export class PrismaAeroShieldRepository implements AeroShieldRepository {
     passengerProfileId: string,
     now: Date,
   ): Promise<number> {
+    // Preserve share links explicitly marked continueOnEmergencyExit while an active post-exit SOS exists.
+    const activePostExit = await this.prisma.safetySosAlert.findFirst({
+      where: {
+        rideBookingId,
+        status: { not: "RESOLVED" },
+        postExitLocationConsent: true,
+        reporterUserId: {
+          in: (
+            await this.prisma.passengerProfile.findMany({
+              where: { id: passengerProfileId },
+              select: { userId: true },
+            })
+          ).map((p) => p.userId),
+        },
+      },
+      select: { id: true },
+    });
+    const res = await this.prisma.tripShareLink.updateMany({
+      where: {
+        rideBookingId,
+        passengerProfileId,
+        revokedAt: null,
+        ...(activePostExit ? { continueOnEmergencyExit: false } : {}),
+      },
+      data: { revokedAt: now },
+    });
+    return res.count;
+  }
+
+  public async markShareLinksForEmergencyContinuity(
+    rideBookingId: string,
+    passengerProfileId: string,
+    incidentId: string,
+  ): Promise<number> {
     const res = await this.prisma.tripShareLink.updateMany({
       where: { rideBookingId, passengerProfileId, revokedAt: null },
-      data: { revokedAt: now },
+      data: { continueOnEmergencyExit: true, activeEmergencyIncidentId: incidentId },
     });
     return res.count;
   }
@@ -1076,6 +1267,7 @@ export class PrismaAeroShieldRepository implements AeroShieldRepository {
             tripRequest: {
               select: {
                 seatCount: true,
+                destinationAddress: true,
                 destinationLatitude: true,
                 destinationLongitude: true,
                 companions: {
@@ -1086,7 +1278,7 @@ export class PrismaAeroShieldRepository implements AeroShieldRepository {
             },
             passengerProfile: {
               include: {
-                user: { select: { id: true, fullName: true } },
+                user: { select: { id: true, fullName: true, phone: true } },
                 verification: { select: { status: true } },
                 bookingMemberships: {
                   where: { rideBooking: { status: "COMPLETED" } },
@@ -1107,6 +1299,7 @@ export class PrismaAeroShieldRepository implements AeroShieldRepository {
                   select: {
                     id: true,
                     fullName: true,
+                    phone: true,
                     genderEligibilityStatus: true,
                     codeOfConductVersion: true,
                   },
@@ -1141,9 +1334,12 @@ export class PrismaAeroShieldRepository implements AeroShieldRepository {
             driverProfileId: assigned.id,
             userId: assigned.user.id,
             fullName: assigned.user.fullName,
+            phone: assigned.user.phone,
             verified: assigned.verification?.status === "VERIFIED",
+            verificationStatus: (assigned.verification?.status ?? "PENDING") as VerificationStatus,
             vehicleCategory: assigned.vehicleCategory as VehicleCategory,
             vehicleMakeModel: assigned.vehicleMakeModel,
+            vehicleColor: assigned.vehicleColor,
             vehiclePlateNumber: assigned.vehiclePlateNumber,
             genderEligibilityStatus: assigned.user.genderEligibilityStatus as GenderEligibilityStatus,
             codeOfConductAccepted:
@@ -1156,12 +1352,14 @@ export class PrismaAeroShieldRepository implements AeroShieldRepository {
         passengerProfileId: m.passengerProfileId,
         userId: m.passengerProfile.user.id,
         fullName: m.passengerProfile.user.fullName,
+        phone: m.passengerProfile.user.phone,
         verificationStatus: (m.passengerProfile.verification?.status ?? "PENDING") as VerificationStatus,
         completedJourneyCount: m.passengerProfile.bookingMemberships.length,
         seatCount: m.tripRequest.seatCount,
         companionsVerified: m.tripRequest.companions.length,
         dropOffOrder: m.dropOffOrder,
         generalArea: m.generalArea,
+        destinationAddress: m.tripRequest.destinationAddress,
         latitude: m.tripRequest.destinationLatitude,
         longitude: m.tripRequest.destinationLongitude,
         status: m.status,
@@ -1325,7 +1523,9 @@ export class PrismaAeroShieldRepository implements AeroShieldRepository {
         at: new Date().toISOString(),
         actorId: input.reporterUserId,
         actorRole: input.reporterRole,
-        note: `Incident logged (${input.incidentType})`,
+        note: input.isSilent
+          ? `Silent SOS received by server (${input.incidentType})`
+          : `Incident logged (${input.incidentType})`,
         status: "OPEN",
         severity: input.severity,
       },
@@ -1344,13 +1544,347 @@ export class PrismaAeroShieldRepository implements AeroShieldRepository {
         notes: input.notes,
         trustedContactShared: input.trustedContactShared,
         isConfidential: input.isConfidential,
+        isSilent: Boolean(input.isSilent),
+        deliveryState:
+          input.deliveryState && input.deliveryState !== "NOT_DELIVERED"
+            ? input.deliveryState
+            : "RECEIVED_BY_SERVER",
+        clientIncidentId: input.clientIncidentId ?? null,
+        incidentDossierJson: (input.incidentDossier ?? undefined) as Prisma.InputJsonValue | undefined,
+        correlationGroupId: input.correlationGroupId ?? null,
+        safeExitRequested: Boolean(input.safeExitRequested),
+        alternativeRideRequested: Boolean(input.alternativeRideRequested),
+        passengerExitedVehicle: Boolean(input.passengerExitedVehicle),
+        postExitLocationConsent: Boolean(input.postExitLocationConsent),
         emergencyServicesAutoContacted: false,
         safetyRefundStatus: input.safetyRefundStatus ?? null,
         escalationHistoryJson: initialHistory as unknown as Prisma.InputJsonValue,
         status: "OPEN",
       },
     });
-    return mapIncidentDto(row);
+    const correlatedCount = row.correlationGroupId
+      ? await this.prisma.safetySosAlert.count({
+          where: { correlationGroupId: row.correlationGroupId },
+        })
+      : 1;
+    return mapIncidentDto(row, false, false, correlatedCount);
+  }
+
+  public async findIncidentByClientId(
+    reporterUserId: string,
+    clientIncidentId: string,
+  ): Promise<IncidentInternalRecord | null> {
+    const row = await this.prisma.safetySosAlert.findUnique({
+      where: { clientIncidentId },
+    });
+    if (!row || row.reporterUserId !== reporterUserId) return null;
+    return this.getIncidentDetailInternal(row.id);
+  }
+
+  public async listOwnEmergencyIncidents(reporterUserId: string): Promise<IncidentInternalRecord[]> {
+    const rows = await this.prisma.safetySosAlert.findMany({
+      where: {
+        reporterUserId,
+        incidentType: {
+          in: ["EMERGENCY_SOS", "SILENT_SOS", "SAFE_EXIT_REQUEST", "DISCREET_ASSISTANCE", "POST_RIDE_CONCERN"],
+        },
+      },
+      orderBy: { createdAt: "desc" },
+      take: 20,
+    });
+    return rows.map((r) => ({
+      ...mapIncidentDto(r),
+      reporterUserId: r.reporterUserId,
+      clientIncidentId: r.clientIncidentId,
+      dossier: (r.incidentDossierJson as EmergencyIncidentDossierDto | null) ?? null,
+      correlatedIncidentIds: [],
+      safetyPaymentDisputes: [],
+    }));
+  }
+
+  public async getIncidentDetailInternal(incidentId: string): Promise<IncidentInternalRecord | null> {
+    const row = await this.prisma.safetySosAlert.findUnique({ where: { id: incidentId } });
+    if (!row) return null;
+    const correlatedRows = row.correlationGroupId
+      ? await this.prisma.safetySosAlert.findMany({
+          where: { correlationGroupId: row.correlationGroupId },
+          select: { id: true },
+          orderBy: { createdAt: "asc" },
+        })
+      : [{ id: row.id }];
+    const disputes = row.rideBookingId
+      ? await this.prisma.paymentDispute.findMany({
+          where: { rideBookingId: row.rideBookingId },
+          select: { id: true, status: true, paymentChannel: true, reason: true, createdAt: true },
+          orderBy: { createdAt: "desc" },
+          take: 10,
+        })
+      : [];
+    return {
+      ...mapIncidentDto(row, false, false, correlatedRows.length),
+      reporterUserId: row.reporterUserId,
+      clientIncidentId: row.clientIncidentId,
+      dossier: (row.incidentDossierJson as EmergencyIncidentDossierDto | null) ?? null,
+      correlatedIncidentIds: correlatedRows.map((c) => c.id),
+      safetyPaymentDisputes: disputes.map((d) => ({
+        id: d.id,
+        status: d.status,
+        paymentChannel: d.paymentChannel,
+        reason: d.reason,
+        createdAt: d.createdAt.toISOString(),
+      })),
+    };
+  }
+
+  public async listActiveEmergencyIncidentsForBooking(
+    rideBookingId: string,
+  ): Promise<Array<{ id: string; reporterUserId: string }>> {
+    return this.prisma.safetySosAlert.findMany({
+      where: {
+        rideBookingId,
+        status: { not: "RESOLVED" },
+        incidentType: { in: ["EMERGENCY_SOS", "SILENT_SOS", "SAFE_EXIT_REQUEST"] },
+      },
+      select: { id: true, reporterUserId: true },
+    });
+  }
+
+  public async appendEmergencyLocation(input: {
+    incidentId: string;
+    rideBookingId: string | null;
+    userId: string;
+    source: EmergencyLocationSource;
+    latitude: number;
+    longitude: number;
+    accuracyMeters: number | null;
+    heading: number | null;
+    speedKmh: number | null;
+    consentGranted: boolean;
+    isPostExit: boolean;
+    recordedAt: Date;
+  }): Promise<EmergencyLocationPointDto> {
+    const row = await this.prisma.emergencyLocationPoint.create({
+      data: input,
+    });
+    return mapEmergencyPointDto(row);
+  }
+
+  public async listEmergencyLocations(incidentId: string): Promise<EmergencyLocationPointDto[]> {
+    const rows = await this.prisma.emergencyLocationPoint.findMany({
+      where: { incidentId },
+      orderBy: { recordedAt: "asc" },
+      take: 250,
+    });
+    return rows.map(mapEmergencyPointDto);
+  }
+
+  public async updateEmergencyLocationConsent(
+    incidentId: string,
+    reporterUserId: string,
+    patch: { consentGranted: boolean; passengerExitedVehicle?: boolean },
+    now: Date,
+  ): Promise<IncidentInternalRecord | null> {
+    const existing = await this.prisma.safetySosAlert.findUnique({ where: { id: incidentId } });
+    if (!existing) return null;
+    if (existing.reporterUserId !== reporterUserId) {
+      throw new AppError("Only the reporting passenger may update emergency location consent.", 403, "FORBIDDEN");
+    }
+    const history = parseEscalations(existing.escalationHistoryJson);
+    history.push({
+      at: now.toISOString(),
+      actorId: reporterUserId,
+      actorRole: existing.reporterRole,
+      note: patch.consentGranted
+        ? patch.passengerExitedVehicle
+          ? "Passenger marked exited vehicle and consented to post-exit emergency GPS sharing."
+          : "Passenger enabled emergency GPS sharing."
+        : "Passenger revoked emergency GPS sharing consent.",
+    });
+    await this.prisma.safetySosAlert.update({
+      where: { id: incidentId },
+      data: {
+        postExitLocationConsent: patch.consentGranted,
+        ...(patch.passengerExitedVehicle !== undefined
+          ? { passengerExitedVehicle: patch.passengerExitedVehicle }
+          : {}),
+        escalationHistoryJson: history as unknown as Prisma.InputJsonValue,
+      },
+    });
+    return this.getIncidentDetailInternal(incidentId);
+  }
+
+  public async applyAdminEmergencyAction(
+    incidentId: string,
+    adminUserId: string,
+    input: {
+      action: AdminEmergencyAction;
+      note?: string;
+      assignAdminId?: string;
+      severity?: SafetyIncidentSeverity;
+    },
+    now: Date,
+  ): Promise<IncidentInternalRecord | null> {
+    const existing = await this.prisma.safetySosAlert.findUnique({ where: { id: incidentId } });
+    if (!existing) return null;
+    const history = parseEscalations(existing.escalationHistoryJson);
+    const data: Prisma.SafetySosAlertUpdateInput = {};
+
+    const actionLabels: Record<AdminEmergencyAction, string> = {
+      ACKNOWLEDGE: "SOS acknowledged by human safety responder.",
+      ASSIGN_RESPONDER: `Assigned responder ${input.assignAdminId ?? adminUserId}.`,
+      MARK_CONTACTED_PASSENGER: "Responder recorded passenger contact attempt/call.",
+      MARK_CONTACTED_DRIVER: "Responder recorded driver contact (when appropriate).",
+      NOTIFY_TRUSTED_CONTACTS: "Responder initiated trusted contact notification.",
+      COORDINATE_EMERGENCY_ASSISTANCE: "Human responder began coordinating emergency assistance.",
+      ESCALATE: "Incident escalated manually by responder.",
+      ADD_INVESTIGATION_NOTE: "Investigation note added.",
+      RESOLVE: "Incident resolved after human review.",
+    };
+
+    switch (input.action) {
+      case "ACKNOWLEDGE":
+        data.status = existing.status === "OPEN" ? "ACKNOWLEDGED" : existing.status;
+        data.deliveryState =
+          existing.deliveryState === "RECEIVED_BY_SERVER"
+            ? "ACKNOWLEDGED_BY_RESPONDER"
+            : existing.deliveryState;
+        data.acknowledgedAt = existing.acknowledgedAt ?? now;
+        data.acknowledgedByAdminId = existing.acknowledgedByAdminId ?? adminUserId;
+        data.ownerAdminId = existing.ownerAdminId ?? adminUserId;
+        break;
+      case "ASSIGN_RESPONDER":
+        data.ownerAdminId = input.assignAdminId ?? adminUserId;
+        if (existing.status === "OPEN") {
+          data.status = "ACKNOWLEDGED";
+          data.deliveryState = "ACKNOWLEDGED_BY_RESPONDER";
+          data.acknowledgedAt = existing.acknowledgedAt ?? now;
+          data.acknowledgedByAdminId = existing.acknowledgedByAdminId ?? adminUserId;
+        }
+        break;
+      case "COORDINATE_EMERGENCY_ASSISTANCE":
+        data.status = "INVESTIGATING";
+        data.deliveryState = "ASSISTANCE_COORDINATING";
+        data.acknowledgedAt = existing.acknowledgedAt ?? now;
+        data.acknowledgedByAdminId = existing.acknowledgedByAdminId ?? adminUserId;
+        data.coordinatingAt = existing.coordinatingAt ?? now;
+        data.ownerAdminId = existing.ownerAdminId ?? adminUserId;
+        break;
+      case "ESCALATE":
+        data.escalationLevel = existing.escalationLevel + 1;
+        data.lastEscalatedAt = now;
+        data.severity = input.severity ?? "CRITICAL";
+        break;
+      case "RESOLVE":
+        data.status = "RESOLVED";
+        data.deliveryState = "RESOLVED";
+        data.resolvedAt = now;
+        data.resolvedById = adminUserId;
+        break;
+      default:
+        break;
+    }
+
+    if (input.severity && input.action !== "ESCALATE") {
+      data.severity = input.severity;
+    }
+
+    history.push({
+      at: now.toISOString(),
+      actorId: adminUserId,
+      actorRole: "ADMIN",
+      note: input.note ? `${actionLabels[input.action]} Note: ${input.note}` : actionLabels[input.action],
+      status: (data.status as SafetyIncidentStatus | undefined) ?? (existing.status as SafetyIncidentStatus),
+      severity: (data.severity as SafetyIncidentSeverity | undefined) ?? (existing.severity as SafetyIncidentSeverity),
+    });
+    data.escalationHistoryJson = history as unknown as Prisma.InputJsonValue;
+
+    await this.prisma.safetySosAlert.update({ where: { id: incidentId }, data });
+    return this.getIncidentDetailInternal(incidentId);
+  }
+
+  public async listUnacknowledgedSosForEscalation(): Promise<IncidentInternalRecord[]> {
+    const rows = await this.prisma.safetySosAlert.findMany({
+      where: {
+        status: "OPEN",
+        incidentType: { in: ["EMERGENCY_SOS", "SILENT_SOS", "SAFE_EXIT_REQUEST"] },
+      },
+      orderBy: { createdAt: "asc" },
+      take: 50,
+    });
+    return rows.map((r) => ({
+      ...mapIncidentDto(r),
+      reporterUserId: r.reporterUserId,
+      clientIncidentId: r.clientIncidentId,
+      dossier: (r.incidentDossierJson as EmergencyIncidentDossierDto | null) ?? null,
+      correlatedIncidentIds: [],
+      safetyPaymentDisputes: [],
+    }));
+  }
+
+  public async recordSosEscalation(
+    incidentId: string,
+    escalationLevel: number,
+    severity: SafetyIncidentSeverity,
+    note: string,
+    now: Date,
+  ): Promise<IncidentInternalRecord | null> {
+    const existing = await this.prisma.safetySosAlert.findUnique({ where: { id: incidentId } });
+    if (!existing) return null;
+    const history = parseEscalations(existing.escalationHistoryJson);
+    history.push({
+      at: now.toISOString(),
+      actorId: "system:aeroshield",
+      actorRole: "SYSTEM",
+      note,
+      status: existing.status as SafetyIncidentStatus,
+      severity,
+    });
+    await this.prisma.safetySosAlert.update({
+      where: { id: incidentId },
+      data: {
+        escalationLevel,
+        severity,
+        lastEscalatedAt: now,
+        escalationHistoryJson: history as unknown as Prisma.InputJsonValue,
+      },
+    });
+    return this.getIncidentDetailInternal(incidentId);
+  }
+
+  public async dismissAnomalyAlert(
+    anomalyId: string,
+    adminUserId: string,
+    resolution: "LEGITIMATE_DETOUR" | "RESOLVED",
+    note: string,
+    now: Date,
+  ): Promise<SafetyAnomalyAlertDto | null> {
+    const existing = await this.prisma.safetyAnomalyAlert.findUnique({ where: { id: anomalyId } });
+    if (!existing) return null;
+    const prevMeta = (existing.metadataJson as Record<string, unknown> | null) ?? {};
+    const row = await this.prisma.safetyAnomalyAlert.update({
+      where: { id: anomalyId },
+      data: {
+        status: "RESOLVED",
+        acknowledgedBy: existing.acknowledgedBy ?? adminUserId,
+        acknowledgedAt: existing.acknowledgedAt ?? now,
+        resolvedBy: adminUserId,
+        resolvedAt: now,
+        metadataJson: {
+          ...prevMeta,
+          resolution,
+          resolutionNote: note,
+        } as Prisma.InputJsonValue,
+      },
+    });
+    return mapAnomalyDto(row);
+  }
+
+  public async listAdminUserIds(): Promise<string[]> {
+    const admins = await this.prisma.user.findMany({
+      where: { role: "ADMIN", isActive: true },
+      select: { id: true },
+    });
+    return admins.map((a) => a.id);
   }
 
   public async listOwnSafetyIncidents(reporterUserId: string) {
@@ -1503,12 +2037,20 @@ export class PrismaAeroShieldRepository implements AeroShieldRepository {
     }
     const overdueRideIds = new Set(overdueCheckIns.map((c) => c.rideBookingId));
 
+    const corrCounts = new Map<string, number>();
+    for (const i of incidents) {
+      if (i.correlationGroupId) {
+        corrCounts.set(i.correlationGroupId, (corrCounts.get(i.correlationGroupId) ?? 0) + 1);
+      }
+    }
+
     return {
       incidents: incidents.map((i) =>
         mapIncidentDto(
           i,
           Boolean(i.rideBookingId && staleRideIds.has(i.rideBookingId)),
           Boolean(i.rideBookingId && overdueRideIds.has(i.rideBookingId)),
+          i.correlationGroupId ? corrCounts.get(i.correlationGroupId) ?? 1 : 1,
         ),
       ),
       anomalies: anomalies.map(mapAnomalyDto),
@@ -1640,8 +2182,9 @@ export class InMemoryAeroShieldRepository implements AeroShieldRepository {
   >();
   public readonly incidents = new Map<
     string,
-    AdminSafetyIncidentDto & { reporterUserId: string; subjectUserId: string | null; isConfidential: boolean }
+    IncidentInternalRecord & { subjectUserId: string | null; isConfidential: boolean }
   >();
+  public readonly emergencyLocations = new Map<string, EmergencyLocationPointDto[]>();
   public readonly appeals = new Map<
     string,
     SafetyRestrictionAppealDto & { userId: string }
@@ -1933,6 +2476,8 @@ export class InMemoryAeroShieldRepository implements AeroShieldRepository {
     createdByUserId: string;
     passengerProfileId: string;
     shareOwnAreaOnly: boolean;
+    continueOnEmergencyExit?: boolean;
+    activeEmergencyIncidentId?: string | null;
     tokenHash: string;
     recipientLabel: string;
     expiresAt: Date;
@@ -1944,6 +2489,8 @@ export class InMemoryAeroShieldRepository implements AeroShieldRepository {
       createdByUserId: input.createdByUserId,
       passengerProfileId: input.passengerProfileId,
       shareOwnAreaOnly: input.shareOwnAreaOnly,
+      continueOnEmergencyExit: Boolean(input.continueOnEmergencyExit),
+      activeEmergencyIncidentId: input.activeEmergencyIncidentId ?? null,
       tokenHash: input.tokenHash,
       recipientLabel: input.recipientLabel,
       expiresAt: input.expiresAt,
@@ -1959,15 +2506,59 @@ export class InMemoryAeroShieldRepository implements AeroShieldRepository {
     passengerProfileId: string,
     now: Date,
   ): Promise<number> {
+    const prof = this.authRepo.passengers.get(passengerProfileId);
+    const hasActivePostExitSos = Boolean(
+      prof &&
+        [...this.incidents.values()].some(
+          (i) =>
+            i.rideBookingId === rideBookingId &&
+            i.reporterUserId === prof.userId &&
+            i.status !== "RESOLVED" &&
+            i.postExitLocationConsent,
+        ),
+    );
     let count = 0;
     for (const link of this.safetyRepo.shareLinks.values()) {
-      const scoped = link as { passengerProfileId?: string | null; rideBookingId: string; revokedAt: Date | null };
+      const scoped = link as {
+        passengerProfileId?: string | null;
+        rideBookingId: string;
+        revokedAt: Date | null;
+        continueOnEmergencyExit?: boolean;
+      };
+      if (
+        scoped.rideBookingId === rideBookingId &&
+        scoped.passengerProfileId === passengerProfileId &&
+        !scoped.revokedAt &&
+        !(hasActivePostExitSos && scoped.continueOnEmergencyExit)
+      ) {
+        scoped.revokedAt = now;
+        count += 1;
+      }
+    }
+    return count;
+  }
+
+  public async markShareLinksForEmergencyContinuity(
+    rideBookingId: string,
+    passengerProfileId: string,
+    incidentId: string,
+  ): Promise<number> {
+    let count = 0;
+    for (const link of this.safetyRepo.shareLinks.values()) {
+      const scoped = link as {
+        passengerProfileId?: string | null;
+        rideBookingId: string;
+        revokedAt: Date | null;
+        continueOnEmergencyExit?: boolean;
+        activeEmergencyIncidentId?: string | null;
+      };
       if (
         scoped.rideBookingId === rideBookingId &&
         scoped.passengerProfileId === passengerProfileId &&
         !scoped.revokedAt
       ) {
-        scoped.revokedAt = now;
+        scoped.continueOnEmergencyExit = true;
+        scoped.activeEmergencyIncidentId = incidentId;
         count += 1;
       }
     }
@@ -2077,9 +2668,12 @@ export class InMemoryAeroShieldRepository implements AeroShieldRepository {
               driverProfileId: driverProfile.id,
               userId: driverUser.id,
               fullName: driverUser.fullName,
+              phone: driverUser.phone,
               verified: driverProfile.verification.status === "VERIFIED",
+              verificationStatus: driverProfile.verification.status,
               vehicleCategory: driverProfile.vehicleCategory,
               vehicleMakeModel: driverProfile.vehicleMakeModel,
+              vehicleColor: (driverProfile as { vehicleColor?: string | null }).vehicleColor ?? null,
               vehiclePlateNumber: driverProfile.vehiclePlateNumber,
               genderEligibilityStatus: driverUser.genderEligibilityStatus ?? "NOT_REQUESTED",
               codeOfConductAccepted:
@@ -2105,12 +2699,14 @@ export class InMemoryAeroShieldRepository implements AeroShieldRepository {
           passengerProfileId: m.passengerProfileId,
           userId: prof?.userId ?? "",
           fullName: user?.fullName ?? null,
+          phone: user?.phone ?? null,
           verificationStatus: prof?.verification.status ?? "PENDING",
           completedJourneyCount: completedCount,
           seatCount: trip?.seatCount ?? 1,
           companionsVerified,
           dropOffOrder: m.dropOffOrder,
           generalArea: m.generalArea,
+          destinationAddress: trip?.destinationAddress ?? m.generalArea,
           latitude: trip?.destinationLatitude ?? 19.06,
           longitude: trip?.destinationLongitude ?? 72.83,
           status: m.status,
@@ -2262,7 +2858,7 @@ export class InMemoryAeroShieldRepository implements AeroShieldRepository {
 
   public async createSafetyIncident(input: CreateSafetyIncidentInput): Promise<AdminSafetyIncidentDto> {
     const id = crypto.randomUUID();
-    const record = {
+    const record: IncidentInternalRecord & { subjectUserId: string | null; isConfidential: boolean } = {
       id,
       rideBookingId: input.rideBookingId,
       reporterUserId: input.reporterUserId,
@@ -2277,15 +2873,31 @@ export class InMemoryAeroShieldRepository implements AeroShieldRepository {
       longitude: input.longitude,
       trustedContactShared: input.trustedContactShared,
       emergencyServicesAutoContacted: false,
+      isSilent: Boolean(input.isSilent),
+      deliveryState: input.deliveryState ?? "RECEIVED_BY_SERVER",
+      clientIncidentId: input.clientIncidentId ?? null,
+      dossier: input.incidentDossier ?? null,
+      correlationGroupId: input.correlationGroupId ?? null,
+      correlatedIncidentIds: [id],
+      correlatedIncidentCount: 1,
+      escalationLevel: 0,
+      lastEscalatedAt: null,
+      safeExitRequested: Boolean(input.safeExitRequested),
+      alternativeRideRequested: Boolean(input.alternativeRideRequested),
+      passengerExitedVehicle: Boolean(input.passengerExitedVehicle),
+      postExitLocationConsent: Boolean(input.postExitLocationConsent),
       safetyRefundStatus: input.safetyRefundStatus ?? null,
       safetyRefundNotes: null,
+      safetyPaymentDisputes: [],
       isConfidential: input.isConfidential,
       escalationHistory: [
         {
           at: new Date().toISOString(),
           actorId: input.reporterUserId,
           actorRole: input.reporterRole,
-          note: `Incident logged (${input.incidentType})`,
+          note: input.isSilent
+            ? `Silent SOS received by server (${input.incidentType})`
+            : `Incident logged (${input.incidentType})`,
           status: "OPEN" as SafetyIncidentStatus,
           severity: input.severity,
         },
@@ -2295,11 +2907,262 @@ export class InMemoryAeroShieldRepository implements AeroShieldRepository {
       hasOverdueCheckIn: false,
       createdAt: new Date().toISOString(),
       acknowledgedAt: null,
+      coordinatingAt: null,
       resolvedAt: null,
     };
     this.incidents.set(id, record);
-    const { reporterUserId: _r, subjectUserId: _s, isConfidential: _c, ...dto } = record;
+    if (record.correlationGroupId) {
+      const group = [...this.incidents.values()].filter(
+        (x) => x.correlationGroupId === record.correlationGroupId,
+      );
+      const ids = group.map((g) => g.id);
+      for (const g of group) {
+        g.correlatedIncidentIds = ids;
+        g.correlatedIncidentCount = ids.length;
+      }
+    }
+    const {
+      reporterUserId: _r,
+      subjectUserId: _s,
+      isConfidential: _c,
+      clientIncidentId: _ci,
+      dossier: _d,
+      correlatedIncidentIds: _corr,
+      safetyPaymentDisputes: _disp,
+      ...dto
+    } = record;
     return dto;
+  }
+
+  public async findIncidentByClientId(
+    reporterUserId: string,
+    clientIncidentId: string,
+  ): Promise<IncidentInternalRecord | null> {
+    const found = [...this.incidents.values()].find(
+      (i) => i.reporterUserId === reporterUserId && i.clientIncidentId === clientIncidentId,
+    );
+    if (!found) return null;
+    const { subjectUserId: _s, isConfidential: _c, ...rec } = found;
+    return rec;
+  }
+
+  public async listOwnEmergencyIncidents(reporterUserId: string): Promise<IncidentInternalRecord[]> {
+    return [...this.incidents.values()]
+      .filter(
+        (i) =>
+          i.reporterUserId === reporterUserId &&
+          ["EMERGENCY_SOS", "SILENT_SOS", "SAFE_EXIT_REQUEST", "DISCREET_ASSISTANCE", "POST_RIDE_CONCERN"].includes(
+            i.incidentType,
+          ),
+      )
+      .map(({ subjectUserId: _s, isConfidential: _c, ...rec }) => rec);
+  }
+
+  public async getIncidentDetailInternal(incidentId: string): Promise<IncidentInternalRecord | null> {
+    const i = this.incidents.get(incidentId);
+    if (!i) return null;
+    const { subjectUserId: _s, isConfidential: _c, ...rec } = i;
+    return rec;
+  }
+
+  public async listActiveEmergencyIncidentsForBooking(rideBookingId: string) {
+    return [...this.incidents.values()]
+      .filter(
+        (i) =>
+          i.rideBookingId === rideBookingId &&
+          i.status !== "RESOLVED" &&
+          ["EMERGENCY_SOS", "SILENT_SOS", "SAFE_EXIT_REQUEST"].includes(i.incidentType),
+      )
+      .map((i) => ({ id: i.id, reporterUserId: i.reporterUserId }));
+  }
+
+  public async appendEmergencyLocation(input: {
+    incidentId: string;
+    rideBookingId: string | null;
+    userId: string;
+    source: EmergencyLocationSource;
+    latitude: number;
+    longitude: number;
+    accuracyMeters: number | null;
+    heading: number | null;
+    speedKmh: number | null;
+    consentGranted: boolean;
+    isPostExit: boolean;
+    recordedAt: Date;
+  }): Promise<EmergencyLocationPointDto> {
+    const point: EmergencyLocationPointDto = {
+      id: crypto.randomUUID(),
+      incidentId: input.incidentId,
+      source: input.source,
+      latitude: input.latitude,
+      longitude: input.longitude,
+      accuracyMeters: input.accuracyMeters,
+      heading: input.heading,
+      speedKmh: input.speedKmh,
+      consentGranted: input.consentGranted,
+      isPostExit: input.isPostExit,
+      recordedAt: input.recordedAt.toISOString(),
+    };
+    const arr = this.emergencyLocations.get(input.incidentId) ?? [];
+    arr.push(point);
+    this.emergencyLocations.set(input.incidentId, arr);
+    return point;
+  }
+
+  public async listEmergencyLocations(incidentId: string): Promise<EmergencyLocationPointDto[]> {
+    return [...(this.emergencyLocations.get(incidentId) ?? [])];
+  }
+
+  public async updateEmergencyLocationConsent(
+    incidentId: string,
+    reporterUserId: string,
+    patch: { consentGranted: boolean; passengerExitedVehicle?: boolean },
+    now: Date,
+  ): Promise<IncidentInternalRecord | null> {
+    const i = this.incidents.get(incidentId);
+    if (!i) return null;
+    if (i.reporterUserId !== reporterUserId) {
+      throw new AppError("Only the reporting passenger may update emergency location consent.", 403, "FORBIDDEN");
+    }
+    i.postExitLocationConsent = patch.consentGranted;
+    if (patch.passengerExitedVehicle !== undefined) {
+      i.passengerExitedVehicle = patch.passengerExitedVehicle;
+    }
+    i.escalationHistory.push({
+      at: now.toISOString(),
+      actorId: reporterUserId,
+      actorRole: i.reporterRole,
+      note: patch.consentGranted
+        ? patch.passengerExitedVehicle
+          ? "Passenger marked exited vehicle and consented to post-exit emergency GPS sharing."
+          : "Passenger enabled emergency GPS sharing."
+        : "Passenger revoked emergency GPS sharing consent.",
+    });
+    const { subjectUserId: _s, isConfidential: _c, ...rec } = i;
+    return rec;
+  }
+
+  public async applyAdminEmergencyAction(
+    incidentId: string,
+    adminUserId: string,
+    input: {
+      action: AdminEmergencyAction;
+      note?: string;
+      assignAdminId?: string;
+      severity?: SafetyIncidentSeverity;
+    },
+    now: Date,
+  ): Promise<IncidentInternalRecord | null> {
+    const i = this.incidents.get(incidentId);
+    if (!i) return null;
+    switch (input.action) {
+      case "ACKNOWLEDGE":
+        if (i.status === "OPEN") i.status = "ACKNOWLEDGED";
+        if (i.deliveryState === "RECEIVED_BY_SERVER") {
+          i.deliveryState = "ACKNOWLEDGED_BY_RESPONDER";
+        }
+        i.acknowledgedAt = i.acknowledgedAt ?? now.toISOString();
+        i.ownerAdminId = i.ownerAdminId ?? adminUserId;
+        break;
+      case "ASSIGN_RESPONDER":
+        i.ownerAdminId = input.assignAdminId ?? adminUserId;
+        if (i.status === "OPEN") {
+          i.status = "ACKNOWLEDGED";
+          i.deliveryState = "ACKNOWLEDGED_BY_RESPONDER";
+          i.acknowledgedAt = i.acknowledgedAt ?? now.toISOString();
+        }
+        break;
+      case "COORDINATE_EMERGENCY_ASSISTANCE":
+        i.status = "INVESTIGATING";
+        i.deliveryState = "ASSISTANCE_COORDINATING";
+        i.acknowledgedAt = i.acknowledgedAt ?? now.toISOString();
+        i.coordinatingAt = i.coordinatingAt ?? now.toISOString();
+        i.ownerAdminId = i.ownerAdminId ?? adminUserId;
+        break;
+      case "ESCALATE":
+        i.escalationLevel += 1;
+        i.lastEscalatedAt = now.toISOString();
+        i.severity = input.severity ?? "CRITICAL";
+        break;
+      case "RESOLVE":
+        i.status = "RESOLVED";
+        i.deliveryState = "RESOLVED";
+        i.resolvedAt = now.toISOString();
+        break;
+      default:
+        break;
+    }
+    if (input.severity && input.action !== "ESCALATE") i.severity = input.severity;
+    i.escalationHistory.push({
+      at: now.toISOString(),
+      actorId: adminUserId,
+      actorRole: "ADMIN",
+      note: input.note ? `${input.action}: ${input.note}` : input.action,
+      status: i.status,
+      severity: i.severity,
+    });
+    const { subjectUserId: _s, isConfidential: _c, ...rec } = i;
+    return rec;
+  }
+
+  public async listUnacknowledgedSosForEscalation(): Promise<IncidentInternalRecord[]> {
+    return [...this.incidents.values()]
+      .filter(
+        (i) =>
+          i.status === "OPEN" &&
+          ["EMERGENCY_SOS", "SILENT_SOS", "SAFE_EXIT_REQUEST"].includes(i.incidentType),
+      )
+      .map(({ subjectUserId: _s, isConfidential: _c, ...rec }) => rec);
+  }
+
+  public async recordSosEscalation(
+    incidentId: string,
+    escalationLevel: number,
+    severity: SafetyIncidentSeverity,
+    note: string,
+    now: Date,
+  ): Promise<IncidentInternalRecord | null> {
+    const i = this.incidents.get(incidentId);
+    if (!i) return null;
+    i.escalationLevel = escalationLevel;
+    i.severity = severity;
+    i.lastEscalatedAt = now.toISOString();
+    i.escalationHistory.push({
+      at: now.toISOString(),
+      actorId: "system:aeroshield",
+      actorRole: "SYSTEM",
+      note,
+      status: i.status,
+      severity,
+    });
+    const { subjectUserId: _s, isConfidential: _c, ...rec } = i;
+    return rec;
+  }
+
+  public async dismissAnomalyAlert(
+    anomalyId: string,
+    _adminUserId: string,
+    resolution: "LEGITIMATE_DETOUR" | "RESOLVED",
+    note: string,
+    now: Date,
+  ): Promise<SafetyAnomalyAlertDto | null> {
+    for (const a of this.anomalies.values()) {
+      if (a.id === anomalyId) {
+        a.status = "RESOLVED";
+        a.acknowledgedAt = a.acknowledgedAt ?? now.toISOString();
+        a.resolvedAt = now.toISOString();
+        a.metadata = { ...(a.metadata ?? {}), resolution, resolutionNote: note };
+        const { dedupeKey: _d, ...dto } = a;
+        return dto;
+      }
+    }
+    return null;
+  }
+
+  public async listAdminUserIds(): Promise<string[]> {
+    return [...this.authRepo.users.values()]
+      .filter((u) => u.role === "ADMIN" && u.isActive)
+      .map((u) => u.id);
   }
 
   public async listOwnSafetyIncidents(reporterUserId: string) {

@@ -1,9 +1,14 @@
 import type { Server as HttpServer } from "node:http";
 import {
   DriverLocationPingSchema,
+  EmergencyLocationUpdateSchema,
+  type AdminEmergencyIncidentDetailDto,
+  type AdminSafetyIncidentDto,
   type AuthUserDto,
+  type EmergencyLocationPointDto,
   type LiveRideTrackingDto,
   type NotificationLogDto,
+  type PassengerEmergencyIncidentDto,
   type PublicSharedTripDto,
   type SafetyAnomalyAlertDto,
   type SafetyCheckInDto,
@@ -30,20 +35,48 @@ export interface SocketSafetyBridge {
   getPublicSharedTrip(rawToken: string): Promise<PublicSharedTripDto>;
 }
 
+export interface SocketAeroShieldBridge {
+  recordPassengerEmergencyLocation(
+    user: AuthUserDto,
+    incidentId: string,
+    input: {
+      latitude: number;
+      longitude: number;
+      accuracyMeters?: number;
+      heading?: number;
+      speedKmh?: number;
+      consentGranted: true;
+      isPostExit: boolean;
+    },
+  ): Promise<EmergencyLocationPointDto>;
+  getAdminCommandSnapshot(): Promise<{
+    activeSosCount: number;
+    unacknowledgedSosCount: number;
+    incidents: AdminSafetyIncidentDto[];
+  }>;
+}
+
 export interface SocketServerDeps {
   corsOrigins: string[];
   authRepository: AuthRepository;
   identityResolver: AuthIdentityResolver;
   safetyService: SocketSafetyBridge;
+  aeroShieldService?: SocketAeroShieldBridge;
 }
 
 /**
  * In-process Socket.IO hub supporting authenticated ride tracking rooms,
- * consent-based driver GPS broadcasts, public time-limited share rooms,
+ * consent-based driver GPS broadcasts, independent emergency passenger GPS,
+ * dedicated admin emergency command rooms, public time-limited share rooms,
  * user notification pushes, and safe reconnect resync.
  */
 export class RealtimeHub {
   private io: SocketIOServer | null = null;
+  private readonly connectedAdminUserIds = new Map<string, number>();
+
+  public getOnlineAdminCount(): number {
+    return this.connectedAdminUserIds.size;
+  }
 
   public attach(httpServer: HttpServer, deps: SocketServerDeps): SocketIOServer {
     const io = new SocketIOServer(httpServer, {
@@ -109,6 +142,18 @@ export class RealtimeHub {
       const user = socket.data.user as AuthUserDto | undefined;
       if (user) {
         void socket.join(`user:${user.id}`);
+        if (user.role === "ADMIN") {
+          void socket.join("admin:command");
+          this.connectedAdminUserIds.set(
+            user.id,
+            (this.connectedAdminUserIds.get(user.id) ?? 0) + 1,
+          );
+          socket.on("disconnect", () => {
+            const nextCount = (this.connectedAdminUserIds.get(user.id) ?? 1) - 1;
+            if (nextCount <= 0) this.connectedAdminUserIds.delete(user.id);
+            else this.connectedAdminUserIds.set(user.id, nextCount);
+          });
+        }
       }
 
       socket.emit("system:connected", {
@@ -203,6 +248,97 @@ export class RealtimeHub {
       );
 
       socket.on(
+        "admin:command:sync",
+        async (
+          ack?: (resp: {
+            ok: boolean;
+            code?: string;
+            message?: string;
+            activeSosCount?: number;
+            unacknowledgedSosCount?: number;
+            onlineRespondersCount?: number;
+            incidents?: AdminSafetyIncidentDto[];
+          }) => void,
+        ) => {
+          if (!user || user.role !== "ADMIN" || !deps.aeroShieldService) {
+            ack?.({ ok: false, code: "FORBIDDEN", message: "Admin command access required." });
+            return;
+          }
+          try {
+            const snap = await deps.aeroShieldService.getAdminCommandSnapshot();
+            ack?.({
+              ok: true,
+              onlineRespondersCount: this.getOnlineAdminCount(),
+              ...snap,
+            });
+          } catch (err) {
+            ack?.({
+              ok: false,
+              code: "INTERNAL_ERROR",
+              message: err instanceof Error ? err.message : "Failed to sync command center.",
+            });
+          }
+        },
+      );
+
+      socket.on(
+        "passenger:emergency_location:update",
+        async (
+          payload: {
+            incidentId?: string;
+            latitude?: number;
+            longitude?: number;
+            accuracyMeters?: number;
+            heading?: number;
+            speedKmh?: number;
+            consentGranted?: boolean;
+            isPostExit?: boolean;
+          },
+          ack?: (resp: { ok: boolean; code?: string; message?: string; point?: EmergencyLocationPointDto }) => void,
+        ) => {
+          if (!user || !payload?.incidentId || !deps.aeroShieldService) {
+            ack?.({ ok: false, code: "FORBIDDEN", message: "Unauthorized emergency GPS update." });
+            return;
+          }
+          const parsed = EmergencyLocationUpdateSchema.safeParse({
+            latitude: payload.latitude,
+            longitude: payload.longitude,
+            accuracyMeters: payload.accuracyMeters,
+            heading: payload.heading,
+            speedKmh: payload.speedKmh,
+            consentGranted: payload.consentGranted,
+            isPostExit: payload.isPostExit,
+          });
+          if (!parsed.success) {
+            ack?.({
+              ok: false,
+              code: "VALIDATION_ERROR",
+              message: parsed.error.issues[0]?.message ?? "Invalid emergency GPS payload.",
+            });
+            return;
+          }
+          try {
+            const point = await deps.aeroShieldService.recordPassengerEmergencyLocation(
+              user,
+              payload.incidentId,
+              parsed.data,
+            );
+            ack?.({ ok: true, point });
+          } catch (err) {
+            const code =
+              typeof err === "object" && err && "code" in err
+                ? String((err as { code?: unknown }).code ?? "FORBIDDEN")
+                : "FORBIDDEN";
+            ack?.({
+              ok: false,
+              code,
+              message: err instanceof Error ? err.message : "Emergency GPS update rejected.",
+            });
+          }
+        },
+      );
+
+      socket.on(
         "share:join",
         async (
           payload: { token?: string },
@@ -264,10 +400,37 @@ export class RealtimeHub {
 
   public emitSafetyAnomaly(bookingId: string, anomaly: SafetyAnomalyAlertDto): void {
     this.io?.to(`ride:${bookingId}`).emit("safety:anomaly", anomaly);
+    this.io?.to("admin:command").emit("admin:anomaly", anomaly);
   }
 
   public emitCheckInPrompt(userId: string, checkIn: SafetyCheckInDto): void {
     this.io?.to(`user:${userId}`).emit("safety:checkin_prompt", checkIn);
+  }
+
+  public emitAdminSosAlert(
+    incident: AdminSafetyIncidentDto | AdminEmergencyIncidentDetailDto,
+  ): void {
+    this.io?.to("admin:command").emit("admin:sos_alert", incident);
+  }
+
+  public emitAdminSosEscalated(incident: AdminSafetyIncidentDto): void {
+    this.io?.to("admin:command").emit("admin:sos_escalated", incident);
+  }
+
+  public emitAdminEmergencyLocation(payload: {
+    incidentId: string;
+    rideBookingId: string | null;
+    point: EmergencyLocationPointDto;
+  }): void {
+    this.io?.to("admin:command").emit("admin:emergency_location", payload);
+  }
+
+  public emitPassengerSosStatus(
+    userId: string,
+    payload: Partial<PassengerEmergencyIncidentDto> & { id: string },
+  ): void {
+    // Confidential: emits ONLY to the reporting passenger's private user room — never to ride room!
+    this.io?.to(`user:${userId}`).emit("safety:sos_status", payload);
   }
 }
 

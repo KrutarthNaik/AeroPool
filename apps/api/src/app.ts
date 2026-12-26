@@ -183,14 +183,19 @@ export function createApp(env: AppEnv, deps: AppDependencies = {}): Express {
       delayThresholdMinutes: env.AEROSHIELD_DELAY_THRESHOLD_MINUTES,
       anomalyCooldownSeconds: env.AEROSHIELD_ANOMALY_COOLDOWN_SECONDS,
       staleGpsThresholdSeconds: env.GPS_STALE_THRESHOLD_SECONDS,
+      sosEscalationReminderSeconds: env.AEROSHIELD_SOS_ESCALATION_REMINDER_SECONDS,
+      sosEscalationCriticalSeconds: env.AEROSHIELD_SOS_ESCALATION_CRITICAL_SECONDS,
     },
   );
   const enableAeroShieldHooks =
     Boolean(deps.aeroShieldRepository) || env.NODE_ENV !== "test";
   if (enableAeroShieldHooks) {
-    safetyService.setLocationRecordedHook((bookingId, ping, dur) =>
-      aeroShieldService.evaluateDriverLocationPing(bookingId, ping, dur),
-    );
+    safetyService.setLocationRecordedHook(async (bookingId, ping, dur) => {
+      await Promise.allSettled([
+        aeroShieldService.evaluateDriverLocationPing(bookingId, ping, dur),
+        aeroShieldService.mirrorCabLocationToActiveEmergencies(bookingId, ping),
+      ]);
+    });
   }
   const identityResolver: AuthIdentityResolver =
     deps.identityResolver ?? createAuthIdentityResolver(env);
@@ -215,11 +220,13 @@ export function createApp(env: AppEnv, deps: AppDependencies = {}): Express {
   );
 
   app.locals.realtimeHub = realtimeHub;
+  app.locals.aeroShieldService = aeroShieldService;
   app.locals.socketDeps = {
     corsOrigins: env.corsOrigins,
     authRepository,
     identityResolver,
     safetyService,
+    aeroShieldService,
   };
 
   app.use("/api/v1", createHealthRouter(env, deps.dbHealthCheck));

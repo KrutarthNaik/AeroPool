@@ -4,7 +4,9 @@ import {
   AdminAnalyticsQuerySchema,
   AdminAuditLogsQuerySchema,
   AdminCancelRideSchema,
+  AdminDismissAnomalySchema,
   AdminDisputesQuerySchema,
+  AdminEmergencyActionSchema,
   AdminMarkCommissionSettledSchema,
   AdminUnpaidReviewSchema,
   AdminIncidentsQuerySchema,
@@ -807,6 +809,94 @@ export function createAdminRouter(
       const query = parseBody(AdminAeroShieldQuerySchema, req.query);
       const data = await requireAeroShield().getAdminControlCenter(query);
       res.status(200).json(data);
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.get("/aeroshield/incidents/:incidentId/detail", async (req, res, next) => {
+    try {
+      const incidentId = req.params.incidentId;
+      if (typeof incidentId !== "string" || !incidentId) {
+        throw new AppError("Incident ID is required.", 400, "VALIDATION_ERROR");
+      }
+      const detail = await requireAeroShield().getAdminEmergencyIncidentDetail(incidentId);
+      await audit(
+        req,
+        "ADMIN_EMERGENCY_DOSSIER_VIEWED",
+        "SafetySosAlert",
+        incidentId,
+        "Admin opened emergency incident dossier & live map",
+      );
+      res.status(200).json({ success: true, detail });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.post("/aeroshield/incidents/:incidentId/actions", async (req, res, next) => {
+    try {
+      const incidentId = req.params.incidentId;
+      if (typeof incidentId !== "string" || !incidentId) {
+        throw new AppError("Incident ID is required.", 400, "VALIDATION_ERROR");
+      }
+      const data = parseBody(AdminEmergencyActionSchema, req.body);
+      const detail = await requireAeroShield().handleAdminEmergencyAction(
+        incidentId,
+        req.aeroAuth!.user.id,
+        data,
+      );
+      await audit(
+        req,
+        `ADMIN_EMERGENCY_${data.action}`,
+        "SafetySosAlert",
+        incidentId,
+        data.note ?? null,
+        { action: data.action, severity: data.severity ?? null },
+      );
+      res.status(200).json({ success: true, detail });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.post("/aeroshield/escalations/run", async (req, res, next) => {
+    try {
+      const escalatedCount = await requireAeroShield().runSosEscalationCheck();
+      await audit(
+        req,
+        "AEROSHIELD_ESCALATION_SWEEP",
+        "SafetySosAlert",
+        "system",
+        `Escalated ${escalatedCount} unacknowledged SOS alert(s)`,
+      );
+      res.status(200).json({ success: true, escalatedCount });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.patch("/aeroshield/anomalies/:anomalyId/dismiss", async (req, res, next) => {
+    try {
+      const anomalyId = req.params.anomalyId;
+      if (typeof anomalyId !== "string" || !anomalyId) {
+        throw new AppError("Anomaly ID is required.", 400, "VALIDATION_ERROR");
+      }
+      const data = parseBody(AdminDismissAnomalySchema, req.body);
+      const anomaly = await requireAeroShield().dismissAnomalyAlert(
+        anomalyId,
+        req.aeroAuth!.user.id,
+        data.resolution,
+        data.note,
+      );
+      await audit(
+        req,
+        `ANOMALY_${data.resolution}`,
+        "SafetyAnomalyAlert",
+        anomalyId,
+        data.note,
+      );
+      res.status(200).json({ success: true, anomaly });
     } catch (error) {
       next(error);
     }

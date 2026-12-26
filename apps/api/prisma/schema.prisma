@@ -118,14 +118,29 @@ enum SafetyIncidentType {
   SAFE_EXIT_REQUEST
   DISCREET_ASSISTANCE
   EMERGENCY_SOS
+  SILENT_SOS
   DRIVER_SUBSTITUTION_REPORT
+  VEHICLE_CHANGE_ALERT
   POST_RIDE_CONCERN
 }
 
 enum SafetyCheckInResponse {
   SAFE
+  UNCOMFORTABLE
   NEED_ASSISTANCE
   EMERGENCY
+}
+
+enum EmergencyLocationSource {
+  PASSENGER
+  CAB
+}
+
+enum SosDeliveryState {
+  RECEIVED_BY_SERVER
+  ACKNOWLEDGED_BY_RESPONDER
+  ASSISTANCE_COORDINATING
+  RESOLVED
 }
 
 enum SafetyBlockScope {
@@ -257,6 +272,7 @@ model DriverProfile {
   partnerOperatorName String?
   vehicleCategory     VehicleCategory                        @default(SEDAN)
   vehicleMakeModel    String
+  vehicleColor        String?
   vehiclePlateNumber  String                                 @unique
   seatCapacity        Int                                    @default(3)
   luggageCapacity     Int                                    @default(3)
@@ -837,16 +853,18 @@ model RideLiveLocation {
 }
 
 model TripShareLink {
-  id                 String    @id @default(cuid())
-  rideBookingId      String
-  createdByUserId    String
-  passengerProfileId String?
-  shareOwnAreaOnly   Boolean   @default(true)
-  tokenHash          String    @unique
-  recipientLabel     String?
-  expiresAt          DateTime
-  revokedAt          DateTime?
-  createdAt          DateTime  @default(now())
+  id                        String    @id @default(cuid())
+  rideBookingId             String
+  createdByUserId           String
+  passengerProfileId        String?
+  shareOwnAreaOnly          Boolean   @default(true)
+  continueOnEmergencyExit   Boolean   @default(false)
+  activeEmergencyIncidentId String?
+  tokenHash                 String    @unique
+  recipientLabel            String?
+  expiresAt                 DateTime
+  revokedAt                 DateTime?
+  createdAt                 DateTime  @default(now())
 
   rideBooking RideBooking @relation(fields: [rideBookingId], references: [id], onDelete: Cascade)
 
@@ -866,6 +884,19 @@ model SafetySosAlert {
   ownerAdminId                   String?
   escalationHistoryJson          Json?
   isConfidential                 Boolean                @default(true)
+  isSilent                       Boolean                @default(false)
+  deliveryState                  SosDeliveryState       @default(RECEIVED_BY_SERVER)
+  clientIncidentId               String?                @unique
+  incidentDossierJson            Json?
+  correlationGroupId             String?
+  escalationLevel                Int                    @default(0)
+  lastEscalatedAt                DateTime?
+  passengerExitedVehicle       Boolean                @default(false)
+  postExitLocationConsent        Boolean                @default(false)
+  safeExitRequested              Boolean                @default(false)
+  alternativeRideRequested       Boolean                @default(false)
+  acknowledgedByAdminId          String?
+  coordinatingAt                 DateTime?
   safetyRefundStatus             String?
   safetyRefundNotes              String?
   latitude                       Float?
@@ -880,11 +911,35 @@ model SafetySosAlert {
   createdAt                      DateTime               @default(now())
   updatedAt                      DateTime               @updatedAt
 
-  rideBooking RideBooking? @relation(fields: [rideBookingId], references: [id], onDelete: SetNull)
+  rideBooking        RideBooking?             @relation(fields: [rideBookingId], references: [id], onDelete: SetNull)
+  emergencyLocations EmergencyLocationPoint[]
 
   @@index([status, severity, createdAt])
   @@index([rideBookingId])
   @@index([incidentType])
+  @@index([correlationGroupId])
+  @@index([deliveryState, createdAt])
+}
+
+model EmergencyLocationPoint {
+  id             String                  @id @default(cuid())
+  incidentId     String
+  rideBookingId  String?
+  userId         String
+  source         EmergencyLocationSource
+  latitude       Float
+  longitude      Float
+  accuracyMeters Float?
+  heading        Float?
+  speedKmh       Float?
+  consentGranted Boolean                 @default(true)
+  isPostExit     Boolean                 @default(false)
+  recordedAt     DateTime                @default(now())
+
+  incident SafetySosAlert @relation(fields: [incidentId], references: [id], onDelete: Cascade)
+
+  @@index([incidentId, source, recordedAt])
+  @@index([rideBookingId, recordedAt])
 }
 
 model RideFeedback {

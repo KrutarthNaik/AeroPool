@@ -122,6 +122,32 @@ export function createDriverRouter(
       const data = parseBody(UpdateDriverVehicleSchema, req.body);
       await dispatchRepository.updateVehicleProfile(req.aeroAuth!.user.id, data);
       const consoleDto = await dispatchRepository.getDriverConsole(req.aeroAuth!.user.id);
+      if (consoleDto?.activeAssignment && realtimeHooks?.aeroShieldService) {
+        const svc = realtimeHooks.aeroShieldService as {
+          handleDriverOrVehicleChange?: (
+            bookingId: string,
+            reason: string,
+            vehicleColorChanged?: boolean,
+          ) => Promise<unknown>;
+          handleDriverOrCompositionChange: (bookingId: string, reason: string) => Promise<unknown>;
+        };
+        if (typeof svc.handleDriverOrVehicleChange === "function") {
+          void svc
+            .handleDriverOrVehicleChange(
+              consoleDto.activeAssignment.rideBookingId,
+              "Assigned vehicle details were updated.",
+              Boolean(data.vehicleColor),
+            )
+            .catch(() => undefined);
+        } else {
+          void svc
+            .handleDriverOrCompositionChange(
+              consoleDto.activeAssignment.rideBookingId,
+              "Assigned vehicle details were updated.",
+            )
+            .catch(() => undefined);
+        }
+      }
       res.status(200).json(consoleDto);
     } catch (error) {
       next(error);

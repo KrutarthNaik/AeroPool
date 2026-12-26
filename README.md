@@ -35,6 +35,7 @@ AeroPool/
 - **Backend**: Node.js, Express, TypeScript, Socket.IO
 - **Database**: PostgreSQL, PostGIS, Prisma (cloud target: **Neon**)
 - **Integrations**: **Supabase Auth** (Email/Password, Google OAuth, SSR cookies), **Geoapify + Leaflet.js**, **Aviationstack**, **Razorpay** (Standard Checkout + Route settlements), **OneSignal** (Web Push v16, with optional FCM fallback)
+- **Safety Framework**: **AeroShield 2.0 — Intelligent Passenger Protection** (Emergency & Silent SOS with frozen dossier, independent passenger/cab live tracking with post-exit consent, offline SOS queue with idempotent retry, automated escalation sweep, Safe Exit landmarks with non-guarantee disclaimer, Guardian Mode Plus, driver/vehicle change alerts, and Admin Emergency Command Center)
 - **Deployment & Design**: Frontend on **Vercel** (`apps/web/vercel.json`), Backend on **Render** (`render.yaml`) or **Railway** (`railway.json`), Cloud DB on **Neon** (PostgreSQL + PostGIS), UI/UX via **Figma MCP**
 - **Guides**: [Deployment & Production Runbook](docs/DEPLOYMENT.md) • [OneSignal Web Push Setup](docs/ONESIGNAL_SETUP.md) • [Project Status](docs/PROJECT_STATUS.md)
 

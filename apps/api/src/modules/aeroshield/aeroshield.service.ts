@@ -3,21 +3,29 @@ import {
   AEROSHIELD_CODE_OF_CONDUCT_CLAUSES,
   AEROSHIELD_CODE_OF_CONDUCT_VERSION,
   detectJourneyAnomalies,
+  getSosDeliveryStateLabel,
   haversineDistanceMeters,
   maskFirstName,
   MUMBAI_AIRPORT,
   SAFE_EXIT_GUIDANCE,
+  SAFE_EXIT_NON_GUARANTEE_DISCLAIMER,
   SAFE_EXIT_PUBLIC_LANDMARKS_BOM,
+  type AdminEmergencyAction,
+  type AdminEmergencyIncidentDetailDto,
   type AdminSafetyControlCenterDto,
   type AdminSafetyIncidentDto,
   type AeroShieldProfileDto,
   type AppealStatus,
   type AuthUserDto,
+  type EmergencyIncidentDossierDto,
+  type EmergencyLocationPointDto,
+  type EmergencyTrackSnapshotDto,
   type GpsTrackPoint,
   type GuardianActivationResponseDto,
   type GuardianDeliveryStatus,
   type GuardianEventType,
   type IdentityDocumentType,
+  type PassengerEmergencyIncidentDto,
   type RideManifestDto,
   type RideMonitoringDto,
   type SafeExitLandmark,
@@ -59,6 +67,8 @@ export interface AeroShieldConfig {
   delayThresholdMinutes: number;
   anomalyCooldownSeconds: number;
   staleGpsThresholdSeconds: number;
+  sosEscalationReminderSeconds?: number;
+  sosEscalationCriticalSeconds?: number;
 }
 
 const DEFAULT_CONFIG: AeroShieldConfig = {
@@ -69,6 +79,8 @@ const DEFAULT_CONFIG: AeroShieldConfig = {
   delayThresholdMinutes: 20,
   anomalyCooldownSeconds: 300,
   staleGpsThresholdSeconds: 45,
+  sosEscalationReminderSeconds: 120,
+  sosEscalationCriticalSeconds: 300,
 };
 
 export interface SafetyCenterActionResult {
@@ -360,7 +372,12 @@ export class AeroShieldService {
   public async activateGuardianMode(
     user: AuthUserDto,
     bookingId: string,
-    input: { trustedContactIds?: string[]; expiresInMinutes: number; shareOwnAreaOnly: boolean },
+    input: {
+      trustedContactIds?: string[];
+      expiresInMinutes: number;
+      shareOwnAreaOnly: boolean;
+      continueOnEmergencyExit?: boolean;
+    },
   ): Promise<GuardianActivationResponseDto> {
     const ctx = await this.repository.getBookingManifestContext(bookingId);
     if (!ctx) throw new AppError("Ride booking not found.", 404, "BOOKING_NOT_FOUND");
@@ -381,6 +398,7 @@ export class AeroShieldService {
       createdByUserId: user.id,
       passengerProfileId: member.passengerProfileId,
       shareOwnAreaOnly: input.shareOwnAreaOnly,
+      continueOnEmergencyExit: Boolean(input.continueOnEmergencyExit),
       tokenHash: hashGuardianToken(rawToken),
       recipientLabel:
         selected.length > 0
@@ -562,8 +580,135 @@ export class AeroShieldService {
     return newVersion;
   }
 
-  public async confirmSafeArrival(user: AuthUserDto, bookingId: string) {
-    return this.repository.confirmSafeArrival(bookingId, user.id, this.nowFn());
+  public async confirmSafeArrival(
+    user: AuthUserDto,
+    bookingId: string,
+    input?: {
+      reachedSafely?: boolean;
+      experiencedUncomfortableBehavior?: boolean;
+      reportConcern?: boolean;
+      concernNotes?: string;
+      blockDriver?: boolean;
+      blockCoPassengerDropOffOrder?: number;
+      notifyTrustedContacts?: boolean;
+    },
+  ) {
+    const base = await this.repository.confirmSafeArrival(bookingId, user.id, this.nowFn());
+    let incidentCreatedId: string | null = null;
+    const ctx = await this.repository.getBookingManifestContext(bookingId);
+
+    if (
+      input &&
+      (input.reachedSafely === false || input.experiencedUncomfortableBehavior || input.reportConcern)
+    ) {
+      const incident = await this.repository.createSafetyIncident({
+        rideBookingId: bookingId,
+        reporterUserId: user.id,
+        reporterRole: user.role,
+        incidentType: input.reachedSafely === false ? "EMERGENCY_SOS" : "POST_RIDE_CONCERN",
+        severity: input.reachedSafely === false ? "CRITICAL" : "HIGH",
+        subjectType: "UNKNOWN",
+        subjectUserId: null,
+        latitude: null,
+        longitude: null,
+        notes:
+          input.concernNotes?.trim() ||
+          (input.reachedSafely === false
+            ? "Passenger indicated they did not reach safely during post-ride arrival check."
+            : "Passenger reported uncomfortable behaviour during post-ride arrival check."),
+        trustedContactShared: Boolean(input.notifyTrustedContacts),
+        isConfidential: true,
+        isSilent: true,
+        correlationGroupId: `ride_sos:${bookingId}`,
+      });
+      incidentCreatedId = incident.id;
+      this.deps.realtimeHub?.emitAdminSosAlert?.(incident);
+    }
+
+    if (input?.blockDriver && ctx?.driver) {
+      await this.repository
+        .createSafetyBlock({
+          blockerUserId: user.id,
+          blockedUserId: ctx.driver.userId,
+          scope: "DRIVER",
+          note: "Private block requested during post-ride safety check-in",
+        })
+        .catch(() => undefined);
+    }
+    if (input?.blockCoPassengerDropOffOrder && ctx) {
+      const target = ctx.members.find(
+        (m) => m.dropOffOrder === input.blockCoPassengerDropOffOrder && m.userId !== user.id,
+      );
+      if (target) {
+        await this.repository
+          .createSafetyBlock({
+            blockerUserId: user.id,
+            blockedUserId: target.userId,
+            scope: "CO_PASSENGER",
+            note: "Private block requested during post-ride safety check-in",
+          })
+          .catch(() => undefined);
+      }
+    }
+    if (input?.notifyTrustedContacts && ctx) {
+      const member = ctx.members.find((m) => m.userId === user.id);
+      await this.notifyGuardiansForBookingEvent(
+        bookingId,
+        input.reachedSafely === false ? "GUARDIAN_SAFETY_ALERT" : "GUARDIAN_DROPPED_OFF",
+        input.reachedSafely === false
+          ? "Post-ride arrival check-in flagged that assistance may be needed."
+          : "Passenger confirmed reaching their destination safely.",
+        member?.passengerProfileId,
+      ).catch(() => undefined);
+    }
+
+    return {
+      ...base,
+      incidentCreatedId,
+      paymentBlocked: false as const,
+    };
+  }
+
+  public async handleDriverOrVehicleChange(
+    bookingId: string,
+    reason: string,
+    vehicleColorChanged = false,
+  ): Promise<{ manifestVersion: number; preferenceViolation: string | null }> {
+    const newVersion = await this.handleDriverOrCompositionChange(bookingId, reason);
+    const ctx = await this.repository.getBookingManifestContext(bookingId);
+    let preferenceViolation: string | null = null;
+    if (ctx?.driver) {
+      if (
+        ctx.safetyPreferences.womanDriverRequired &&
+        ctx.driver.genderEligibilityStatus !== "VERIFIED_WOMAN"
+      ) {
+        preferenceViolation =
+          "Assigned driver does not hold verified woman-driver eligibility required by this ride.";
+      }
+      if (!ctx.driver.verified) {
+        preferenceViolation = "Assigned driver verification is not VERIFIED.";
+      }
+      const alert = await this.repository.recordAnomalyAlert({
+        rideBookingId: bookingId,
+        incidentType: "VEHICLE_CHANGE_ALERT",
+        severity: preferenceViolation ? "CRITICAL" : "HIGH",
+        summary: preferenceViolation
+          ? `${preferenceViolation} (${reason})`
+          : `${reason} Updated vehicle: ${ctx.driver.vehicleMakeModel}${ctx.driver.vehicleColor ? ` (${ctx.driver.vehicleColor})` : ""} • ${ctx.driver.vehiclePlateNumber}.`,
+        metadata: {
+          manifestVersion: newVersion,
+          vehicleColorChanged,
+          vehiclePlateNumber: ctx.driver.vehiclePlateNumber,
+          vehicleColor: ctx.driver.vehicleColor,
+          preferenceViolation,
+        },
+        dedupeKey: `vehicle_change:${bookingId}:v${newVersion}`,
+      });
+      if (alert) {
+        this.deps.realtimeHub?.emitSafetyAnomaly?.(bookingId, alert);
+      }
+    }
+    return { manifestVersion: newVersion, preferenceViolation };
   }
 
   // -------------------------------------------------------------------------
@@ -782,8 +927,8 @@ export class AeroShieldService {
       notes ?? null,
       now,
     );
-    if (response === "NEED_ASSISTANCE" || response === "EMERGENCY") {
-      await this.repository.createSafetyIncident({
+    if (response === "UNCOMFORTABLE" || response === "NEED_ASSISTANCE" || response === "EMERGENCY") {
+      const incident = await this.repository.createSafetyIncident({
         rideBookingId: bookingId,
         reporterUserId: user.id,
         reporterRole: user.role,
@@ -796,7 +941,10 @@ export class AeroShieldService {
         notes: notes || `Passenger responded ${response} to private AeroShield check-in.`,
         trustedContactShared: response === "EMERGENCY",
         isConfidential: true,
+        isSilent: response !== "EMERGENCY",
+        correlationGroupId: `ride_sos:${bookingId}`,
       });
+      this.deps.realtimeHub?.emitAdminSosAlert?.(incident);
       if (response === "EMERGENCY") {
         void this.notifyGuardiansForBookingEvent(
           bookingId,
@@ -1156,14 +1304,28 @@ export class AeroShieldService {
         hoursNote: this.config.responderHoursNote,
         is24x7Monitored: false,
       },
+      onlineRespondersCount: this.deps.realtimeHub?.getOnlineAdminCount?.() ?? 0,
       analytics: {
         openIncidents,
+        unacknowledgedSosCount: raw.incidents.filter(
+          (i) =>
+            i.status === "OPEN" &&
+            ["EMERGENCY_SOS", "SILENT_SOS", "SAFE_EXIT_REQUEST"].includes(i.incidentType),
+        ).length,
+        multiPassengerSosRides: new Set(
+          raw.incidents
+            .filter((i) => i.correlationGroupId && i.correlatedIncidentCount >= 2)
+            .map((i) => i.correlationGroupId),
+        ).size,
         acknowledgedIncidents,
         investigatingIncidents,
         resolvedIncidents,
         criticalOpenCount,
         staleGpsActiveRides: raw.staleGpsActiveRides,
         overdueCheckIns: raw.overdueCheckIns,
+        safetyPaymentDisputesCount: raw.incidents.filter(
+          (i) => i.safetyRefundStatus === "PENDING_REVIEW",
+        ).length,
         avgAcknowledgeMinutes: avg(ackDurations),
         avgResolveMinutes: avg(resDurations),
       },
@@ -1173,6 +1335,573 @@ export class AeroShieldService {
       pendingCompanions: raw.pendingCompanions,
       appeals: raw.appeals,
     };
+  }
+
+  // -------------------------------------------------------------------------
+  // AeroShield 2.0: Advanced Emergency SOS, Silent SOS, Dual GPS & Command
+  // -------------------------------------------------------------------------
+
+  private buildResponderAvailability() {
+    return {
+      humanResponderAvailable: this.config.humanResponderAvailable,
+      hoursNote: this.config.responderHoursNote,
+      is24x7Monitored: false as const,
+    };
+  }
+
+  private toPassengerEmergencyDto(
+    inc: AdminSafetyIncidentDto & { clientIncidentId?: string | null },
+    pickupTerminal: "T1" | "T2" = "T2",
+    guardianNotifications?: Awaited<ReturnType<AeroShieldRepository["listGuardianNotifications"]>>,
+  ): PassengerEmergencyIncidentDto {
+    const responder = this.buildResponderAvailability();
+    const deliveryLabel = getSosDeliveryStateLabel(inc.deliveryState);
+    const emergencyNote = inc.isSilent
+      ? "Silent SOS received by AeroPool server — no alarm will sound inside the cab, and the driver/co-passengers are not notified. Police/112 were NOT automatically contacted."
+      : responder.humanResponderAvailable
+        ? "SOS received by AeroPool server. Human responders have been alerted — police/112 were NOT automatically contacted."
+        : "SOS received by AeroPool server. No 24/7 responder is currently on duty — please dial 112 directly if in immediate danger.";
+
+    return {
+      id: inc.id,
+      rideBookingId: inc.rideBookingId,
+      clientIncidentId: inc.clientIncidentId ?? null,
+      incidentType: inc.incidentType,
+      severity: inc.severity,
+      status: inc.status,
+      isSilent: inc.isSilent,
+      deliveryState: inc.deliveryState,
+      deliveryStateLabel: deliveryLabel,
+      escalationLevel: inc.escalationLevel,
+      safeExitRequested: inc.safeExitRequested,
+      alternativeRideRequested: inc.alternativeRideRequested,
+      passengerExitedVehicle: inc.passengerExitedVehicle,
+      postExitLocationConsent: inc.postExitLocationConsent,
+      trustedContactShared: inc.trustedContactShared,
+      emergencyServicesAutoContacted: false,
+      latitude: inc.latitude,
+      longitude: inc.longitude,
+      acknowledgedAt: inc.acknowledgedAt,
+      coordinatingAt: inc.coordinatingAt,
+      resolvedAt: inc.resolvedAt,
+      createdAt: inc.createdAt,
+      responderAvailability: responder,
+      safeExitLandmarks: this.pickNearestSafeExitLandmarks(
+        inc.latitude,
+        inc.longitude,
+        pickupTerminal,
+      ),
+      safeExitNonGuaranteeDisclaimer: SAFE_EXIT_NON_GUARANTEE_DISCLAIMER,
+      emergencyNote,
+      ...(guardianNotifications ? { guardianNotifications } : {}),
+    };
+  }
+
+  public async triggerAdvancedSos(
+    user: AuthUserDto,
+    input: {
+      rideBookingId?: string;
+      mode: "EMERGENCY_SOS" | "SILENT_SOS";
+      clientIncidentId?: string;
+      notes?: string;
+      latitude?: number;
+      longitude?: number;
+      accuracyMeters?: number;
+      heading?: number;
+      speedKmh?: number;
+      gpsUnavailableReason?: string;
+      notifyTrustedContacts: boolean;
+      safeExitRequested: boolean;
+      alternativeRideRequested: boolean;
+      passengerExitedVehicle: boolean;
+      postExitLocationConsent: boolean;
+    },
+  ): Promise<PassengerEmergencyIncidentDto> {
+    const now = this.nowFn();
+
+    // Idempotent offline retry check — never duplicate incidents for the same clientIncidentId.
+    if (input.clientIncidentId) {
+      const existing = await this.repository.findIncidentByClientId(user.id, input.clientIncidentId);
+      if (existing) {
+        return this.toPassengerEmergencyDto(existing);
+      }
+    }
+
+    let ctx = null;
+    if (input.rideBookingId) {
+      ctx = await this.repository.getBookingManifestContext(input.rideBookingId);
+      if (!ctx) throw new AppError("Ride booking not found.", 404, "BOOKING_NOT_FOUND");
+      if (!this.isParticipant(user, ctx)) {
+        throw new AppError("Forbidden.", 403, "FORBIDDEN");
+      }
+    }
+
+    const member = ctx?.members.find((m) => m.userId === user.id) ?? null;
+    const recentAnomalies = input.rideBookingId
+      ? await this.repository.listAnomaliesForBooking(input.rideBookingId)
+      : [];
+
+    const terminalCode = ctx?.pickupTerminal ?? "T2";
+    const terminalMeta =
+      MUMBAI_AIRPORT.terminals.find((t) => t.code === terminalCode) ??
+      MUMBAI_AIRPORT.terminals[0]!;
+
+    const dossier: EmergencyIncidentDossierDto = {
+      capturedAt: now.toISOString(),
+      passenger: {
+        userId: user.id,
+        passengerProfileId: member?.passengerProfileId ?? null,
+        fullName: member?.fullName ?? user.fullName,
+        verifiedPhone: member?.phone ?? user.phone,
+        verificationStatus: member?.verificationStatus ?? "PENDING",
+        bookingId: ctx?.bookingId ?? null,
+        individualDestination: member?.destinationAddress ?? member?.generalArea ?? null,
+        generalArea: member?.generalArea ?? null,
+      },
+      driver: ctx?.driver
+        ? {
+            userId: ctx.driver.userId,
+            driverProfileId: ctx.driver.driverProfileId,
+            fullName: ctx.driver.fullName,
+            verifiedPhone: ctx.driver.phone,
+            verificationStatus: ctx.driver.verificationStatus,
+          }
+        : null,
+      vehicle: ctx?.driver
+        ? {
+            registrationNumber: ctx.driver.vehiclePlateNumber,
+            makeModel: ctx.driver.vehicleMakeModel,
+            color: ctx.driver.vehicleColor,
+            category: ctx.driver.vehicleCategory,
+            verificationStatus: ctx.driver.verificationStatus,
+          }
+        : null,
+      journey: ctx
+        ? {
+            rideBookingId: ctx.bookingId,
+            status: ctx.status,
+            pickupTerminal: ctx.pickupTerminal,
+            pickupLocationLabel: terminalMeta.pickupZoneLabel,
+            pickupCoordinates: {
+              latitude: terminalMeta.latitude,
+              longitude: terminalMeta.longitude,
+            },
+            approvedRoutePoints: [
+              { latitude: terminalMeta.latitude, longitude: terminalMeta.longitude },
+              ...ctx.members.map((m) => ({ latitude: m.latitude, longitude: m.longitude })),
+            ],
+            dropOffSequence: ctx.members
+              .slice()
+              .sort((a, b) => a.dropOffOrder - b.dropOffOrder)
+              .map((m) => ({
+                dropOffOrder: m.dropOffOrder,
+                generalArea: m.generalArea,
+                status: m.status,
+                boardedAt: m.boardedAt ? m.boardedAt.toISOString() : null,
+                droppedOffAt: m.droppedOffAt ? m.droppedOffAt.toISOString() : null,
+              })),
+            authorizedManifest: ctx.members
+              .slice()
+              .sort((a, b) => a.dropOffOrder - b.dropOffOrder)
+              .map((m) => ({
+                userId: m.userId,
+                maskedFirstName: maskFirstName(m.fullName),
+                verificationStatus: m.verificationStatus,
+                seatCount: m.seatCount,
+                companionsVerified: m.companionsVerified,
+                dropOffOrder: m.dropOffOrder,
+              })),
+            sosActivatedAt: now.toISOString(),
+            recentAnomalies: recentAnomalies.slice(0, 10).map((a) => ({
+              id: a.id,
+              incidentType: a.incidentType,
+              severity: a.severity,
+              summary: a.summary,
+              createdAt: a.createdAt,
+            })),
+          }
+        : null,
+    };
+
+    const isSilent = input.mode === "SILENT_SOS";
+    const baseNote =
+      input.notes?.trim() ||
+      (isSilent
+        ? "Passenger activated Silent SOS (discreet — no alarm sounded)."
+        : "Passenger activated Emergency SOS.");
+    const noteWithGps =
+      input.latitude === undefined && input.gpsUnavailableReason
+        ? `${baseNote} [GPS unavailable at activation: ${input.gpsUnavailableReason}]`
+        : baseNote;
+
+    // Never delay SOS waiting for GPS — persist immediately even without coordinates.
+    const created = await this.repository.createSafetyIncident({
+      rideBookingId: input.rideBookingId ?? null,
+      reporterUserId: user.id,
+      reporterRole: user.role,
+      incidentType: isSilent ? "SILENT_SOS" : "EMERGENCY_SOS",
+      severity: "CRITICAL",
+      subjectType: "UNKNOWN",
+      subjectUserId: null,
+      latitude: input.latitude ?? null,
+      longitude: input.longitude ?? null,
+      notes: noteWithGps,
+      trustedContactShared: input.notifyTrustedContacts,
+      isConfidential: true,
+      isSilent,
+      deliveryState: "RECEIVED_BY_SERVER",
+      clientIncidentId: input.clientIncidentId ?? null,
+      incidentDossier: dossier,
+      correlationGroupId: input.rideBookingId ? `ride_sos:${input.rideBookingId}` : null,
+      safeExitRequested: input.safeExitRequested,
+      alternativeRideRequested: input.alternativeRideRequested,
+      passengerExitedVehicle: input.passengerExitedVehicle,
+      postExitLocationConsent: input.postExitLocationConsent,
+    });
+
+    if (input.latitude !== undefined && input.longitude !== undefined) {
+      await this.repository.appendEmergencyLocation({
+        incidentId: created.id,
+        rideBookingId: input.rideBookingId ?? null,
+        userId: user.id,
+        source: "PASSENGER",
+        latitude: input.latitude,
+        longitude: input.longitude,
+        accuracyMeters: input.accuracyMeters ?? null,
+        heading: input.heading ?? null,
+        speedKmh: input.speedKmh ?? null,
+        consentGranted: true,
+        isPostExit: input.passengerExitedVehicle,
+        recordedAt: now,
+      });
+    }
+
+    if (input.postExitLocationConsent && member && input.rideBookingId) {
+      await this.repository.markShareLinksForEmergencyContinuity(
+        input.rideBookingId,
+        member.passengerProfileId,
+        created.id,
+      );
+    }
+
+    // Auto-notify all authorized safety admins immediately via Socket.IO + OneSignal push.
+    // Never notify driver or co-passengers!
+    this.deps.realtimeHub?.emitAdminSosAlert?.(created);
+    if (this.deps.notificationsService) {
+      const adminIds = await this.repository.listAdminUserIds();
+      if (adminIds.length > 0) {
+        await this.deps.notificationsService
+          .notifyUsers({
+            userIds: adminIds,
+            rideBookingId: input.rideBookingId ?? null,
+            eventType: "SOS_ALERT",
+            title: isSilent ? "CRITICAL: Silent SOS Activated" : "CRITICAL: Emergency SOS Activated",
+            body: `Incident ${created.id.slice(-6)}${created.correlatedIncidentCount >= 2 ? " (MULTI-PASSENGER SOS)" : ""} — open Admin Command Center immediately.`,
+            dedupeKey: `sos_admin:${created.id}`,
+            url: "/admin",
+          })
+          .catch(() => undefined);
+      }
+    }
+
+    let guardianLogs;
+    if (input.notifyTrustedContacts && input.rideBookingId) {
+      await this.notifyGuardiansForBookingEvent(
+        input.rideBookingId,
+        "GUARDIAN_SAFETY_ALERT",
+        isSilent
+          ? "Your trusted contact discreetly requested safety assistance on an AeroPool ride."
+          : "Your trusted contact pressed Emergency SOS on an AeroPool ride.",
+        member?.passengerProfileId,
+      ).catch(() => undefined);
+      guardianLogs = await this.repository.listGuardianNotifications(input.rideBookingId, user.id);
+    }
+
+    const dto = this.toPassengerEmergencyDto(
+      { ...created, clientIncidentId: input.clientIncidentId ?? null },
+      terminalCode,
+      guardianLogs,
+    );
+    this.deps.realtimeHub?.emitPassengerSosStatus?.(user.id, dto);
+    return dto;
+  }
+
+  public async listOwnEmergencyIncidents(user: AuthUserDto): Promise<PassengerEmergencyIncidentDto[]> {
+    const rows = await this.repository.listOwnEmergencyIncidents(user.id);
+    return rows.map((r) => this.toPassengerEmergencyDto(r));
+  }
+
+  public async recordPassengerEmergencyLocation(
+    user: AuthUserDto,
+    incidentId: string,
+    input: {
+      latitude: number;
+      longitude: number;
+      accuracyMeters?: number;
+      heading?: number;
+      speedKmh?: number;
+      consentGranted: true;
+      isPostExit: boolean;
+    },
+  ): Promise<EmergencyLocationPointDto> {
+    const inc = await this.repository.getIncidentDetailInternal(incidentId);
+    if (!inc) throw new AppError("Emergency incident not found.", 404, "NOT_FOUND");
+    if (inc.reporterUserId !== user.id) {
+      throw new AppError("Only the reporting passenger may stream emergency GPS.", 403, "FORBIDDEN");
+    }
+    const point = await this.repository.appendEmergencyLocation({
+      incidentId,
+      rideBookingId: inc.rideBookingId,
+      userId: user.id,
+      source: "PASSENGER",
+      latitude: input.latitude,
+      longitude: input.longitude,
+      accuracyMeters: input.accuracyMeters ?? null,
+      heading: input.heading ?? null,
+      speedKmh: input.speedKmh ?? null,
+      consentGranted: true,
+      isPostExit: input.isPostExit,
+      recordedAt: this.nowFn(),
+    });
+    this.deps.realtimeHub?.emitAdminEmergencyLocation?.({
+      incidentId,
+      rideBookingId: inc.rideBookingId,
+      point,
+    });
+    return point;
+  }
+
+  public async updateEmergencyLocationConsent(
+    user: AuthUserDto,
+    incidentId: string,
+    patch: { consentGranted: boolean; passengerExitedVehicle?: boolean },
+  ): Promise<PassengerEmergencyIncidentDto> {
+    const updated = await this.repository.updateEmergencyLocationConsent(
+      incidentId,
+      user.id,
+      patch,
+      this.nowFn(),
+    );
+    if (!updated) throw new AppError("Emergency incident not found.", 404, "NOT_FOUND");
+    if (patch.consentGranted && updated.rideBookingId) {
+      const ctx = await this.repository.getBookingManifestContext(updated.rideBookingId);
+      const member = ctx?.members.find((m) => m.userId === user.id);
+      if (member) {
+        await this.repository.markShareLinksForEmergencyContinuity(
+          updated.rideBookingId,
+          member.passengerProfileId,
+          updated.id,
+        );
+      }
+    }
+    const dto = this.toPassengerEmergencyDto(updated);
+    this.deps.realtimeHub?.emitPassengerSosStatus?.(user.id, dto);
+    return dto;
+  }
+
+  public async mirrorCabLocationToActiveEmergencies(
+    bookingId: string,
+    ping: {
+      latitude: number;
+      longitude: number;
+      accuracyMeters?: number | null;
+      speedKmh?: number | null;
+      heading?: number | null;
+      driverUserId?: string;
+    },
+  ): Promise<void> {
+    const active = await this.repository.listActiveEmergencyIncidentsForBooking(bookingId);
+    if (active.length === 0) return;
+    const now = this.nowFn();
+    for (const inc of active) {
+      const point = await this.repository.appendEmergencyLocation({
+        incidentId: inc.id,
+        rideBookingId: bookingId,
+        userId: ping.driverUserId ?? "driver",
+        source: "CAB",
+        latitude: ping.latitude,
+        longitude: ping.longitude,
+        accuracyMeters: ping.accuracyMeters ?? null,
+        heading: ping.heading ?? null,
+        speedKmh: ping.speedKmh ?? null,
+        consentGranted: true,
+        isPostExit: false,
+        recordedAt: now,
+      });
+      this.deps.realtimeHub?.emitAdminEmergencyLocation?.({
+        incidentId: inc.id,
+        rideBookingId: bookingId,
+        point,
+      });
+    }
+  }
+
+  public async runSosEscalationCheck(): Promise<number> {
+    const now = this.nowFn();
+    const reminderSec = this.config.sosEscalationReminderSeconds ?? 120;
+    const criticalSec = this.config.sosEscalationCriticalSeconds ?? 300;
+    const open = await this.repository.listUnacknowledgedSosForEscalation();
+    let escalated = 0;
+
+    for (const inc of open) {
+      const ageSec = (now.getTime() - new Date(inc.createdAt).getTime()) / 1000;
+      const targetLevel = ageSec >= criticalSec ? 2 : ageSec >= reminderSec ? 1 : 0;
+      if (targetLevel <= inc.escalationLevel) continue;
+
+      const note =
+        targetLevel >= 2
+          ? `Unacknowledged after ${Math.round(ageSec)}s — escalated to Level ${targetLevel} (CRITICAL) and re-alerting all authorized responders.`
+          : `Unacknowledged after ${Math.round(ageSec)}s — reminder escalation Level 1 sent to safety responders.`;
+
+      const updated = await this.repository.recordSosEscalation(
+        inc.id,
+        targetLevel,
+        "CRITICAL",
+        note,
+        now,
+      );
+      if (!updated) continue;
+      escalated += 1;
+
+      this.deps.realtimeHub?.emitAdminSosEscalated?.(updated);
+      this.deps.realtimeHub?.emitPassengerSosStatus?.(
+        updated.reporterUserId,
+        this.toPassengerEmergencyDto(updated),
+      );
+      if (this.deps.notificationsService) {
+        const adminIds = await this.repository.listAdminUserIds();
+        if (adminIds.length > 0) {
+          await this.deps.notificationsService
+            .notifyUsers({
+              userIds: adminIds,
+              rideBookingId: updated.rideBookingId,
+              eventType: "SOS_ALERT",
+              title: `ESCALATED L${targetLevel}: Unacknowledged SOS`,
+              body: note,
+              dedupeKey: `sos_escalate:${updated.id}:L${targetLevel}`,
+              url: "/admin",
+            })
+            .catch(() => undefined);
+        }
+      }
+    }
+    return escalated;
+  }
+
+  public async getAdminCommandSnapshot() {
+    const data = await this.repository.getAdminControlCenterData(
+      { page: 1, pageSize: 50 },
+      this.config.staleGpsThresholdSeconds,
+      this.nowFn(),
+    );
+    const activeSos = data.incidents.filter(
+      (i) =>
+        i.status !== "RESOLVED" &&
+        ["EMERGENCY_SOS", "SILENT_SOS", "SAFE_EXIT_REQUEST"].includes(i.incidentType),
+    );
+    return {
+      activeSosCount: activeSos.length,
+      unacknowledgedSosCount: activeSos.filter((i) => i.status === "OPEN").length,
+      incidents: data.incidents,
+    };
+  }
+
+  public async getAdminEmergencyIncidentDetail(
+    incidentId: string,
+  ): Promise<AdminEmergencyIncidentDetailDto> {
+    const rec = await this.repository.getIncidentDetailInternal(incidentId);
+    if (!rec) throw new AppError("Safety incident not found.", 404, "NOT_FOUND");
+    const points = await this.repository.listEmergencyLocations(incidentId);
+    const now = this.nowFn();
+    const buildTrack = (source: "PASSENGER" | "CAB"): EmergencyTrackSnapshotDto => {
+      const history = points.filter((p) => p.source === source);
+      const latest = history[history.length - 1] ?? null;
+      const ageSeconds = latest
+        ? Math.max(0, Math.round((now.getTime() - new Date(latest.recordedAt).getTime()) / 1000))
+        : null;
+      return {
+        source,
+        latest,
+        ageSeconds,
+        isStale: ageSeconds === null || ageSeconds > this.config.staleGpsThresholdSeconds,
+        history,
+      };
+    };
+
+    const { reporterUserId: _r, clientIncidentId: _c, dossier, correlatedIncidentIds, safetyPaymentDisputes, ...base } = rec;
+    const correlatedPassengerCount = correlatedIncidentIds.length;
+    return {
+      ...base,
+      dossier,
+      passengerTrack: buildTrack("PASSENGER"),
+      cabTrack: buildTrack("CAB"),
+      sosActivationLocation: {
+        latitude: rec.latitude,
+        longitude: rec.longitude,
+        recordedAt: rec.createdAt,
+      },
+      correlatedIncidentIds,
+      correlatedPassengerCount,
+      multiPassengerReviewNote:
+        correlatedPassengerCount >= 2
+          ? `${correlatedPassengerCount} independent SOS/safety reports are linked to this journey. Review all individual evidence carefully — correlation does not automatically establish fault.`
+          : null,
+      safetyPaymentDisputes,
+    };
+  }
+
+  public async handleAdminEmergencyAction(
+    incidentId: string,
+    adminUserId: string,
+    input: {
+      action: AdminEmergencyAction;
+      note?: string;
+      assignAdminId?: string;
+      severity?: SafetyIncidentSeverity;
+    },
+  ): Promise<AdminEmergencyIncidentDetailDto> {
+    const updated = await this.repository.applyAdminEmergencyAction(
+      incidentId,
+      adminUserId,
+      input,
+      this.nowFn(),
+    );
+    if (!updated) throw new AppError("Safety incident not found.", 404, "NOT_FOUND");
+
+    if (input.action === "NOTIFY_TRUSTED_CONTACTS" && updated.rideBookingId) {
+      const ctx = await this.repository.getBookingManifestContext(updated.rideBookingId);
+      const member = ctx?.members.find((m) => m.userId === updated.reporterUserId);
+      await this.notifyGuardiansForBookingEvent(
+        updated.rideBookingId,
+        "GUARDIAN_SAFETY_ALERT",
+        "AeroPool safety operations notified you regarding an active emergency incident.",
+        member?.passengerProfileId,
+      ).catch(() => undefined);
+    }
+
+    this.deps.realtimeHub?.emitPassengerSosStatus?.(
+      updated.reporterUserId,
+      this.toPassengerEmergencyDto(updated),
+    );
+    this.deps.realtimeHub?.emitAdminSosAlert?.(updated);
+    return this.getAdminEmergencyIncidentDetail(incidentId);
+  }
+
+  public async dismissAnomalyAlert(
+    anomalyId: string,
+    adminUserId: string,
+    resolution: "LEGITIMATE_DETOUR" | "RESOLVED",
+    note: string,
+  ) {
+    const updated = await this.repository.dismissAnomalyAlert(
+      anomalyId,
+      adminUserId,
+      resolution,
+      note,
+      this.nowFn(),
+    );
+    if (!updated) throw new AppError("Anomaly alert not found.", 404, "NOT_FOUND");
+    return updated;
   }
 
   public async updateAdminIncident(

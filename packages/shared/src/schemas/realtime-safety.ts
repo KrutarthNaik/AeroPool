@@ -168,6 +168,7 @@ export interface LiveRideTrackingDto {
   vehicleCategory: VehicleCategory;
   vehicleLabel: string;
   vehicleMakeModel: string | null;
+  vehicleColor?: string | null;
   vehiclePlateNumber: string | null;
   driverVerified: boolean;
   driverDisplayName: string | null;
@@ -201,6 +202,7 @@ export interface PublicSharedTripDto {
   airportCode: "BOM";
   pickupTerminal: "T1" | "T2";
   vehicleLabel: string;
+  vehicleColor?: string | null;
   vehiclePlateNumber: string | null;
   driverVerified: boolean;
   driverDisplayName: string | null;
@@ -209,8 +211,10 @@ export interface PublicSharedTripDto {
   isGpsStale: boolean;
   estimatedEtaMinutes: number | null;
   lastLocation: LiveLocationPointDto | null;
+  emergencyPostExitLocation?: LiveLocationPointDto | null;
   dropOffAreas: string[];
   passengerJourneyEnded?: boolean;
+  continueOnEmergencyExit?: boolean;
   expiresAt: string;
 }
 

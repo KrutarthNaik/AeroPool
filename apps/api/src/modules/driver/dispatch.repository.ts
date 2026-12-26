@@ -138,6 +138,7 @@ export interface UpdateVehicleInput {
   partnerOperatorName?: string;
   vehicleCategory: VehicleCategory;
   vehicleMakeModel: string;
+  vehicleColor?: string;
   seatCapacity: number;
   luggageCapacity: number;
 }
@@ -614,6 +615,7 @@ export class PrismaDriverDispatchRepository implements DriverDispatchRepository 
       preferredTerminal: profile.preferredTerminal as "T1" | "T2",
       partnerOperatorName: profile.partnerOperatorName,
       vehicleCategory: profile.vehicleCategory as VehicleCategory,
+      vehicleColor: profile.vehicleColor ?? null,
       seatCapacity: profile.seatCapacity,
       luggageCapacity: profile.luggageCapacity,
       compliant: compliance.compliant,
@@ -639,6 +641,7 @@ export class PrismaDriverDispatchRepository implements DriverDispatchRepository 
         partnerOperatorName: input.partnerOperatorName ?? null,
         vehicleCategory: input.vehicleCategory,
         vehicleMakeModel: input.vehicleMakeModel,
+        ...(input.vehicleColor !== undefined ? { vehicleColor: input.vehicleColor || null } : {}),
         seatCapacity: input.seatCapacity,
         luggageCapacity: input.luggageCapacity,
       },
@@ -1490,6 +1493,7 @@ export class InMemoryDriverDispatchRepository implements DriverDispatchRepositor
       preferredTerminal: d.preferredTerminal,
       partnerOperatorName: d.partnerOperatorName,
       vehicleCategory: d.vehicleCategory,
+      vehicleColor: (d as { vehicleColor?: string | null }).vehicleColor ?? null,
       seatCapacity: d.seatCapacity,
       luggageCapacity: d.luggageCapacity,
       compliant: compliance.compliant,
@@ -1507,6 +1511,9 @@ export class InMemoryDriverDispatchRepository implements DriverDispatchRepositor
     d.partnerOperatorName = input.partnerOperatorName ?? null;
     d.vehicleCategory = input.vehicleCategory;
     d.vehicleMakeModel = input.vehicleMakeModel;
+    if (input.vehicleColor !== undefined) {
+      (d as { vehicleColor?: string | null }).vehicleColor = input.vehicleColor || null;
+    }
     d.seatCapacity = input.seatCapacity;
     d.luggageCapacity = input.luggageCapacity;
   }

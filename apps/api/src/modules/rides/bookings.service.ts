@@ -8,6 +8,7 @@ import {
   requiresWomenOnlyPool,
   type AdminPricingRuleDto,
   type DepartureMode,
+  type PreferredPaymentMethod,
   type RideBookingDto,
   type RideBookingStatus,
 } from "@aeropool/shared";
@@ -438,6 +439,7 @@ export class RideBookingsService {
     passengerProfileId: string;
     candidateTripIds: string[];
     departureMode: DepartureMode;
+    preferredPaymentMethod?: PreferredPaymentMethod;
     tollPaiseOverride?: number;
   }): Promise<RideBookingDto> {
     const now = this.nowFn();
@@ -497,6 +499,7 @@ export class RideBookingsService {
       airportCode: "BOM",
       departureMode: effectiveDepartureMode,
       requestingPassengerProfileId: params.passengerProfileId,
+      preferredPaymentMethod: params.preferredPaymentMethod,
       ...quote,
     });
   }
@@ -577,6 +580,7 @@ export class RideBookingsService {
     passengerProfileId: string;
     action: "ACCEPT" | "DECLINE";
     expectedQuoteVersion: number;
+    preferredPaymentMethod?: PreferredPaymentMethod;
   }): Promise<RideBookingDto> {
     const now = this.nowFn();
     await this.bookingsRepo.expireStaleBookings(now);
@@ -584,6 +588,17 @@ export class RideBookingsService {
       ...params,
       recomputeOnDecline: (ids, toll) => this.recomputeRemainingQuote(ids, toll),
       now,
+    });
+  }
+
+  public async updatePaymentPreference(params: {
+    bookingId: string;
+    passengerProfileId: string;
+    preferredPaymentMethod: PreferredPaymentMethod;
+  }): Promise<RideBookingDto> {
+    return this.bookingsRepo.updateMemberPaymentPreference({
+      ...params,
+      now: this.nowFn(),
     });
   }
 

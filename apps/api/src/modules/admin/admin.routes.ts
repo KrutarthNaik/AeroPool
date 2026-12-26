@@ -5,6 +5,8 @@ import {
   AdminAuditLogsQuerySchema,
   AdminCancelRideSchema,
   AdminDisputesQuerySchema,
+  AdminMarkCommissionSettledSchema,
+  AdminUnpaidReviewSchema,
   AdminIncidentsQuerySchema,
   AdminInitiateRefundSchema,
   AdminLiveDriversQuerySchema,
@@ -544,6 +546,54 @@ export function createAdminRouter(
     }
   });
 
+  router.post(
+    "/payments/settlements/:assignmentId/mark-commission-settled",
+    async (req, res, next) => {
+      try {
+        if (!paymentsService) {
+          throw new AppError("Payments service unavailable.", 503, "SERVICE_UNAVAILABLE");
+        }
+        const assignmentId = req.params.assignmentId;
+        if (typeof assignmentId !== "string" || !assignmentId) {
+          throw new AppError("Assignment ID is required.", 400, "VALIDATION_ERROR");
+        }
+        const data = parseBody(AdminMarkCommissionSettledSchema, req.body);
+        const settlement = await paymentsService.markCommissionSettled({
+          assignmentId,
+          adminUserId: req.aeroAuth!.user.id,
+          adminEmail: req.aeroAuth!.user.email,
+          notes: data.notes,
+        });
+        res.status(200).json({ success: true, settlement });
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
+
+  router.patch("/payments/members/:bookingMemberId/unpaid-review", async (req, res, next) => {
+    try {
+      if (!paymentsService) {
+        throw new AppError("Payments service unavailable.", 503, "SERVICE_UNAVAILABLE");
+      }
+      const bookingMemberId = req.params.bookingMemberId;
+      if (typeof bookingMemberId !== "string" || !bookingMemberId) {
+        throw new AppError("Booking member ID is required.", 400, "VALIDATION_ERROR");
+      }
+      const data = parseBody(AdminUnpaidReviewSchema, req.body);
+      await paymentsService.updateMemberUnpaidReview({
+        bookingMemberId,
+        status: data.status,
+        notes: data.notes,
+        adminUserId: req.aeroAuth!.user.id,
+        adminEmail: req.aeroAuth!.user.email,
+      });
+      res.status(200).json({ success: true, bookingMemberId, status: data.status });
+    } catch (error) {
+      next(error);
+    }
+  });
+
   router.patch("/drivers/:driverProfileId/route-account", async (req, res, next) => {
     try {
       if (!paymentsService) {
@@ -621,6 +671,13 @@ export function createAdminRouter(
         if (!target) {
           throw new AppError("Payment dispute not found.", 404, "NOT_FOUND");
         }
+        if (!target.paymentId) {
+          throw new AppError(
+            "Cash disputes do not have a Razorpay payment ID to refund electronically.",
+            409,
+            "REFUND_NOT_ELIGIBLE",
+          );
+        }
         refund = await paymentsService.initiateRefund({
           paymentId: target.paymentId,
           initiatedByUserId: req.aeroAuth!.user.id,
@@ -633,6 +690,7 @@ export function createAdminRouter(
       const dispute = await ops.resolveDispute(disputeId, req.aeroAuth!.user.id, {
         status: data.status,
         resolutionNotes: data.resolutionNotes,
+        memberPaymentResolution: data.memberPaymentResolution,
       });
       await audit(
         req,

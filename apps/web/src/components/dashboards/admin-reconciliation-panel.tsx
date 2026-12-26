@@ -112,34 +112,29 @@ export function AdminReconciliationPanel() {
           <StateBanner kind="loading" message="Loading payment reconciliation ledger..." />
         ) : (
           <>
-            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
               <MetricTile
-                label="Gross Captured"
+                label="Total Collected"
                 value={formatPaiseToInr(data.summary.totalGrossCapturedPaise)}
+                sublabel={`UPI: ${formatPaiseToInr(data.summary.totalUpiCapturedPaise)} • Cash: ${formatPaiseToInr(data.summary.totalCashConfirmedPaise)}`}
                 tone="navy"
               />
               <MetricTile
                 label="Platform Commission"
                 value={formatPaiseToInr(data.summary.totalPlatformCommissionPaise)}
+                sublabel={`Cash owed by drivers: ${formatPaiseToInr(data.summary.totalCashCommissionOwedPaise)}`}
                 tone="sky"
               />
               <MetricTile
                 label="Driver Earnings"
                 value={formatPaiseToInr(data.summary.totalDriverEarningsPaise)}
+                sublabel={`Settled: ${formatPaiseToInr(data.summary.totalSettledDriverPayoutsPaise)}`}
                 tone="teal"
               />
               <MetricTile
-                label="Total Refunded"
-                value={formatPaiseToInr(data.summary.totalRefundedPaise)}
-              />
-              <MetricTile
-                label="Settled Payouts"
-                value={formatPaiseToInr(data.summary.totalSettledDriverPayoutsPaise)}
-                tone="teal"
-              />
-              <MetricTile
-                label="Deferred / Pending"
-                value={formatPaiseToInr(data.summary.pendingDeferredPayoutsPaise)}
+                label="Unpaid Completed Rides"
+                value={data.summary.unpaidCompletedMemberCount}
+                sublabel={`Balance: ${formatPaiseToInr(data.summary.unpaidCompletedBalancePaise)} • Disputes: ${data.summary.openDisputeCount}`}
               />
             </div>
 
@@ -162,7 +157,171 @@ export function AdminReconciliationPanel() {
 
             <div className="space-y-2">
               <p className="font-display text-sm font-bold text-[#0B1426]">
-                Recent Passenger Payments
+                Completed / Dropped-Off Unpaid Rides ({data.unpaidCompletedRides.length})
+              </p>
+              {data.unpaidCompletedRides.length === 0 ? (
+                <StateBanner kind="empty" message="No outstanding post-ride balances right now." />
+              ) : (
+                <div className="space-y-2">
+                  {data.unpaidCompletedRides.map((u) => (
+                    <div
+                      key={u.bookingMemberId}
+                      className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50/40 p-3"
+                    >
+                      <div className="space-y-0.5">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <Badge variant={u.paymentStatus === "DISPUTED" ? "danger" : "warning"}>
+                            {u.paymentStatus.replaceAll("_", " ")}
+                          </Badge>
+                          <Badge variant="outline">{u.preferredPaymentMethod}</Badge>
+                          <span className="font-display font-bold tabular-nums text-[#0B1426]">
+                            {formatPaiseToInr(u.amountDuePaise)}
+                          </span>
+                          <span className="text-slate-600">{u.generalArea}</span>
+                        </div>
+                        <p className="text-[11px] text-slate-600">
+                          Booking: {u.rideBookingId} • Passenger: {u.passengerName ?? "N/A"} • Driver:{" "}
+                          {u.driverName ?? "Unassigned"}
+                          {u.unpaidReviewStatus ? ` • Review: ${u.unpaidReviewStatus}` : ""}
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={busyKey === `rev-${u.bookingMemberId}`}
+                          onClick={() =>
+                            void runAction(
+                              `rev-${u.bookingMemberId}`,
+                              `/admin/payments/members/${encodeURIComponent(u.bookingMemberId)}/unpaid-review`,
+                              {
+                                method: "PATCH",
+                                body: JSON.stringify({
+                                  status: "UNDER_REVIEW",
+                                  notes: "Queued for fair unpaid booking review by admin.",
+                                }),
+                              },
+                              "Marked unpaid booking member UNDER_REVIEW.",
+                            )
+                          }
+                        >
+                          Review
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={busyKey === `waive-${u.bookingMemberId}`}
+                          onClick={() =>
+                            void runAction(
+                              `waive-${u.bookingMemberId}`,
+                              `/admin/payments/members/${encodeURIComponent(u.bookingMemberId)}/unpaid-review`,
+                              {
+                                method: "PATCH",
+                                body: JSON.stringify({
+                                  status: "WAIVED",
+                                  notes: "Fare waived after fair admin review.",
+                                }),
+                              },
+                              "Unpaid fare waived and logged in audit history.",
+                            )
+                          }
+                        >
+                          Waive
+                        </Button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="space-y-2">
+              <p className="font-display text-sm font-bold text-[#0B1426]">
+                Cash Transactions ({data.cashTransactions.length})
+              </p>
+              {data.cashTransactions.length === 0 ? (
+                <StateBanner kind="empty" message="No cash payment transactions recorded yet." />
+              ) : (
+                <div className="space-y-2">
+                  {data.cashTransactions.map((c) => (
+                    <div
+                      key={c.bookingMemberId}
+                      className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white p-3"
+                    >
+                      <div className="space-y-0.5">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <Badge
+                            variant={
+                              c.paymentStatus === "PAID_CASH"
+                                ? "emerald"
+                                : c.paymentStatus === "DISPUTED"
+                                  ? "danger"
+                                  : "warning"
+                            }
+                          >
+                            {c.paymentStatus.replaceAll("_", " ")}
+                          </Badge>
+                          <span className="font-display font-bold tabular-nums text-[#0B1426]">
+                            {formatPaiseToInr(c.amountPaise)}
+                          </span>
+                          <span className="text-slate-500 tabular-nums">
+                            Comm owed: {formatPaiseToInr(c.platformCommissionPaise)} • Driver net:{" "}
+                            {formatPaiseToInr(c.driverNetSharePaise)}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-slate-500">
+                          Passenger: {c.passengerName ?? "N/A"} • Driver: {c.driverName ?? "N/A"}
+                          {c.cashReceiptNumber ? ` • Receipt: ${c.cashReceiptNumber}` : ""}
+                        </p>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="space-y-2">
+              <p className="font-display text-sm font-bold text-[#0B1426]">
+                Driver Commission Balances ({data.driverCommissionBalances.length})
+              </p>
+              {data.driverCommissionBalances.length === 0 ? (
+                <StateBanner kind="empty" message="No driver commission balances yet." />
+              ) : (
+                <div className="space-y-2">
+                  {data.driverCommissionBalances.map((b) => (
+                    <div
+                      key={b.driverProfileId}
+                      className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white p-3 tabular-nums"
+                    >
+                      <div>
+                        <p className="font-semibold text-[#0B1426]">
+                          {b.driverName ?? "Driver"} ({b.vehiclePlateNumber})
+                        </p>
+                        <p className="text-[11px] text-slate-500">
+                          UPI: {formatPaiseToInr(b.upiCollectedByPlatformPaise)} • Cash:{" "}
+                          {formatPaiseToInr(b.cashCollectedByDriverPaise)} • Unsettled rides:{" "}
+                          {b.unsettledCount}
+                        </p>
+                      </div>
+                      <div className="text-right">
+                        <p className="font-display font-bold text-[#0B1426]">
+                          {b.netPayableToDriverPaise < 0
+                            ? `Driver Owes ${formatPaiseToInr(Math.abs(b.netPayableToDriverPaise))}`
+                            : `Payable ${formatPaiseToInr(b.netPayableToDriverPaise)}`}
+                        </p>
+                        <p className="text-[11px] text-slate-500">
+                          Cash Comm: {formatPaiseToInr(b.commissionOwedByDriverPaise)}
+                        </p>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="space-y-2">
+              <p className="font-display text-sm font-bold text-[#0B1426]">
+                Recent UPI Passenger Payments
               </p>
               {data.payments.length === 0 ? (
                 <StateBanner kind="empty" message="No payments recorded yet." />
@@ -264,10 +423,13 @@ export function AdminReconciliationPanel() {
                             {s.status}
                           </Badge>
                           <span className="font-display font-bold tabular-nums text-[#0B1426]">
-                            Payout: {formatPaiseToInr(s.driverPayoutPaise)}
+                            {s.netDriverPayablePaise < 0
+                              ? `Driver Owes: ${formatPaiseToInr(Math.abs(s.netDriverPayablePaise))}`
+                              : `Net Payout: ${formatPaiseToInr(s.netDriverPayablePaise)}`}
                           </span>
                           <span className="text-slate-500 tabular-nums">
-                            Gross: {formatPaiseToInr(s.grossBookingFarePaise)} • Comm:{" "}
+                            UPI: {formatPaiseToInr(s.upiCollectedByPlatformPaise)} • Cash:{" "}
+                            {formatPaiseToInr(s.cashCollectedByDriverPaise)} • Comm:{" "}
                             {formatPaiseToInr(s.platformCommissionPaise)}
                           </span>
                         </div>
@@ -277,29 +439,75 @@ export function AdminReconciliationPanel() {
                           </p>
                         )}
                       </div>
-                      {s.status !== "SETTLED" && (
-                        <Button
-                          size="sm"
-                          variant="teal"
-                          disabled={busyKey === s.driverAssignmentId}
-                          onClick={() =>
-                            void runAction(
-                              s.driverAssignmentId,
-                              `/admin/payments/settlements/${encodeURIComponent(s.driverAssignmentId)}/settle`,
-                              { method: "POST" },
-                              `Attempted Route settlement for assignment ${s.driverAssignmentId}.`,
-                            )
-                          }
-                        >
-                          <Send className="mr-1 h-3.5 w-3.5" aria-hidden="true" />
-                          Settle / Retry Payout
-                        </Button>
-                      )}
+                      {s.status !== "SETTLED" &&
+                        (s.netDriverPayablePaise <= 0 ? (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            disabled={busyKey === `comm-${s.driverAssignmentId}`}
+                            onClick={() =>
+                              void runAction(
+                                `comm-${s.driverAssignmentId}`,
+                                `/admin/payments/settlements/${encodeURIComponent(s.driverAssignmentId)}/mark-commission-settled`,
+                                {
+                                  method: "POST",
+                                  body: JSON.stringify({
+                                    notes: "Admin verified driver cash commission remittance.",
+                                  }),
+                                },
+                                `Marked cash commission settled for assignment ${s.driverAssignmentId}.`,
+                              )
+                            }
+                          >
+                            Mark Commission Settled
+                          </Button>
+                        ) : (
+                          <Button
+                            size="sm"
+                            variant="teal"
+                            disabled={busyKey === s.driverAssignmentId}
+                            onClick={() =>
+                              void runAction(
+                                s.driverAssignmentId,
+                                `/admin/payments/settlements/${encodeURIComponent(s.driverAssignmentId)}/settle`,
+                                { method: "POST" },
+                                `Attempted Route settlement for assignment ${s.driverAssignmentId}.`,
+                              )
+                            }
+                          >
+                            <Send className="mr-1 h-3.5 w-3.5" aria-hidden="true" />
+                            Settle / Retry Payout
+                          </Button>
+                        ))}
                     </div>
                   ))}
                 </div>
               )}
             </div>
+
+            {data.recentPaymentAuditLogs.length > 0 && (
+              <div className="space-y-2">
+                <p className="font-display text-sm font-bold text-[#0B1426]">
+                  Payment Audit Logs
+                </p>
+                <div className="space-y-1.5">
+                  {data.recentPaymentAuditLogs.slice(0, 15).map((log) => (
+                    <div
+                      key={log.id}
+                      className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-[11px]"
+                    >
+                      <span>
+                        <strong className="text-[#0B1426]">{log.action}</strong> ({log.entityType}:{" "}
+                        {log.entityId}) {log.reason ? `— ${log.reason}` : ""}
+                      </span>
+                      <span className="text-slate-500">
+                        {log.adminEmail ?? "admin"} • {new Date(log.createdAt).toLocaleString("en-IN")}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
           </>
         )}
       </CardContent>

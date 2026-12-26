@@ -5,9 +5,11 @@ import {
   type AuthUserDto,
   type CreatePaymentOrderResponseDto,
   type DriverSettlementDto,
+  type MemberPaymentStatus,
   type PassengerPaymentDto,
   type PaymentReceiptDto,
   type PaymentRefundDto,
+  type PreferredPaymentMethod,
   type RideBookingDto,
   type RideBookingStatus,
   type UpiCheckoutConfigDto,
@@ -304,14 +306,17 @@ export class PaymentsService {
     if (!booking) {
       throw new AppError("Ride booking not found.", 404, "BOOKING_NOT_FOUND");
     }
-    if (booking.status !== "AWAITING_PAYMENT") {
+    const isLegacyPreRide = booking.status === "AWAITING_PAYMENT";
+    const isPostRideEligibleBooking =
+      booking.status === "IN_PROGRESS" || booking.status === "COMPLETED";
+    if (!isLegacyPreRide && !isPostRideEligibleBooking) {
       throw new AppError(
-        `Payment orders can only be created when booking is AWAITING_PAYMENT (current: ${booking.status}).`,
+        `Payment is not yet due while booking is ${booking.status}. Pay after reaching your destination.`,
         409,
-        "INVALID_STATE_TRANSITION",
+        "PAYMENT_NOT_YET_DUE",
       );
     }
-    if (booking.reservationExpiresAt <= now) {
+    if (isLegacyPreRide && booking.reservationExpiresAt <= now) {
       throw new AppError("Seat reservation has expired.", 409, "RESERVATION_EXPIRED");
     }
 
@@ -322,7 +327,38 @@ export class PaymentsService {
     if (!member) {
       throw new AppError("You are not an active passenger on this booking.", 403, "FORBIDDEN");
     }
-    if (member.status !== "ACCEPTED" || member.acceptedQuoteVersion !== booking.quoteVersion) {
+    if (!isLegacyPreRide && !member.droppedOffAt) {
+      throw new AppError(
+        "Your fare becomes payable once your individual drop-off is marked completed.",
+        409,
+        "PAYMENT_NOT_YET_DUE",
+      );
+    }
+    if (member.paymentStatus === "PAID_CASH") {
+      throw new AppError(
+        "This journey fare has already been confirmed as paid via Cash.",
+        409,
+        "PAYMENT_ALREADY_COMPLETED",
+      );
+    }
+    if (member.paymentStatus === "PAID_UPI" || member.paymentStatus === "WAIVED") {
+      throw new AppError(
+        `Payment is already finalized (${member.paymentStatus}).`,
+        409,
+        "PAYMENT_ALREADY_COMPLETED",
+      );
+    }
+    if (member.paymentStatus === "DISPUTED") {
+      throw new AppError(
+        "Payment is currently disputed and awaiting admin review.",
+        409,
+        "PAYMENT_DISPUTED",
+      );
+    }
+    if (
+      isLegacyPreRide &&
+      (member.status !== "ACCEPTED" || member.acceptedQuoteVersion !== booking.quoteVersion)
+    ) {
       throw new AppError(
         `Accept quote v${booking.quoteVersion} before paying.`,
         409,
@@ -372,6 +408,21 @@ export class PaymentsService {
       }
     }
 
+    // If switching from unconfirmed cash claim to UPI, clear cash claim cleanly.
+    if (member.paymentStatus === "AWAITING_CASH_CONFIRMATION") {
+      await this.repository.updateMemberPaymentState(member.id, {
+        preferredPaymentMethod: "UPI",
+        paymentStatus: "UPI_PENDING",
+        cashMarkedPaidByPassengerAt: null,
+        cashMarkedPaidByUserId: null,
+      });
+    } else {
+      await this.repository.updateMemberPaymentState(member.id, {
+        preferredPaymentMethod: "UPI",
+        paymentStatus: "UPI_PENDING",
+      });
+    }
+
     const existingActiveOrder = await this.repository.findActiveOrderForMember(
       member.id,
       booking.quoteVersion,
@@ -410,7 +461,9 @@ export class PaymentsService {
 
     const ttlExpiry = new Date(now.getTime() + this.config.orderTtlMinutes * 60_000);
     const expiresAt =
-      ttlExpiry < booking.reservationExpiresAt ? ttlExpiry : booking.reservationExpiresAt;
+      isLegacyPreRide && ttlExpiry >= booking.reservationExpiresAt
+        ? booking.reservationExpiresAt
+        : ttlExpiry;
 
     const payment = await this.repository.createPassengerPayment({
       rideBookingId: booking.id,
@@ -531,6 +584,9 @@ export class PaymentsService {
       receiptSnapshot,
       now,
     });
+    if (booking.status === "COMPLETED" || booking.status === "IN_PROGRESS") {
+      await this.repository.syncRideSettlementLedger(booking.id, this.gateway.mode, now);
+    }
     this.notifyPaymentCaptured(stored.passengerProfileId, result.payment, result.bookingConfirmed);
     return result;
   }
@@ -1115,12 +1171,41 @@ export class PaymentsService {
     if (ctx.existingSettlement?.status === "SETTLED") {
       throw new AppError("Driver payout has already been settled.", 409, "ALREADY_SETTLED");
     }
-    if (ctx.netCapturedPaise < ctx.quotedGroupFarePaise) {
+    if (!ctx.allActiveMembersPaid) {
       throw new AppError(
-        "Cannot settle driver payout: net captured passenger payments do not cover quoted group fare.",
+        "Cannot settle driver payout while one or more dropped-off passengers have outstanding payments.",
         409,
         "PAYMENT_RECONCILIATION_MISMATCH",
       );
+    }
+
+    const baseLedger = {
+      driverAssignmentId: ctx.assignmentId,
+      rideBookingId: ctx.rideBookingId,
+      driverProfileId: ctx.driverProfileId,
+      providerMode: this.gateway.mode,
+      grossBookingFarePaise: ctx.quotedGroupFarePaise,
+      platformCommissionPaise: ctx.platformCommissionPaise,
+      driverPayoutPaise: ctx.driverPayoutPaise,
+      upiCollectedByPlatformPaise: ctx.upiCollectedByPlatformPaise,
+      cashCollectedByDriverPaise: ctx.cashCollectedByDriverPaise,
+      commissionOwedByDriverPaise: ctx.commissionOwedByDriverPaise,
+      netDriverPayablePaise: ctx.netDriverPayablePaise,
+    };
+
+    if (ctx.netDriverPayablePaise <= 0) {
+      return this.repository.upsertDriverSettlement({
+        ...baseLedger,
+        status: "DEFERRED",
+        linkedAccountId: ctx.driverRazorpayAccountId,
+        razorpayTransferId: null,
+        deferralReason:
+          ctx.netDriverPayablePaise < 0
+            ? `Driver collected cash exceeding net share; ₹${(Math.abs(ctx.netDriverPayablePaise) / 100).toFixed(2)} platform commission is payable to AeroPool.`
+            : "Net payout balance is zero after cash commission offset; use Mark Commission Settled to close.",
+        failureReason: null,
+        settledAt: null,
+      });
     }
 
     let deferralReason: string | null = null;
@@ -1138,14 +1223,8 @@ export class PaymentsService {
 
     if (deferralReason) {
       return this.repository.upsertDriverSettlement({
-        driverAssignmentId: ctx.assignmentId,
-        rideBookingId: ctx.rideBookingId,
-        driverProfileId: ctx.driverProfileId,
-        providerMode: this.gateway.mode,
+        ...baseLedger,
         status: "DEFERRED",
-        grossBookingFarePaise: ctx.quotedGroupFarePaise,
-        platformCommissionPaise: ctx.platformCommissionPaise,
-        driverPayoutPaise: ctx.driverPayoutPaise,
         linkedAccountId: ctx.driverRazorpayAccountId,
         razorpayTransferId: null,
         deferralReason,
@@ -1158,7 +1237,7 @@ export class PaymentsService {
       const transfer = await this.gateway.createRouteTransfer({
         paymentId: ctx.sourceRazorpayPaymentId!,
         linkedAccountId: ctx.driverRazorpayAccountId!,
-        amountPaise: ctx.driverPayoutPaise,
+        amountPaise: ctx.netDriverPayablePaise,
         notes: {
           driverAssignmentId: ctx.assignmentId,
           rideBookingId: ctx.rideBookingId,
@@ -1174,14 +1253,8 @@ export class PaymentsService {
             : "PROCESSING";
 
       return this.repository.upsertDriverSettlement({
-        driverAssignmentId: ctx.assignmentId,
-        rideBookingId: ctx.rideBookingId,
-        driverProfileId: ctx.driverProfileId,
-        providerMode: this.gateway.mode,
+        ...baseLedger,
         status,
-        grossBookingFarePaise: ctx.quotedGroupFarePaise,
-        platformCommissionPaise: ctx.platformCommissionPaise,
-        driverPayoutPaise: ctx.driverPayoutPaise,
         linkedAccountId: ctx.driverRazorpayAccountId,
         razorpayTransferId: transfer.transferId,
         deferralReason: null,
@@ -1191,14 +1264,8 @@ export class PaymentsService {
     } catch (error) {
       const msg = error instanceof Error ? error.message : "Route transfer failed at gateway.";
       return this.repository.upsertDriverSettlement({
-        driverAssignmentId: ctx.assignmentId,
-        rideBookingId: ctx.rideBookingId,
-        driverProfileId: ctx.driverProfileId,
-        providerMode: this.gateway.mode,
+        ...baseLedger,
         status: "FAILED",
-        grossBookingFarePaise: ctx.quotedGroupFarePaise,
-        platformCommissionPaise: ctx.platformCommissionPaise,
-        driverPayoutPaise: ctx.driverPayoutPaise,
         linkedAccountId: ctx.driverRazorpayAccountId,
         razorpayTransferId: null,
         deferralReason: null,
@@ -1268,5 +1335,439 @@ export class PaymentsService {
       this.gateway.mode,
       this.config.routeEnabled,
     );
+  }
+
+  public async switchPassengerPaymentMethod(
+    passengerProfileId: string,
+    bookingId: string,
+    preferredPaymentMethod: PreferredPaymentMethod,
+  ): Promise<void> {
+    const booking = await this.repository.getBookingPaymentContext(bookingId);
+    if (!booking) {
+      throw new AppError("Ride booking not found.", 404, "BOOKING_NOT_FOUND");
+    }
+    const member = booking.members.find((m) => m.passengerProfileId === passengerProfileId);
+    if (!member) {
+      throw new AppError("You are not a member of this booking.", 403, "FORBIDDEN");
+    }
+    if (
+      member.paymentStatus === "PAID_UPI" ||
+      member.paymentStatus === "PAID_CASH" ||
+      member.paymentStatus === "REFUNDED" ||
+      member.paymentStatus === "WAIVED" ||
+      member.paymentStatus === "DISPUTED"
+    ) {
+      throw new AppError(
+        `Payment method cannot be changed once status is ${member.paymentStatus}.`,
+        409,
+        "PAYMENT_ALREADY_COMPLETED",
+      );
+    }
+
+    const paxPayments = await this.repository.listPaymentsForPassenger(passengerProfileId);
+    const memberPayments = paxPayments.filter((p) => p.bookingMemberId === member.id);
+    if (preferredPaymentMethod === "CASH") {
+      if (
+        memberPayments.some(
+          (p) =>
+            p.status === "CAPTURED" ||
+            p.status === "AUTHORIZED" ||
+            p.status === "PARTIALLY_REFUNDED",
+        )
+      ) {
+        throw new AppError(
+          "An authorized or captured UPI payment already exists for this fare.",
+          409,
+          "PAYMENT_ALREADY_CAPTURED",
+        );
+      }
+      for (const p of memberPayments) {
+        if (p.status === "CREATED") {
+          const cancelled = await this.cancelCheckoutOrder(
+            passengerProfileId,
+            p.razorpayOrderId,
+            "Passenger switched payment preference to Cash.",
+          );
+          if (cancelled.payment.status === "CAPTURED" || cancelled.payment.status === "AUTHORIZED") {
+            throw new AppError(
+              "A UPI payment was already authorized or captured at Razorpay.",
+              409,
+              "PAYMENT_ALREADY_CAPTURED",
+            );
+          }
+        }
+      }
+    }
+  }
+
+  public async markCashPaidByPassenger(params: {
+    userId: string;
+    passengerProfileId: string;
+    bookingId: string;
+  }): Promise<{ paymentStatus: MemberPaymentStatus; amountPaise: number; cashMarkedPaidByPassengerAt: string }> {
+    const now = this.nowFn();
+    const booking = await this.repository.getBookingPaymentContext(params.bookingId);
+    if (!booking) {
+      throw new AppError("Ride booking not found.", 404, "BOOKING_NOT_FOUND");
+    }
+    const member = booking.members.find(
+      (m) => m.passengerProfileId === params.passengerProfileId,
+    );
+    if (!member) {
+      throw new AppError("You are not a member of this booking.", 403, "FORBIDDEN");
+    }
+    if (!member.droppedOffAt) {
+      throw new AppError(
+        "Cash payment can only be marked after your individual drop-off is completed.",
+        409,
+        "PAYMENT_NOT_YET_DUE",
+      );
+    }
+    if (!booking.assignedDriverProfileId) {
+      throw new AppError(
+        "No assigned driver found to confirm cash receipt.",
+        409,
+        "DRIVER_NOT_ASSIGNED",
+      );
+    }
+    if (
+      member.paymentStatus === "PAID_UPI" ||
+      member.paymentStatus === "PAID_CASH" ||
+      member.paymentStatus === "REFUNDED" ||
+      member.paymentStatus === "WAIVED"
+    ) {
+      throw new AppError(
+        `Payment is already finalized (${member.paymentStatus}).`,
+        409,
+        "PAYMENT_ALREADY_COMPLETED",
+      );
+    }
+    if (member.paymentStatus === "DISPUTED") {
+      throw new AppError("Payment is currently disputed.", 409, "PAYMENT_DISPUTED");
+    }
+    if (member.paymentStatus === "AWAITING_CASH_CONFIRMATION" && member.cashMarkedPaidByPassengerAt) {
+      return {
+        paymentStatus: "AWAITING_CASH_CONFIRMATION",
+        amountPaise: member.totalFarePaise,
+        cashMarkedPaidByPassengerAt: member.cashMarkedPaidByPassengerAt.toISOString(),
+      };
+    }
+
+    // Prevent dual UPI + Cash payment.
+    await this.switchPassengerPaymentMethod(
+      params.passengerProfileId,
+      params.bookingId,
+      "CASH",
+    );
+
+    await this.repository.updateMemberPaymentState(member.id, {
+      preferredPaymentMethod: "CASH",
+      paymentStatus: "AWAITING_CASH_CONFIRMATION",
+      cashMarkedPaidByPassengerAt: now,
+      cashMarkedPaidByUserId: params.userId,
+    });
+
+    const notificationsService = this.notificationHooks?.notificationsService;
+    if (notificationsService && booking.assignedDriverUserId) {
+      void notificationsService
+        .notifyUsers({
+          userIds: [booking.assignedDriverUserId],
+          rideBookingId: booking.id,
+          eventType: "CASH_PAYMENT_CLAIMED",
+          title: "Passenger marked cash paid",
+          body: `Confirm receipt of ₹${(member.totalFarePaise / 100).toFixed(2)} cash only after receiving the exact fare.`,
+          dedupeKey: `cash_claimed:${member.id}:${now.getTime()}`,
+          url: "/driver",
+        })
+        .catch(() => undefined);
+    }
+
+    return {
+      paymentStatus: "AWAITING_CASH_CONFIRMATION",
+      amountPaise: member.totalFarePaise,
+      cashMarkedPaidByPassengerAt: now.toISOString(),
+    };
+  }
+
+  public async confirmCashReceiptByDriver(params: {
+    driverUserId: string;
+    driverProfileId: string;
+    assignmentId: string;
+    bookingMemberId: string;
+  }): Promise<{ receipt: PaymentReceiptDto; settlement: DriverSettlementDto | null }> {
+    const now = this.nowFn();
+    const assignmentCtx = await this.repository.getDriverAssignmentForSettlement(params.assignmentId);
+    if (!assignmentCtx || assignmentCtx.driverProfileId !== params.driverProfileId) {
+      throw new AppError("Assigned ride not found.", 404, "ASSIGNMENT_NOT_FOUND");
+    }
+    const booking = await this.repository.getBookingPaymentContext(assignmentCtx.rideBookingId);
+    if (!booking) {
+      throw new AppError("Ride booking not found.", 404, "BOOKING_NOT_FOUND");
+    }
+    const activeMembers = booking.members.filter(
+      (m) => !m.noShowAt && ACTIVE_RIDE_MEMBER_STATUSES.includes(m.status),
+    );
+    const member = activeMembers.find((m) => m.id === params.bookingMemberId);
+    if (!member) {
+      throw new AppError("Passenger member not found on this assignment.", 404, "NOT_FOUND");
+    }
+    if (!member.droppedOffAt) {
+      throw new AppError(
+        "Cash receipt can only be confirmed after marking the passenger dropped off.",
+        409,
+        "PAYMENT_NOT_YET_DUE",
+      );
+    }
+    if (member.paymentStatus === "PAID_CASH" && member.cashReceiptSnapshot) {
+      return {
+        receipt: member.cashReceiptSnapshot,
+        settlement: await this.repository.syncRideSettlementLedger(
+          booking.id,
+          this.gateway.mode,
+          now,
+        ),
+      };
+    }
+    if (member.paymentStatus === "PAID_UPI" || member.paymentStatus === "REFUNDED") {
+      throw new AppError(
+        "This passenger has already paid via UPI. Cash cannot be confirmed to prevent double payment.",
+        409,
+        "PAYMENT_ALREADY_COMPLETED",
+      );
+    }
+    if (member.paymentStatus === "DISPUTED") {
+      throw new AppError(
+        "This payment is currently under dispute and requires admin resolution.",
+        409,
+        "PAYMENT_DISPUTED",
+      );
+    }
+
+    const paxPayments = await this.repository.listPaymentsForPassenger(member.passengerProfileId);
+    const memberPayments = paxPayments.filter((p) => p.bookingMemberId === member.id);
+    if (
+      memberPayments.some(
+        (p) =>
+          p.status === "CAPTURED" ||
+          p.status === "AUTHORIZED" ||
+          p.status === "PARTIALLY_REFUNDED",
+      )
+    ) {
+      throw new AppError(
+        "An authorized or captured UPI payment already exists for this passenger.",
+        409,
+        "PAYMENT_ALREADY_CAPTURED",
+      );
+    }
+    for (const p of memberPayments) {
+      if (p.status === "CREATED") {
+        await this.repository.markPaymentCancelled(
+          p.id,
+          "Cancelled after assigned driver confirmed exact locked fare cash receipt.",
+        );
+      }
+    }
+
+    const splits = allocateMemberFinancialSplit(
+      activeMembers.map((m) => ({ id: m.id, totalFarePaise: m.totalFarePaise })),
+      booking.platformCommissionPaise,
+      booking.driverPayoutPaise,
+    );
+    const sp = splits.find((s) => s.bookingMemberId === member.id)!;
+    const receiptNumber =
+      member.cashReceiptNumber ??
+      `AP-CASH-${now.getUTCFullYear()}${String(now.getUTCMonth() + 1).padStart(2, "0")}${String(
+        now.getUTCDate(),
+      ).padStart(2, "0")}-${crypto.randomBytes(3).toString("hex").toUpperCase()}`;
+
+    const receipt: PaymentReceiptDto = {
+      receiptNumber,
+      issuedAt: now.toISOString(),
+      paymentId: `cash_${member.id}`,
+      rideBookingId: booking.id,
+      providerMode: this.gateway.mode,
+      paymentStatus: "PAID_CASH",
+      paymentChannel: "CASH",
+      confirmedByDriverAt: now.toISOString(),
+      passengerMarkedCashAt: member.cashMarkedPaidByPassengerAt
+        ? member.cashMarkedPaidByPassengerAt.toISOString()
+        : null,
+      currency: "INR",
+      razorpayOrderId: "CASH_DIRECT_TO_DRIVER",
+      razorpayPaymentId: null,
+      paymentMethod: "cash",
+      airportCode: "BOM",
+      pickupTerminal: booking.pickupTerminal,
+      vehicleLabel: booking.vehicleLabel,
+      quoteVersion: booking.quoteVersion,
+      fareBreakdown: {
+        baseAndPickupSharePaise: member.baseAndPickupSharePaise,
+        sharedSegmentsPaise: member.sharedSegmentsPaise,
+        exclusiveDetourPaise: member.exclusiveDetourPaise,
+        tollSharePaise: member.tollSharePaise,
+        totalPaidPaise: member.totalFarePaise,
+        refundedPaise: 0,
+        netPaidPaise: member.totalFarePaise,
+        soloFarePaise: member.soloFarePaise,
+        savingsPaise: member.savingsPaise,
+      },
+      marketplaceSplit: {
+        platformGrossCommissionPaise: sp.platformCommissionPaise,
+        driverEarningsSharePaise: sp.driverPayoutSharePaise,
+      },
+    };
+
+    await this.repository.updateMemberPaymentState(member.id, {
+      preferredPaymentMethod: "CASH",
+      paymentStatus: "PAID_CASH",
+      paidAt: now,
+      cashConfirmedByDriverAt: now,
+      cashConfirmedByUserId: params.driverUserId,
+      cashReceiptNumber: receiptNumber,
+      cashReceiptSnapshot: receipt,
+    });
+
+    const settlement = await this.repository.syncRideSettlementLedger(
+      booking.id,
+      this.gateway.mode,
+      now,
+    );
+
+    const notificationsService = this.notificationHooks?.notificationsService;
+    if (notificationsService) {
+      void notificationsService
+        .resolvePassengerUserIds([member.passengerProfileId])
+        .then((userIds) =>
+          notificationsService.notifyUsers({
+            userIds,
+            rideBookingId: booking.id,
+            eventType: "CASH_PAYMENT_CONFIRMED",
+            title: "Cash payment confirmed",
+            body: `Driver confirmed receipt of ₹${(member.totalFarePaise / 100).toFixed(2)}. Digital receipt ${receiptNumber} is ready.`,
+            dedupeKey: `cash_confirmed:${member.id}`,
+            url: "/passenger",
+          }),
+        )
+        .catch(() => undefined);
+    }
+
+    return { receipt, settlement };
+  }
+
+  public async getBookingMemberReceipt(
+    user: AuthUserDto,
+    passengerProfileId: string | null,
+    bookingId: string,
+  ): Promise<PaymentReceiptDto> {
+    const booking = await this.repository.getBookingPaymentContext(bookingId);
+    if (!booking) {
+      throw new AppError("Ride booking not found.", 404, "BOOKING_NOT_FOUND");
+    }
+    const member = passengerProfileId
+      ? booking.members.find((m) => m.passengerProfileId === passengerProfileId)
+      : booking.members[0];
+    if (!member) {
+      throw new AppError("You do not have permission to view this receipt.", 403, "FORBIDDEN");
+    }
+    if (member.paymentStatus === "PAID_CASH" && member.cashReceiptSnapshot) {
+      return member.cashReceiptSnapshot;
+    }
+    const payments = await this.repository.listPaymentsForPassenger(member.passengerProfileId);
+    const captured = payments.find(
+      (p) =>
+        p.bookingMemberId === member.id &&
+        (p.status === "CAPTURED" ||
+          p.status === "PARTIALLY_REFUNDED" ||
+          p.status === "REFUNDED"),
+    );
+    if (captured) {
+      return this.getPaymentReceipt(user, passengerProfileId, captured.id);
+    }
+    throw new AppError(
+      "Digital receipt is available only after payment is confirmed.",
+      409,
+      "RECEIPT_UNAVAILABLE",
+    );
+  }
+
+  public async openPaymentDispute(params: {
+    userId: string;
+    role: "PASSENGER" | "DRIVER";
+    bookingId: string;
+    passengerProfileId?: string;
+    driverProfileId?: string;
+    bookingMemberId?: string;
+    reason: string;
+  }): Promise<{ id: string; bookingMemberId: string; paymentChannel: "UPI" | "CASH" }> {
+    const booking = await this.repository.getBookingPaymentContext(params.bookingId);
+    if (!booking) {
+      throw new AppError("Ride booking not found.", 404, "BOOKING_NOT_FOUND");
+    }
+    let member: BookingMemberPaymentContext | undefined;
+    if (params.role === "PASSENGER") {
+      member = booking.members.find((m) => m.passengerProfileId === params.passengerProfileId);
+    } else {
+      if (booking.assignedDriverProfileId !== params.driverProfileId) {
+        throw new AppError("Only the assigned driver can dispute a ride payment.", 403, "FORBIDDEN");
+      }
+      member = params.bookingMemberId
+        ? booking.members.find((m) => m.id === params.bookingMemberId)
+        : undefined;
+    }
+    if (!member) {
+      throw new AppError("Passenger booking member not found.", 404, "NOT_FOUND");
+    }
+    if (!member.droppedOffAt && booking.status !== "COMPLETED") {
+      throw new AppError(
+        "Disputes can be opened once the passenger journey has completed.",
+        409,
+        "PAYMENT_NOT_YET_DUE",
+      );
+    }
+    const payments = await this.repository.listPaymentsForPassenger(member.passengerProfileId);
+    const latestUpi = payments.find((p) => p.bookingMemberId === member.id);
+    const paymentChannel: "UPI" | "CASH" =
+      member.paymentStatus === "PAID_CASH" ||
+      member.paymentStatus === "AWAITING_CASH_CONFIRMATION" ||
+      member.preferredPaymentMethod === "CASH"
+        ? "CASH"
+        : "UPI";
+
+    const dispute = await this.repository.createPaymentDisputeRecord({
+      paymentId: paymentChannel === "UPI" && latestUpi ? latestUpi.id : null,
+      bookingMemberId: member.id,
+      rideBookingId: booking.id,
+      paymentChannel,
+      openedByUserId: params.userId,
+      openedByRole: params.role,
+      reason: params.reason,
+    });
+
+    return { id: dispute.id, bookingMemberId: member.id, paymentChannel };
+  }
+
+  public async syncRideSettlementLedger(
+    rideBookingId: string,
+  ): Promise<DriverSettlementDto | null> {
+    return this.repository.syncRideSettlementLedger(rideBookingId, this.gateway.mode, this.nowFn());
+  }
+
+  public async markCommissionSettled(params: {
+    assignmentId: string;
+    adminUserId: string;
+    adminEmail: string | null;
+    notes: string;
+  }): Promise<DriverSettlementDto> {
+    return this.repository.markCommissionSettled({ ...params, now: this.nowFn() });
+  }
+
+  public async updateMemberUnpaidReview(params: {
+    bookingMemberId: string;
+    status: "FLAGGED" | "UNDER_REVIEW" | "RESOLVED" | "WAIVED";
+    notes: string;
+    adminUserId: string;
+    adminEmail: string | null;
+  }): Promise<void> {
+    await this.repository.updateMemberUnpaidReview(params);
   }
 }

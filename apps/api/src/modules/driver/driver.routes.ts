@@ -1,6 +1,9 @@
 import {
+  ConfirmCashReceiptSchema,
   DriverCancelAssignmentSchema,
+  MarkNoShowSchema,
   MarkPassengerDropoffSchema,
+  OpenMemberPaymentDisputeSchema,
   RespondAssignmentSchema,
   UpdateDriverAvailabilitySchema,
   UpdateDriverVehicleSchema,
@@ -18,6 +21,7 @@ import type { SafetyTrackingService } from "../safety/safety.service.js";
 import type { AeroShieldService } from "../aeroshield/aeroshield.service.js";
 import type { AuthRepository } from "../auth/auth.repository.js";
 import type { AuthIdentityResolver } from "../auth/supabase-verifier.js";
+import type { PaymentsService } from "../payments/payments.service.js";
 import type { DriverDispatchRepository } from "./dispatch.repository.js";
 import type { DriverDispatchService } from "./dispatch.service.js";
 
@@ -31,6 +35,7 @@ export function createDriverRouter(
     safetyService?: SafetyTrackingService;
     notificationsService?: NotificationsService;
     aeroShieldService?: AeroShieldService;
+    paymentsService?: PaymentsService;
   },
 ): Router {
   const router = Router();
@@ -265,6 +270,30 @@ export function createDriverRouter(
         profileId,
         data.bookingMemberId,
       );
+      const droppedStop = assignment.stops.find((s) => s.bookingMemberId === data.bookingMemberId);
+      if (realtimeHooks?.notificationsService && droppedStop) {
+        const paxUserId = await dispatchRepository!.getPassengerUserIdForMember(
+          data.bookingMemberId,
+        );
+        if (paxUserId) {
+          void realtimeHooks.notificationsService
+            .notifyUsers({
+              userIds: [paxUserId],
+              rideBookingId: assignment.rideBookingId,
+              eventType: "PAYMENT_DUE",
+              title: "Journey completed — payment due",
+              body: `Please pay your locked fare of ₹${(droppedStop.lockedFarePaise / 100).toFixed(2)} via UPI or Cash.`,
+              dedupeKey: `payment_due:${data.bookingMemberId}`,
+              url: "/passenger",
+            })
+            .catch(() => undefined);
+        }
+      }
+      if (realtimeHooks?.paymentsService && assignment.bookingStatus === "COMPLETED") {
+        await realtimeHooks.paymentsService
+          .syncRideSettlementLedger(assignment.rideBookingId)
+          .catch(() => undefined);
+      }
       realtimeHooks?.realtimeHub?.emitRideStatus(assignment.rideBookingId, {
         bookingId: assignment.rideBookingId,
         status: assignment.bookingStatus,
@@ -295,6 +324,80 @@ export function createDriverRouter(
         }
       }
       res.status(200).json({ success: true, assignment });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.post("/assignments/:assignmentId/no-show", async (req, res, next) => {
+    try {
+      const assignmentId = req.params.assignmentId;
+      if (!assignmentId) throw new AppError("Assignment ID is required.", 400, "VALIDATION_ERROR");
+      const data = parseBody(MarkNoShowSchema, req.body);
+      const profileId = await requireDriverProfileId(req.aeroAuth!.user.id);
+      const assignment = await dispatchRepository!.markPassengerNoShow(
+        assignmentId,
+        profileId,
+        data.bookingMemberId,
+        req.aeroAuth!.user.id,
+        data.reason,
+      );
+      res.status(200).json({ success: true, assignment });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.post("/assignments/:assignmentId/confirm-cash", async (req, res, next) => {
+    try {
+      if (!realtimeHooks?.paymentsService) {
+        throw new AppError("Payments service unavailable.", 503, "SERVICE_UNAVAILABLE");
+      }
+      const assignmentId = req.params.assignmentId;
+      if (!assignmentId) throw new AppError("Assignment ID is required.", 400, "VALIDATION_ERROR");
+      const data = parseBody(ConfirmCashReceiptSchema, req.body);
+      const profileId = await requireDriverProfileId(req.aeroAuth!.user.id);
+      const result = await realtimeHooks.paymentsService.confirmCashReceiptByDriver({
+        driverUserId: req.aeroAuth!.user.id,
+        driverProfileId: profileId,
+        assignmentId,
+        bookingMemberId: data.bookingMemberId,
+      });
+      res.status(200).json({ success: true, ...result });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.post("/assignments/:assignmentId/dispute-payment", async (req, res, next) => {
+    try {
+      if (!realtimeHooks?.paymentsService) {
+        throw new AppError("Payments service unavailable.", 503, "SERVICE_UNAVAILABLE");
+      }
+      const assignmentId = req.params.assignmentId;
+      if (!assignmentId) throw new AppError("Assignment ID is required.", 400, "VALIDATION_ERROR");
+      const data = parseBody(OpenMemberPaymentDisputeSchema, req.body);
+      if (!data.bookingMemberId) {
+        throw new AppError("bookingMemberId is required for driver disputes.", 400, "VALIDATION_ERROR");
+      }
+      const profileId = await requireDriverProfileId(req.aeroAuth!.user.id);
+      const consoleData = await dispatchRepository!.getDriverConsole(req.aeroAuth!.user.id);
+      const assignment =
+        consoleData?.activeAssignment?.id === assignmentId
+          ? consoleData.activeAssignment
+          : consoleData?.tripHistory.find((a) => a.id === assignmentId);
+      if (!assignment) {
+        throw new AppError("Assignment not found.", 404, "ASSIGNMENT_NOT_FOUND");
+      }
+      const dispute = await realtimeHooks.paymentsService.openPaymentDispute({
+        userId: req.aeroAuth!.user.id,
+        role: "DRIVER",
+        bookingId: assignment.rideBookingId,
+        driverProfileId: profileId,
+        bookingMemberId: data.bookingMemberId,
+        reason: data.reason,
+      });
+      res.status(201).json({ success: true, dispute });
     } catch (error) {
       next(error);
     }

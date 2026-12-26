@@ -556,35 +556,67 @@ model DriverAssignment {
   @@index([status, offerExpiresAt])
 }
 
+enum PreferredPaymentMethod {
+  UPI
+  CASH
+}
+
+enum MemberPaymentStatus {
+  NOT_YET_DUE
+  AWAITING_PAYMENT
+  UPI_PENDING
+  AWAITING_CASH_CONFIRMATION
+  PAID_UPI
+  PAID_CASH
+  FAILED
+  DISPUTED
+  REFUNDED
+  WAIVED
+}
+
 model RideBookingMember {
-  id                      String           @id @default(cuid())
-  rideBookingId           String
-  tripRequestId           String
-  passengerProfileId      String
-  status                  RideMemberStatus @default(RESERVED)
-  dropOffOrder            Int
-  generalArea             String
-  estimatedWaitingMinutes Int
-  additionalTravelMinutes Int
-  baseAndPickupSharePaise Int
-  sharedSegmentsPaise     Int
-  exclusiveDetourPaise    Int
-  tollSharePaise          Int
-  totalFarePaise          Int
-  soloFarePaise           Int
-  savingsPaise            Int
-  savingsPercent          Float
-  fareBreakdownJson       Json
-  acceptedQuoteVersion    Int?
-  quoteLockedAt           DateTime?
-  boardingOtpCode         String?
-  boardedAt               DateTime?
-  droppedOffAt            DateTime?
-  manifestAcceptedVersion Int?
-  manifestAcceptedAt      DateTime?
-  arrivalConfirmedAt      DateTime?
-  createdAt               DateTime         @default(now())
-  updatedAt               DateTime         @updatedAt
+  id                          String                 @id @default(cuid())
+  rideBookingId               String
+  tripRequestId               String
+  passengerProfileId          String
+  status                      RideMemberStatus       @default(RESERVED)
+  dropOffOrder                Int
+  generalArea                 String
+  estimatedWaitingMinutes     Int
+  additionalTravelMinutes     Int
+  baseAndPickupSharePaise     Int
+  sharedSegmentsPaise         Int
+  exclusiveDetourPaise        Int
+  tollSharePaise              Int
+  totalFarePaise              Int
+  soloFarePaise               Int
+  savingsPaise                Int
+  savingsPercent              Float
+  fareBreakdownJson           Json
+  acceptedQuoteVersion        Int?
+  quoteLockedAt               DateTime?
+  boardingOtpCode             String?
+  boardedAt                   DateTime?
+  droppedOffAt                DateTime?
+  preferredPaymentMethod      PreferredPaymentMethod @default(UPI)
+  paymentStatus               MemberPaymentStatus    @default(NOT_YET_DUE)
+  paymentDueAt                DateTime?
+  paidAt                      DateTime?
+  cashMarkedPaidByPassengerAt DateTime?
+  cashMarkedPaidByUserId      String?
+  cashConfirmedByDriverAt     DateTime?
+  cashConfirmedByUserId       String?
+  cashReceiptNumber           String?                @unique
+  cashReceiptSnapshotJson     Json?
+  noShowAt                    DateTime?
+  noShowMarkedByUserId        String?
+  unpaidReviewStatus          String?
+  unpaidReviewNotes           String?
+  manifestAcceptedVersion     Int?
+  manifestAcceptedAt          DateTime?
+  arrivalConfirmedAt          DateTime?
+  createdAt                   DateTime               @default(now())
+  updatedAt                   DateTime               @updatedAt
 
   rideBooking      RideBooking          @relation(fields: [rideBookingId], references: [id], onDelete: Cascade)
   tripRequest      PassengerTripRequest @relation(fields: [tripRequestId], references: [id], onDelete: Cascade)
@@ -595,6 +627,7 @@ model RideBookingMember {
   @@index([rideBookingId])
   @@index([passengerProfileId, status])
   @@index([tripRequestId, status])
+  @@index([paymentStatus, paymentDueAt])
 }
 
 // Persistent monthly API quota tracker for free-tier external providers
@@ -697,22 +730,27 @@ model PaymentRefund {
 }
 
 model DriverSettlement {
-  id                    String           @id @default(cuid())
-  driverAssignmentId    String           @unique
-  rideBookingId         String
-  driverProfileId       String
-  providerMode          String
-  status                SettlementStatus @default(PENDING)
-  grossBookingFarePaise Int
-  platformCommissionPaise Int
-  driverPayoutPaise     Int
-  linkedAccountId       String?
-  razorpayTransferId    String?          @unique
-  deferralReason        String?
-  failureReason         String?
-  settledAt             DateTime?
-  createdAt             DateTime         @default(now())
-  updatedAt             DateTime         @updatedAt
+  id                           String           @id @default(cuid())
+  driverAssignmentId           String           @unique
+  rideBookingId                String
+  driverProfileId              String
+  providerMode                 String
+  status                       SettlementStatus @default(PENDING)
+  grossBookingFarePaise        Int
+  platformCommissionPaise      Int
+  driverPayoutPaise            Int
+  upiCollectedByPlatformPaise  Int              @default(0)
+  cashCollectedByDriverPaise   Int              @default(0)
+  commissionOwedByDriverPaise  Int              @default(0)
+  netDriverPayablePaise        Int              @default(0)
+  commissionSettledAt          DateTime?
+  linkedAccountId              String?
+  razorpayTransferId           String?          @unique
+  deferralReason               String?
+  failureReason                String?
+  settledAt                    DateTime?
+  createdAt                    DateTime         @default(now())
+  updatedAt                    DateTime         @updatedAt
 
   driverAssignment DriverAssignment @relation(fields: [driverAssignmentId], references: [id], onDelete: Cascade)
   rideBooking      RideBooking      @relation(fields: [rideBookingId], references: [id], onDelete: Cascade)
@@ -771,6 +809,10 @@ enum NotificationEventType {
   SAFETY_ANOMALY
   MANIFEST_CHANGED
   SAFE_EXIT_REQUESTED
+  PAYMENT_DUE
+  CASH_PAYMENT_CLAIMED
+  CASH_PAYMENT_CONFIRMED
+  PAYMENT_DISPUTED
 }
 
 model RideLiveLocation {
@@ -916,8 +958,11 @@ model PricingRuleConfig {
 
 model PaymentDispute {
   id              String               @id @default(cuid())
-  paymentId       String
+  paymentId       String?
+  bookingMemberId String?
   rideBookingId   String
+  paymentChannel  String               @default("UPI")
+  openedByRole    String               @default("PASSENGER")
   status          PaymentDisputeStatus @default(OPEN)
   reason          String
   resolutionNotes String?
@@ -929,6 +974,7 @@ model PaymentDispute {
 
   @@index([status, createdAt])
   @@index([paymentId])
+  @@index([bookingMemberId])
   @@index([rideBookingId])
 }
 

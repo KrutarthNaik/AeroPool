@@ -4,7 +4,9 @@ import {
   isValidRideTransition,
   VEHICLE_SPECS,
   type DepartureMode,
+  type MemberPaymentStatus,
   type PassengerFareBreakdownDto,
+  type PreferredPaymentMethod,
   type RideBookingDto,
   type RideBookingMemberDto,
   type RideBookingStatus,
@@ -61,6 +63,7 @@ export interface CreateBookingRepoInput extends BookingQuoteInput {
   airportCode: "BOM";
   departureMode: DepartureMode;
   requestingPassengerProfileId: string;
+  preferredPaymentMethod?: PreferredPaymentMethod;
 }
 
 export interface InternalBookingSnapshot {
@@ -100,7 +103,14 @@ export interface RideBookingsRepository {
     passengerProfileId: string;
     action: "ACCEPT" | "DECLINE";
     expectedQuoteVersion: number;
+    preferredPaymentMethod?: PreferredPaymentMethod;
     recomputeOnDecline?: (remainingTripIds: string[], tollPaise: number) => Promise<BookingQuoteInput | null>;
+    now?: Date;
+  }): Promise<RideBookingDto>;
+  updateMemberPaymentPreference(params: {
+    bookingId: string;
+    passengerProfileId: string;
+    preferredPaymentMethod: PreferredPaymentMethod;
     now?: Date;
   }): Promise<RideBookingDto>;
   addMemberToWaitingBooking(params: {
@@ -190,6 +200,14 @@ interface RawBookingWithMembers {
     boardingOtpCode?: string | null;
     boardedAt?: Date | null;
     droppedOffAt?: Date | null;
+    preferredPaymentMethod?: string;
+    paymentStatus?: string;
+    paymentDueAt?: Date | null;
+    paidAt?: Date | null;
+    cashMarkedPaidByPassengerAt?: Date | null;
+    cashConfirmedByDriverAt?: Date | null;
+    cashReceiptNumber?: string | null;
+    noShowAt?: Date | null;
     tripRequest: {
       terminalCode: string;
       seatCount: number;
@@ -214,6 +232,7 @@ function mapBookingToDto(
       (row.status === "DRIVER_ASSIGNED" || row.status === "PICKUP") &&
       Boolean(m.boardingOtpCode);
     return {
+      id: m.id,
       isCurrentUser,
       status: m.status as RideMemberStatus,
       verificationStatus: "VERIFIED",
@@ -229,6 +248,18 @@ function mapBookingToDto(
       boardingOtp: showOtp ? m.boardingOtpCode ?? null : null,
       boardedAt: m.boardedAt ? m.boardedAt.toISOString() : null,
       droppedOffAt: m.droppedOffAt ? m.droppedOffAt.toISOString() : null,
+      preferredPaymentMethod: ((m.preferredPaymentMethod as PreferredPaymentMethod | undefined) ?? "UPI"),
+      paymentStatus: ((m.paymentStatus as MemberPaymentStatus | undefined) ?? "NOT_YET_DUE"),
+      paymentDueAt: m.paymentDueAt ? m.paymentDueAt.toISOString() : null,
+      paidAt: m.paidAt ? m.paidAt.toISOString() : null,
+      cashMarkedPaidByPassengerAt: m.cashMarkedPaidByPassengerAt
+        ? m.cashMarkedPaidByPassengerAt.toISOString()
+        : null,
+      cashConfirmedByDriverAt: m.cashConfirmedByDriverAt
+        ? m.cashConfirmedByDriverAt.toISOString()
+        : null,
+      cashReceiptNumber: m.cashReceiptNumber ?? null,
+      noShowAt: m.noShowAt ? m.noShowAt.toISOString() : null,
       fareBreakdown: m.fareBreakdownJson as PassengerFareBreakdownDto,
     };
   });
@@ -439,6 +470,11 @@ export class PrismaRideBookingsRepository implements RideBookingsRepository {
                 savingsPaise: m.fareBreakdown.savingsPaise,
                 savingsPercent: m.fareBreakdown.savingsPercent,
                 fareBreakdownJson: m.fareBreakdown as unknown as Prisma.InputJsonValue,
+                preferredPaymentMethod:
+                  m.passengerProfileId === input.requestingPassengerProfileId
+                    ? input.preferredPaymentMethod ?? "UPI"
+                    : "UPI",
+                paymentStatus: "NOT_YET_DUE",
               })),
             },
           },
@@ -534,6 +570,7 @@ export class PrismaRideBookingsRepository implements RideBookingsRepository {
     passengerProfileId: string;
     action: "ACCEPT" | "DECLINE";
     expectedQuoteVersion: number;
+    preferredPaymentMethod?: PreferredPaymentMethod;
     recomputeOnDecline?: (
       remainingTripIds: string[],
       tollPaise: number,
@@ -650,6 +687,9 @@ export class PrismaRideBookingsRepository implements RideBookingsRepository {
           status: "ACCEPTED",
           acceptedQuoteVersion: booking.quoteVersion,
           quoteLockedAt: now,
+          ...(params.preferredPaymentMethod
+            ? { preferredPaymentMethod: params.preferredPaymentMethod }
+            : {}),
         },
       });
 
@@ -664,16 +704,16 @@ export class PrismaRideBookingsRepository implements RideBookingsRepository {
       const allAcceptedCurrent = activeAfter.every(
         (m) => m.status === "ACCEPTED" && m.acceptedQuoteVersion === booking.quoteVersion,
       );
-      const readyToPay =
+      const readyToConfirm =
         allAcceptedCurrent &&
         (booking.departureMode === "DEPART_IMMEDIATELY" ||
           booking.totalSeatsUsed >= booking.maxSeats ||
           now >= booking.waitDeadlineAt);
 
-      if (readyToPay && booking.status === "AWAITING_ACCEPTANCE") {
+      if (readyToConfirm && booking.status === "AWAITING_ACCEPTANCE") {
         await tx.rideBooking.update({
           where: { id: booking.id },
-          data: { status: "AWAITING_PAYMENT" },
+          data: { status: "CONFIRMED" },
         });
       }
 
@@ -683,6 +723,70 @@ export class PrismaRideBookingsRepository implements RideBookingsRepository {
       });
     });
 
+    return mapBookingToDto(updated, params.passengerProfileId);
+  }
+
+  public async updateMemberPaymentPreference(params: {
+    bookingId: string;
+    passengerProfileId: string;
+    preferredPaymentMethod: PreferredPaymentMethod;
+    now?: Date;
+  }): Promise<RideBookingDto> {
+    const updated = await this.prisma.$transaction(async (tx) => {
+      const booking = await tx.rideBooking.findUnique({
+        where: { id: params.bookingId },
+        include: { members: true },
+      });
+      if (!booking) {
+        throw new AppError("Booking not found.", 404, "BOOKING_NOT_FOUND");
+      }
+      if (booking.status === "CANCELLED" || booking.status === "EXPIRED") {
+        throw new AppError(
+          `Payment method cannot be changed for a ${booking.status} booking.`,
+          409,
+          "INVALID_STATE_TRANSITION",
+        );
+      }
+      const member = booking.members.find(
+        (m) => m.passengerProfileId === params.passengerProfileId,
+      );
+      if (!member) {
+        throw new AppError("Booking not found.", 404, "BOOKING_NOT_FOUND");
+      }
+      if (
+        member.paymentStatus === "PAID_UPI" ||
+        member.paymentStatus === "PAID_CASH" ||
+        member.paymentStatus === "REFUNDED" ||
+        member.paymentStatus === "WAIVED" ||
+        member.paymentStatus === "DISPUTED"
+      ) {
+        throw new AppError(
+          `Payment method cannot be changed once status is ${member.paymentStatus}.`,
+          409,
+          "PAYMENT_ALREADY_COMPLETED",
+        );
+      }
+      const resetCashClaim =
+        params.preferredPaymentMethod === "UPI" &&
+        member.paymentStatus === "AWAITING_CASH_CONFIRMATION";
+      await tx.rideBookingMember.update({
+        where: { id: member.id },
+        data: {
+          preferredPaymentMethod: params.preferredPaymentMethod,
+          ...(resetCashClaim
+            ? {
+                paymentStatus: "AWAITING_PAYMENT",
+                cashMarkedPaidByPassengerAt: null,
+                cashMarkedPaidByUserId: null,
+              }
+            : {}),
+        },
+      });
+      return tx.rideBooking.findUniqueOrThrow({
+        where: { id: booking.id },
+        include: BOOKING_INCLUDE,
+      });
+    });
     return mapBookingToDto(updated, params.passengerProfileId);
   }
 
@@ -1111,7 +1215,7 @@ export class PrismaRideBookingsRepository implements RideBookingsRepository {
         params.departureMode === "DEPART_IMMEDIATELY" &&
         allAccepted &&
         booking.status === "AWAITING_ACCEPTANCE"
-          ? "AWAITING_PAYMENT"
+          ? "CONFIRMED"
           : booking.status;
 
       await tx.rideBooking.update({
@@ -1310,6 +1414,20 @@ interface StoredInMemoryBooking {
     boardingOtpCode?: string | null;
     boardedAt?: Date | null;
     droppedOffAt?: Date | null;
+    preferredPaymentMethod?: PreferredPaymentMethod;
+    paymentStatus?: MemberPaymentStatus;
+    paymentDueAt?: Date | null;
+    paidAt?: Date | null;
+    cashMarkedPaidByPassengerAt?: Date | null;
+    cashMarkedPaidByUserId?: string | null;
+    cashConfirmedByDriverAt?: Date | null;
+    cashConfirmedByUserId?: string | null;
+    cashReceiptNumber?: string | null;
+    cashReceiptSnapshotJson?: unknown;
+    noShowAt?: Date | null;
+    noShowMarkedByUserId?: string | null;
+    unpaidReviewStatus?: string | null;
+    unpaidReviewNotes?: string | null;
   }>;
 }
 
@@ -1441,6 +1559,23 @@ export class InMemoryRideBookingsRepository implements RideBookingsRepository {
         boardingOtpCode: null,
         boardedAt: null,
         droppedOffAt: null,
+        preferredPaymentMethod:
+          m.passengerProfileId === input.requestingPassengerProfileId
+            ? input.preferredPaymentMethod ?? "UPI"
+            : "UPI",
+        paymentStatus: "NOT_YET_DUE",
+        paymentDueAt: null,
+        paidAt: null,
+        cashMarkedPaidByPassengerAt: null,
+        cashMarkedPaidByUserId: null,
+        cashConfirmedByDriverAt: null,
+        cashConfirmedByUserId: null,
+        cashReceiptNumber: null,
+        cashReceiptSnapshotJson: null,
+        noShowAt: null,
+        noShowMarkedByUserId: null,
+        unpaidReviewStatus: null,
+        unpaidReviewNotes: null,
       })),
     };
 
@@ -1504,6 +1639,7 @@ export class InMemoryRideBookingsRepository implements RideBookingsRepository {
     passengerProfileId: string;
     action: "ACCEPT" | "DECLINE";
     expectedQuoteVersion: number;
+    preferredPaymentMethod?: PreferredPaymentMethod;
     recomputeOnDecline?: (
       remainingTripIds: string[],
       tollPaise: number,
@@ -1581,6 +1717,9 @@ export class InMemoryRideBookingsRepository implements RideBookingsRepository {
     member.status = "ACCEPTED";
     member.acceptedQuoteVersion = b.quoteVersion;
     member.quoteLockedAt = now;
+    if (params.preferredPaymentMethod) {
+      member.preferredPaymentMethod = params.preferredPaymentMethod;
+    }
 
     const active = b.members.filter((m) => ACTIVE_RIDE_MEMBER_STATUSES.includes(m.status));
     const allAccepted = active.every(
@@ -1593,9 +1732,50 @@ export class InMemoryRideBookingsRepository implements RideBookingsRepository {
         b.totalSeatsUsed >= b.maxSeats ||
         now >= b.waitDeadlineAt)
     ) {
-      b.status = "AWAITING_PAYMENT";
+      b.status = "CONFIRMED";
     }
     b.updatedAt = now;
+    return mapBookingToDto(this.hydrate(b), params.passengerProfileId);
+  }
+
+  public async updateMemberPaymentPreference(params: {
+    bookingId: string;
+    passengerProfileId: string;
+    preferredPaymentMethod: PreferredPaymentMethod;
+    now?: Date;
+  }): Promise<RideBookingDto> {
+    const b = this.bookings.get(params.bookingId);
+    if (!b) throw new AppError("Booking not found.", 404, "BOOKING_NOT_FOUND");
+    if (b.status === "CANCELLED" || b.status === "EXPIRED") {
+      throw new AppError(
+        `Payment method cannot be changed for a ${b.status} booking.`,
+        409,
+        "INVALID_STATE_TRANSITION",
+      );
+    }
+    const member = b.members.find((m) => m.passengerProfileId === params.passengerProfileId);
+    if (!member) throw new AppError("Booking not found.", 404, "BOOKING_NOT_FOUND");
+    const status = member.paymentStatus ?? "NOT_YET_DUE";
+    if (
+      status === "PAID_UPI" ||
+      status === "PAID_CASH" ||
+      status === "REFUNDED" ||
+      status === "WAIVED" ||
+      status === "DISPUTED"
+    ) {
+      throw new AppError(
+        `Payment method cannot be changed once status is ${status}.`,
+        409,
+        "PAYMENT_ALREADY_COMPLETED",
+      );
+    }
+    member.preferredPaymentMethod = params.preferredPaymentMethod;
+    if (params.preferredPaymentMethod === "UPI" && status === "AWAITING_CASH_CONFIRMATION") {
+      member.paymentStatus = "AWAITING_PAYMENT";
+      member.cashMarkedPaidByPassengerAt = null;
+      member.cashMarkedPaidByUserId = null;
+    }
+    b.updatedAt = params.now ?? new Date();
     return mapBookingToDto(this.hydrate(b), params.passengerProfileId);
   }
 
@@ -1879,7 +2059,7 @@ export class InMemoryRideBookingsRepository implements RideBookingsRepository {
       (m) => m.status === "ACCEPTED" && m.acceptedQuoteVersion === b.quoteVersion,
     );
     if (params.departureMode === "DEPART_IMMEDIATELY" && allAccepted && b.status === "AWAITING_ACCEPTANCE") {
-      b.status = "AWAITING_PAYMENT";
+      b.status = "CONFIRMED";
     }
     b.updatedAt = now;
     return mapBookingToDto(this.hydrate(b), params.passengerProfileId);

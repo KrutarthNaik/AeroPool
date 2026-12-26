@@ -264,7 +264,7 @@ describe("@aeropool/api shared ride bookings, smart waiting & lifecycle", () => 
     assert.equal(a1Body.booking.status, "AWAITING_ACCEPTANCE");
     assert.ok(a1Body.booking.currentUserSummary.quoteLockedAt);
 
-    // P2 accepts -> advances automatically to AWAITING_PAYMENT
+    // P2 accepts -> advances directly to CONFIRMED (Pay After Ride)
     const a2 = await fetch(`${h.baseUrl}/passenger/bookings/${booking.id}/respond`, {
       method: "POST",
       headers: {
@@ -275,11 +275,10 @@ describe("@aeropool/api shared ride bookings, smart waiting & lifecycle", () => 
     });
     assert.equal(a2.status, 200);
     const a2Body = (await a2.json()) as { booking: RideBookingDto };
-    assert.equal(a2Body.booking.status, "AWAITING_PAYMENT");
+    assert.equal(a2Body.booking.status, "CONFIRMED");
 
     // Walk full remaining lifecycle
     for (const nextStatus of [
-      "CONFIRMED",
       "DRIVER_ASSIGNED",
       "PICKUP",
       "IN_PROGRESS",

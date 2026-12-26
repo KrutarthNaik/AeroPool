@@ -77,6 +77,8 @@ export function DriverConsolePanel({
   // OTP inputs keyed by bookingMemberId
   const [otpInputs, setOtpInputs] = useState<Record<string, string>>({});
   const [cancelReason, setCancelReason] = useState("");
+  const [disputeTarget, setDisputeTarget] = useState<{ assignmentId: string; bookingMemberId: string } | null>(null);
+  const [disputeReason, setDisputeReason] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -173,32 +175,41 @@ export function DriverConsolePanel({
 
       <AeroShieldSettingsPanel />
 
-      {/* Earnings Summary */}
+      {/* Earnings & Commission Ledger Summary */}
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <MetricTile
-          label="Total Earned"
-          value={formatPaiseToInr(state.earnings.totalEarnedPaise)}
+          label="Daily Earned (IST)"
+          value={formatPaiseToInr(state.earnings.dailyEarnedPaise)}
+          sublabel={`Month: ${formatPaiseToInr(state.earnings.monthlyEarnedPaise)}`}
           icon={<Wallet className="h-4 w-4 text-[#00BFA6]" aria-hidden="true" />}
           tone="navy"
         />
         <MetricTile
-          label="Completed Trips"
-          value={state.earnings.completedTrips}
-          sublabel="BOM airport rides"
+          label="Net Driver Earnings"
+          value={formatPaiseToInr(state.earnings.totalDriverNetEarningsPaise)}
+          sublabel={`Gross: ${formatPaiseToInr(state.earnings.totalGrossFarePaise)} • Comm: ${formatPaiseToInr(state.earnings.totalPlatformCommissionPaise)}`}
+          tone="teal"
         />
         <MetricTile
-          label="Scheduled Payout"
-          value={formatPaiseToInr(state.earnings.scheduledPayoutPaise)}
-          sublabel="Pending settlement"
+          label="Cash Collected Directly"
+          value={formatPaiseToInr(state.earnings.totalCashCollectedPaise)}
+          sublabel={`UPI collected by platform: ${formatPaiseToInr(state.earnings.totalUpiCollectedPaise)}`}
           tone="emerald"
         />
         <MetricTile
-          label="Settled Payout"
-          value={formatPaiseToInr(state.earnings.settledPayoutPaise)}
-          sublabel="Cleared via Route"
+          label="Commission Payable"
+          value={formatPaiseToInr(state.earnings.outstandingCommissionPayablePaise)}
+          sublabel={`Receivable payout: ${formatPaiseToInr(state.earnings.outstandingDriverPayoutReceivablePaise)}`}
           tone="sky"
         />
       </div>
+      {state.earnings.unpaidPassengerCount > 0 && (
+        <StateBanner
+          kind="warning"
+          title={`${state.earnings.unpaidPassengerCount} dropped-off passenger(s) with pending payment`}
+          message={`Outstanding passenger balance: ${formatPaiseToInr(state.earnings.unpaidPassengerBalancePaise)}. Confirm cash receipt below only after collecting the exact locked fare.`}
+        />
+      )}
 
       {/* Availability & Compliance */}
       <Card className="overflow-hidden border-slate-200/90 shadow-aero">
@@ -446,6 +457,30 @@ export function DriverConsolePanel({
                         {stop.seatCount} seat(s) • {stop.luggageCount} bag(s) • Extra time ~
                         {stop.estimatedAdditionalMinutes}m
                       </p>
+                      <div className="flex flex-wrap items-center gap-1.5 pt-1 tabular-nums">
+                        <Badge variant="outline">
+                          Locked Fare: {formatPaiseToInr(stop.lockedFarePaise)} ({stop.preferredPaymentMethod})
+                        </Badge>
+                        <Badge
+                          variant={
+                            stop.paymentStatus === "PAID_UPI" || stop.paymentStatus === "PAID_CASH"
+                              ? "emerald"
+                              : stop.paymentStatus === "DISPUTED" || stop.paymentStatus === "FAILED"
+                                ? "danger"
+                                : stop.paymentStatus === "AWAITING_CASH_CONFIRMATION" ||
+                                    stop.paymentStatus === "AWAITING_PAYMENT"
+                                  ? "warning"
+                                  : "outline"
+                          }
+                        >
+                          {stop.paymentStatus.replaceAll("_", " ")}
+                        </Badge>
+                        {stop.cashReceiptNumber && (
+                          <span className="font-mono text-[10px] text-slate-500">
+                            Receipt: {stop.cashReceiptNumber}
+                          </span>
+                        )}
+                      </div>
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2">
@@ -454,6 +489,8 @@ export function DriverConsolePanel({
                           <ShieldCheck className="h-3 w-3" aria-hidden="true" />
                           Boarded
                         </Badge>
+                      ) : stop.noShowAt ? (
+                        <Badge variant="secondary">No-Show</Badge>
                       ) : (
                         (active.bookingStatus === "DRIVER_ASSIGNED" ||
                           active.bookingStatus === "PICKUP") && (
@@ -488,17 +525,75 @@ export function DriverConsolePanel({
                             >
                               Verify OTP
                             </Button>
+                            {active.bookingStatus === "PICKUP" && (
+                              <Button
+                                size="sm"
+                                variant="destructive"
+                                disabled={busy !== null}
+                                onClick={() =>
+                                  void runAssignmentAction(
+                                    `noshow-${stop.bookingMemberId}`,
+                                    `/driver/assignments/${active.id}/no-show`,
+                                    {
+                                      bookingMemberId: stop.bookingMemberId,
+                                      reason: "Passenger did not arrive at pickup zone.",
+                                    },
+                                    `Stop #${stop.dropOffOrder} marked no-show.`,
+                                  )
+                                }
+                              >
+                                Mark No-Show
+                              </Button>
+                            )}
                           </>
                         )
                       )}
 
                       {stop.droppedOffAt ? (
-                        <Badge variant="secondary" className="gap-1">
-                          <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
-                          Dropped Off
-                        </Badge>
+                        <>
+                          <Badge variant="secondary" className="gap-1">
+                            <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
+                            Dropped Off
+                          </Badge>
+                          {(stop.paymentStatus === "AWAITING_CASH_CONFIRMATION" ||
+                            stop.paymentStatus === "AWAITING_PAYMENT" ||
+                            stop.paymentStatus === "FAILED") && (
+                            <Button
+                              size="sm"
+                              variant="teal"
+                              disabled={busy !== null}
+                              onClick={() =>
+                                void runAssignmentAction(
+                                  `cash-${stop.bookingMemberId}`,
+                                  `/driver/assignments/${active.id}/confirm-cash`,
+                                  { bookingMemberId: stop.bookingMemberId },
+                                  `Confirmed cash receipt of ${formatPaiseToInr(stop.lockedFarePaise)} for Stop #${stop.dropOffOrder}. Digital receipt issued.`,
+                                )
+                              }
+                            >
+                              Confirm Cash Received ({formatPaiseToInr(stop.lockedFarePaise)})
+                            </Button>
+                          )}
+                          {stop.paymentStatus !== "DISPUTED" && stop.paymentStatus !== "WAIVED" && (
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              disabled={busy !== null}
+                              onClick={() => {
+                                setDisputeTarget({
+                                  assignmentId: active.id,
+                                  bookingMemberId: stop.bookingMemberId,
+                                });
+                                setDisputeReason("");
+                              }}
+                            >
+                              Dispute
+                            </Button>
+                          )}
+                        </>
                       ) : (
-                        active.bookingStatus === "IN_PROGRESS" && (
+                        active.bookingStatus === "IN_PROGRESS" &&
+                        !stop.noShowAt && (
                           <Button
                             size="xl"
                             variant="teal"
@@ -508,7 +603,7 @@ export function DriverConsolePanel({
                                 `drop-${stop.bookingMemberId}`,
                                 `/driver/assignments/${active.id}/dropoff`,
                                 { bookingMemberId: stop.bookingMemberId },
-                                `Stop #${stop.dropOffOrder} marked dropped off.`,
+                                `Stop #${stop.dropOffOrder} dropped off. Post-ride payment is now open for this passenger.`,
                               )
                             }
                           >
@@ -625,10 +720,101 @@ export function DriverConsolePanel({
         </CardContent>
       </Card>
 
+      {disputeTarget && (
+        <Card className="border-amber-300 bg-amber-50">
+          <CardContent className="space-y-2 pt-4 text-xs text-amber-950">
+            <p className="font-semibold">Report a payment dispute</p>
+            <Input
+              placeholder="Explain the issue (e.g. passenger left without paying, cash claim mismatch)..."
+              value={disputeReason}
+              onChange={(e) => setDisputeReason(e.target.value)}
+            />
+            <div className="flex gap-2">
+              <Button
+                size="sm"
+                variant="destructive"
+                disabled={busy !== null || disputeReason.trim().length < 5}
+                onClick={() => {
+                  const target = disputeTarget;
+                  setDisputeTarget(null);
+                  void runAssignmentAction(
+                    "dispute",
+                    `/driver/assignments/${target.assignmentId}/dispute-payment`,
+                    {
+                      bookingMemberId: target.bookingMemberId,
+                      reason: disputeReason.trim(),
+                    },
+                    "Payment dispute submitted to AeroPool admin operations.",
+                  );
+                }}
+              >
+                Submit Dispute
+              </Button>
+              <Button size="sm" variant="outline" onClick={() => setDisputeTarget(null)}>
+                Cancel
+              </Button>
+            </div>
+          </CardContent>
+        </Card>
+      )}
+
+      {/* Settlement & Commission Ledger */}
+      <Card className="overflow-hidden border-slate-200/90 shadow-aero">
+        <CardHeader className="border-b border-slate-100 bg-slate-50/70">
+          <CardTitle className="text-[#0B1426]">Settlement & Commission Ledger</CardTitle>
+          <CardDescription>
+            Tracks UPI collected by AeroPool, cash collected directly by you, platform commission owed, and net payout obligations.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-2.5 pt-5 text-xs">
+          {state.earnings.settlements.length === 0 ? (
+            <StateBanner kind="empty" message="No settlement ledger entries yet." />
+          ) : (
+            state.earnings.settlements.map((s) => (
+              <div
+                key={s.id}
+                className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white p-3.5 tabular-nums"
+              >
+                <div className="space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Badge
+                      variant={
+                        s.status === "SETTLED"
+                          ? "emerald"
+                          : s.status === "FAILED"
+                            ? "danger"
+                            : "warning"
+                      }
+                    >
+                      {s.status}
+                    </Badge>
+                    <span className="font-semibold text-[#0B1426]">
+                      UPI: {formatPaiseToInr(s.upiCollectedByPlatformPaise)} • Cash:{" "}
+                      {formatPaiseToInr(s.cashCollectedByDriverPaise)}
+                    </span>
+                    <span className="text-slate-500">
+                      Comm owed: {formatPaiseToInr(s.commissionOwedByDriverPaise)}
+                    </span>
+                  </div>
+                  {(s.deferralReason || s.failureReason) && (
+                    <p className="text-[11px] text-amber-800">{s.deferralReason ?? s.failureReason}</p>
+                  )}
+                </div>
+                <span className="font-display text-sm font-bold text-[#0B1426]">
+                  {s.netDriverPayablePaise < 0
+                    ? `Owe AeroPool ${formatPaiseToInr(Math.abs(s.netDriverPayablePaise))}`
+                    : `Net Payout ${formatPaiseToInr(s.netDriverPayablePaise)}`}
+                </span>
+              </div>
+            ))
+          )}
+        </CardContent>
+      </Card>
+
       {/* Trip History */}
       <Card className="overflow-hidden border-slate-200/90 shadow-aero">
         <CardHeader className="border-b border-slate-100 bg-slate-50/70">
-          <CardTitle className="text-[#0B1426]">Trip History & Payout Status</CardTitle>
+          <CardTitle className="text-[#0B1426]">Trip History & Passenger Collection</CardTitle>
         </CardHeader>
         <CardContent className="space-y-2.5 pt-5 text-xs">
           {state.tripHistory.length === 0 ? (
@@ -640,20 +826,90 @@ export function DriverConsolePanel({
             state.tripHistory.map((item) => (
               <div
                 key={item.id}
-                className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white p-3.5 shadow-sm"
+                className="space-y-2 rounded-xl border border-slate-200 bg-white p-3.5 shadow-sm"
               >
-                <div className="flex flex-wrap items-center gap-2">
-                  <Badge variant={item.status === "COMPLETED" ? "emerald" : "secondary"}>
-                    {item.status}
-                  </Badge>
-                  <Badge variant="sky">Payout: {item.payoutStatus}</Badge>
-                  <span className="font-medium text-[#0B1426]">
-                    BOM {item.pickupTerminal} → {item.consolidatedAreas.join(" → ")}
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Badge variant={item.status === "COMPLETED" ? "emerald" : "secondary"}>
+                      {item.status}
+                    </Badge>
+                    <Badge variant="sky">Payout: {item.payoutStatus}</Badge>
+                    <span className="font-medium text-[#0B1426]">
+                      BOM {item.pickupTerminal} → {item.consolidatedAreas.join(" → ")}
+                    </span>
+                  </div>
+                  <span className="font-display text-sm font-bold tabular-nums text-[#0B1426]">
+                    {formatPaiseToInr(item.guaranteedPayoutPaise)}
                   </span>
                 </div>
-                <span className="font-display text-sm font-bold tabular-nums text-[#0B1426]">
-                  {formatPaiseToInr(item.guaranteedPayoutPaise)}
-                </span>
+                {item.stops.length > 0 && item.status === "COMPLETED" && (
+                  <div className="space-y-1.5 border-t border-slate-100 pt-2">
+                    {item.stops.map((stop) => (
+                      <div
+                        key={stop.bookingMemberId}
+                        className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-slate-50 px-2.5 py-1.5 tabular-nums"
+                      >
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-medium text-[#0B1426]">
+                            Stop #{stop.dropOffOrder} ({stop.generalArea})
+                          </span>
+                          <span>{formatPaiseToInr(stop.lockedFarePaise)}</span>
+                          <Badge
+                            variant={
+                              stop.paymentStatus === "PAID_UPI" || stop.paymentStatus === "PAID_CASH"
+                                ? "emerald"
+                                : stop.paymentStatus === "DISPUTED"
+                                  ? "danger"
+                                  : "warning"
+                            }
+                          >
+                            {stop.paymentStatus.replaceAll("_", " ")}
+                          </Badge>
+                          <span className="text-[10px] text-slate-500">
+                            Comm: {formatPaiseToInr(stop.platformCommissionPaise)}
+                          </span>
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {(stop.paymentStatus === "AWAITING_CASH_CONFIRMATION" ||
+                            stop.paymentStatus === "AWAITING_PAYMENT" ||
+                            stop.paymentStatus === "FAILED") && (
+                            <Button
+                              size="sm"
+                              variant="teal"
+                              disabled={busy !== null}
+                              onClick={() =>
+                                void runAssignmentAction(
+                                  `hist-cash-${stop.bookingMemberId}`,
+                                  `/driver/assignments/${item.id}/confirm-cash`,
+                                  { bookingMemberId: stop.bookingMemberId },
+                                  `Confirmed cash receipt of ${formatPaiseToInr(stop.lockedFarePaise)}.`,
+                                )
+                              }
+                            >
+                              Confirm Cash
+                            </Button>
+                          )}
+                          {stop.paymentStatus !== "DISPUTED" && stop.paymentStatus !== "WAIVED" && (
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              disabled={busy !== null}
+                              onClick={() => {
+                                setDisputeTarget({
+                                  assignmentId: item.id,
+                                  bookingMemberId: stop.bookingMemberId,
+                                });
+                                setDisputeReason("");
+                              }}
+                            >
+                              Dispute
+                            </Button>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
             ))
           )}

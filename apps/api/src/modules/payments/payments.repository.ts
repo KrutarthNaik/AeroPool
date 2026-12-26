@@ -2,15 +2,20 @@ import crypto from "node:crypto";
 import {
   ACTIVE_RIDE_MEMBER_STATUSES,
   VEHICLE_SPECS,
+  type AdminCashTransactionDto,
+  type AdminDriverCommissionBalanceDto,
   type AdminPaymentReconciliationDto,
   type AdminReconciliationDiscrepancyDto,
+  type AdminUnpaidRideMemberDto,
   type DriverPayoutStatus,
   type DriverSettlementDto,
+  type MemberPaymentStatus,
   type PassengerPaymentDto,
   type PaymentProviderMode,
   type PaymentReceiptDto,
   type PaymentRefundDto,
   type PaymentStatus,
+  type PreferredPaymentMethod,
   type RefundStatus,
   type RideBookingStatus,
   type RideMemberStatus,
@@ -49,6 +54,16 @@ export interface BookingMemberPaymentContext {
   passengerName: string | null;
   passengerEmail: string | null;
   passengerPhone: string | null;
+  preferredPaymentMethod: PreferredPaymentMethod;
+  paymentStatus: MemberPaymentStatus;
+  droppedOffAt: Date | null;
+  paymentDueAt: Date | null;
+  paidAt: Date | null;
+  cashMarkedPaidByPassengerAt: Date | null;
+  cashConfirmedByDriverAt: Date | null;
+  cashReceiptNumber: string | null;
+  cashReceiptSnapshot: PaymentReceiptDto | null;
+  noShowAt: Date | null;
 }
 
 export interface BookingPaymentContext {
@@ -60,8 +75,12 @@ export interface BookingPaymentContext {
   quoteVersion: number;
   reservationExpiresAt: Date;
   quotedGroupFarePaise: number;
+  platformCommissionBps: number;
   platformCommissionPaise: number;
   driverPayoutPaise: number;
+  assignedDriverProfileId: string | null;
+  assignedDriverUserId: string | null;
+  assignedDriverAssignmentId: string | null;
   members: BookingMemberPaymentContext[];
 }
 
@@ -80,6 +99,11 @@ export interface DriverSettlementContext {
   quotedGroupFarePaise: number;
   platformCommissionPaise: number;
   driverPayoutPaise: number;
+  upiCollectedByPlatformPaise: number;
+  cashCollectedByDriverPaise: number;
+  commissionOwedByDriverPaise: number;
+  netDriverPayablePaise: number;
+  allActiveMembersPaid: boolean;
   driverRazorpayAccountId: string | null;
   driverRazorpayAccountApproved: boolean;
   netCapturedPaise: number;
@@ -134,11 +158,41 @@ export interface UpsertSettlementInput {
   grossBookingFarePaise: number;
   platformCommissionPaise: number;
   driverPayoutPaise: number;
+  upiCollectedByPlatformPaise?: number;
+  cashCollectedByDriverPaise?: number;
+  commissionOwedByDriverPaise?: number;
+  netDriverPayablePaise?: number;
+  commissionSettledAt?: Date | null;
   linkedAccountId: string | null;
   razorpayTransferId: string | null;
   deferralReason: string | null;
   failureReason: string | null;
   settledAt: Date | null;
+}
+
+export interface UpdateMemberPaymentStateInput {
+  preferredPaymentMethod?: PreferredPaymentMethod;
+  paymentStatus?: MemberPaymentStatus;
+  paymentDueAt?: Date | null;
+  paidAt?: Date | null;
+  cashMarkedPaidByPassengerAt?: Date | null;
+  cashMarkedPaidByUserId?: string | null;
+  cashConfirmedByDriverAt?: Date | null;
+  cashConfirmedByUserId?: string | null;
+  cashReceiptNumber?: string | null;
+  cashReceiptSnapshot?: PaymentReceiptDto | null;
+  unpaidReviewStatus?: string | null;
+  unpaidReviewNotes?: string | null;
+}
+
+export interface CreateDisputeInput {
+  paymentId: string | null;
+  bookingMemberId: string;
+  rideBookingId: string;
+  paymentChannel: "UPI" | "CASH";
+  openedByUserId: string;
+  openedByRole: string;
+  reason: string;
 }
 
 export interface PaymentsRepository {
@@ -201,6 +255,30 @@ export interface PaymentsRepository {
     razorpayAccountId: string,
     approved: boolean,
   ): Promise<void>;
+  updateMemberPaymentState(
+    bookingMemberId: string,
+    patch: UpdateMemberPaymentStateInput,
+  ): Promise<void>;
+  createPaymentDisputeRecord(input: CreateDisputeInput): Promise<{ id: string }>;
+  syncRideSettlementLedger(
+    rideBookingId: string,
+    providerMode: PaymentProviderMode,
+    now?: Date,
+  ): Promise<DriverSettlementDto | null>;
+  markCommissionSettled(params: {
+    assignmentId: string;
+    adminUserId: string;
+    adminEmail: string | null;
+    notes: string;
+    now?: Date;
+  }): Promise<DriverSettlementDto>;
+  updateMemberUnpaidReview(params: {
+    bookingMemberId: string;
+    status: "FLAGGED" | "UNDER_REVIEW" | "RESOLVED" | "WAIVED";
+    notes: string;
+    adminUserId: string;
+    adminEmail: string | null;
+  }): Promise<void>;
   getAdminReconciliationSnapshot(
     providerMode: PaymentProviderMode,
     routeEnabled: boolean,
@@ -303,6 +381,11 @@ function mapSettlementDto(row: {
   grossBookingFarePaise: number;
   platformCommissionPaise: number;
   driverPayoutPaise: number;
+  upiCollectedByPlatformPaise?: number;
+  cashCollectedByDriverPaise?: number;
+  commissionOwedByDriverPaise?: number;
+  netDriverPayablePaise?: number;
+  commissionSettledAt?: Date | null;
   linkedAccountId: string | null;
   razorpayTransferId: string | null;
   deferralReason: string | null;
@@ -321,6 +404,11 @@ function mapSettlementDto(row: {
     grossBookingFarePaise: row.grossBookingFarePaise,
     platformCommissionPaise: row.platformCommissionPaise,
     driverPayoutPaise: row.driverPayoutPaise,
+    upiCollectedByPlatformPaise: row.upiCollectedByPlatformPaise ?? 0,
+    cashCollectedByDriverPaise: row.cashCollectedByDriverPaise ?? 0,
+    commissionOwedByDriverPaise: row.commissionOwedByDriverPaise ?? 0,
+    netDriverPayablePaise: row.netDriverPayablePaise ?? row.driverPayoutPaise,
+    commissionSettledAt: row.commissionSettledAt ? row.commissionSettledAt.toISOString() : null,
     linkedAccountId: row.linkedAccountId,
     razorpayTransferId: row.razorpayTransferId,
     deferralReason: row.deferralReason,
@@ -329,6 +417,39 @@ function mapSettlementDto(row: {
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   };
+}
+
+function computeMemberCommissionMap(
+  members: Array<{ id: string; totalFarePaise: number }>,
+  totalCommissionPaise: number,
+  totalDriverPayoutPaise: number,
+): Map<string, { platformCommissionPaise: number; driverPayoutSharePaise: number }> {
+  const out = new Map<string, { platformCommissionPaise: number; driverPayoutSharePaise: number }>();
+  const totalFare = members.reduce((s, m) => s + m.totalFarePaise, 0);
+  if (totalFare <= 0 || totalCommissionPaise + totalDriverPayoutPaise !== totalFare) {
+    for (const m of members) {
+      out.set(m.id, { platformCommissionPaise: 0, driverPayoutSharePaise: m.totalFarePaise });
+    }
+    return out;
+  }
+  const shares = members.map((m) => {
+    const exact = (totalCommissionPaise * m.totalFarePaise) / totalFare;
+    const floor = Math.min(Math.floor(exact), m.totalFarePaise);
+    return { id: m.id, fare: m.totalFarePaise, comm: floor, rem: exact - floor };
+  });
+  let left = totalCommissionPaise - shares.reduce((s, x) => s + x.comm, 0);
+  const byRem = [...shares].sort((a, b) => (b.rem !== a.rem ? b.rem - a.rem : a.id.localeCompare(b.id)));
+  for (const s of byRem) {
+    if (left <= 0) break;
+    if (s.comm < s.fare) {
+      s.comm += 1;
+      left -= 1;
+    }
+  }
+  for (const s of shares) {
+    out.set(s.id, { platformCommissionPaise: s.comm, driverPayoutSharePaise: s.fare - s.comm });
+  }
+  return out;
 }
 
 function settlementToAssignmentPayoutStatus(status: SettlementStatus): DriverPayoutStatus {
@@ -341,13 +462,26 @@ function buildReconciliationResponse(params: {
   providerMode: PaymentProviderMode;
   routeEnabled: boolean;
   payments: PassengerPaymentDto[];
+  cashTransactions?: AdminCashTransactionDto[];
+  unpaidCompletedRides?: AdminUnpaidRideMemberDto[];
+  driverCommissionBalances?: AdminDriverCommissionBalanceDto[];
+  openDisputeCount?: number;
+  recentPaymentAuditLogs?: AdminPaymentReconciliationDto["recentPaymentAuditLogs"];
   refunds: PaymentRefundDto[];
   settlements: DriverSettlementDto[];
   bookingTotals: Array<{ id: string; status: string; quotedGroupFarePaise: number; platformCommissionPaise: number; driverPayoutPaise: number }>;
 }): AdminPaymentReconciliationDto {
+  const cashTransactions = params.cashTransactions ?? [];
+  const unpaidCompletedRides = params.unpaidCompletedRides ?? [];
+  const driverCommissionBalances = params.driverCommissionBalances ?? [];
+  const recentPaymentAuditLogs = params.recentPaymentAuditLogs ?? [];
+
   let totalGrossCapturedPaise = 0;
+  let totalUpiCapturedPaise = 0;
+  let totalCashConfirmedPaise = 0;
   let totalPlatformCommissionPaise = 0;
   let totalDriverEarningsPaise = 0;
+  let totalCashCommissionOwedPaise = 0;
   let totalRefundedPaise = 0;
   let capturedPaymentCount = 0;
   let failedPaymentCount = 0;
@@ -356,6 +490,7 @@ function buildReconciliationResponse(params: {
   for (const p of params.payments) {
     if (CAPTURED_LIKE_STATUSES.has(p.status)) {
       totalGrossCapturedPaise += p.amountPaise;
+      totalUpiCapturedPaise += p.amountPaise;
       totalPlatformCommissionPaise += p.platformCommissionPaise;
       totalDriverEarningsPaise += p.driverPayoutSharePaise;
       totalRefundedPaise += p.refundedAmountPaise;
@@ -364,6 +499,21 @@ function buildReconciliationResponse(params: {
     if (p.status === "FAILED") failedPaymentCount += 1;
     if (p.status === "PARTIALLY_REFUNDED" || p.status === "REFUNDED") refundedCount += 1;
   }
+
+  for (const c of cashTransactions) {
+    if (c.paymentStatus === "PAID_CASH") {
+      totalCashConfirmedPaise += c.amountPaise;
+      totalGrossCapturedPaise += c.amountPaise;
+      totalPlatformCommissionPaise += c.platformCommissionPaise;
+      totalDriverEarningsPaise += c.driverNetSharePaise;
+      totalCashCommissionOwedPaise += c.platformCommissionPaise;
+    }
+  }
+
+  const unpaidCompletedBalancePaise = unpaidCompletedRides.reduce(
+    (s, u) => s + u.amountDuePaise,
+    0,
+  );
 
   let totalSettledDriverPayoutsPaise = 0;
   let pendingDeferredPayoutsPaise = 0;
@@ -438,8 +588,11 @@ function buildReconciliationResponse(params: {
     routeEnabled: params.routeEnabled,
     summary: {
       totalGrossCapturedPaise,
+      totalUpiCapturedPaise,
+      totalCashConfirmedPaise,
       totalPlatformCommissionPaise,
       totalDriverEarningsPaise,
+      totalCashCommissionOwedPaise,
       totalRefundedPaise,
       totalSettledDriverPayoutsPaise,
       pendingDeferredPayoutsPaise,
@@ -447,12 +600,19 @@ function buildReconciliationResponse(params: {
       failedPaymentCount,
       refundedCount,
       failedSettlementCount,
+      unpaidCompletedMemberCount: unpaidCompletedRides.length,
+      unpaidCompletedBalancePaise,
+      openDisputeCount: params.openDisputeCount ?? 0,
       discrepancyCount: discrepancies.length,
     },
     payments: params.payments,
+    cashTransactions,
+    unpaidCompletedRides,
+    driverCommissionBalances,
     refunds: params.refunds,
     settlements: params.settlements,
     discrepancies,
+    recentPaymentAuditLogs,
   };
 }
 
@@ -463,6 +623,12 @@ export class PrismaPaymentsRepository implements PaymentsRepository {
     const b = await this.prisma.rideBooking.findUnique({
       where: { id: bookingId },
       include: {
+        assignments: {
+          where: { status: { in: ["ACCEPTED", "COMPLETED"] } },
+          orderBy: { createdAt: "desc" },
+          take: 1,
+          include: { driverProfile: { select: { id: true, userId: true } } },
+        },
         members: {
           include: {
             passengerProfile: {
@@ -474,6 +640,7 @@ export class PrismaPaymentsRepository implements PaymentsRepository {
     });
     if (!b) return null;
     const category = b.vehicleCategory as VehicleCategory;
+    const assigned = b.assignments[0] ?? null;
     return {
       id: b.id,
       status: b.status as RideBookingStatus,
@@ -483,8 +650,12 @@ export class PrismaPaymentsRepository implements PaymentsRepository {
       quoteVersion: b.quoteVersion,
       reservationExpiresAt: b.reservationExpiresAt,
       quotedGroupFarePaise: b.quotedGroupFarePaise,
+      platformCommissionBps: b.platformCommissionBps,
       platformCommissionPaise: b.platformCommissionPaise,
       driverPayoutPaise: b.driverPayoutPaise,
+      assignedDriverProfileId: assigned?.driverProfile.id ?? b.assignedDriverProfileId ?? null,
+      assignedDriverUserId: assigned?.driverProfile.userId ?? null,
+      assignedDriverAssignmentId: assigned?.id ?? null,
       members: b.members.map((m) => ({
         id: m.id,
         passengerProfileId: m.passengerProfileId,
@@ -501,6 +672,16 @@ export class PrismaPaymentsRepository implements PaymentsRepository {
         passengerName: m.passengerProfile.user.fullName,
         passengerEmail: m.passengerProfile.user.email,
         passengerPhone: m.passengerProfile.user.phone,
+        preferredPaymentMethod: m.preferredPaymentMethod as PreferredPaymentMethod,
+        paymentStatus: m.paymentStatus as MemberPaymentStatus,
+        droppedOffAt: m.droppedOffAt,
+        paymentDueAt: m.paymentDueAt,
+        paidAt: m.paidAt,
+        cashMarkedPaidByPassengerAt: m.cashMarkedPaidByPassengerAt,
+        cashConfirmedByDriverAt: m.cashConfirmedByDriverAt,
+        cashReceiptNumber: m.cashReceiptNumber,
+        cashReceiptSnapshot: (m.cashReceiptSnapshotJson as PaymentReceiptDto | null) ?? null,
+        noShowAt: m.noShowAt,
       })),
     };
   }
@@ -659,6 +840,13 @@ export class PrismaPaymentsRepository implements PaymentsRepository {
       },
       include: { refunds: { orderBy: { createdAt: "desc" } } },
     });
+    await this.prisma.rideBookingMember.updateMany({
+      where: {
+        id: existing.bookingMemberId,
+        paymentStatus: { in: ["NOT_YET_DUE", "AWAITING_PAYMENT", "UPI_PENDING"] },
+      },
+      data: { paymentStatus: "FAILED" },
+    });
     return mapPaymentDto(row);
   }
 
@@ -683,6 +871,10 @@ export class PrismaPaymentsRepository implements PaymentsRepository {
         failureReason: reason,
       },
       include: { refunds: { orderBy: { createdAt: "desc" } } },
+    });
+    await this.prisma.rideBookingMember.updateMany({
+      where: { id: existing.bookingMemberId, paymentStatus: "UPI_PENDING" },
+      data: { paymentStatus: "AWAITING_PAYMENT" },
     });
     return mapPaymentDto(row);
   }
@@ -709,6 +901,17 @@ export class PrismaPaymentsRepository implements PaymentsRepository {
         include: { refunds: { orderBy: { createdAt: "desc" } } },
       });
 
+      const targetMember = await tx.rideBookingMember.findUnique({
+        where: { id: freshPayment.bookingMemberId },
+      });
+      if (targetMember?.paymentStatus === "PAID_CASH") {
+        throw new AppError(
+          "This journey fare has already been confirmed as paid via Cash.",
+          409,
+          "PAYMENT_ALREADY_COMPLETED",
+        );
+      }
+
       const updatedPayment = CAPTURED_LIKE_STATUSES.has(freshPayment.status)
         ? freshPayment
         : await tx.passengerPayment.update({
@@ -726,6 +929,20 @@ export class PrismaPaymentsRepository implements PaymentsRepository {
             },
             include: { refunds: { orderBy: { createdAt: "desc" } } },
           });
+
+      await tx.rideBookingMember.updateMany({
+        where: {
+          id: freshPayment.bookingMemberId,
+          paymentStatus: { notIn: ["PAID_CASH", "REFUNDED"] },
+        },
+        data: {
+          preferredPaymentMethod: "UPI",
+          paymentStatus: "PAID_UPI",
+          paidAt: input.now,
+          cashMarkedPaidByPassengerAt: null,
+          cashMarkedPaidByUserId: null,
+        },
+      });
 
       const booking = await tx.rideBooking.findUniqueOrThrow({
         where: { id: existing.rideBookingId },
@@ -980,10 +1197,40 @@ export class PrismaPaymentsRepository implements PaymentsRepository {
       include: {
         driverProfile: true,
         settlement: true,
-        rideBooking: { include: { payments: true } },
+        rideBooking: { include: { payments: true, members: true } },
       },
     });
     if (!a) return null;
+
+    const activeMembers = a.rideBooking.members.filter(
+      (m) =>
+        !m.noShowAt &&
+        ACTIVE_RIDE_MEMBER_STATUSES.includes(m.status as RideMemberStatus),
+    );
+    const splitMap = computeMemberCommissionMap(
+      activeMembers.map((m) => ({ id: m.id, totalFarePaise: m.totalFarePaise })),
+      a.rideBooking.platformCommissionPaise,
+      a.rideBooking.driverPayoutPaise,
+    );
+    let upiCollectedByPlatformPaise = 0;
+    let cashCollectedByDriverPaise = 0;
+    let commissionOwedByDriverPaise = 0;
+    let upiDriverSharePaise = 0;
+    let allActiveMembersPaid = activeMembers.length > 0;
+
+    for (const m of activeMembers) {
+      const sp = splitMap.get(m.id)!;
+      if (m.paymentStatus === "PAID_UPI") {
+        upiCollectedByPlatformPaise += m.totalFarePaise;
+        upiDriverSharePaise += sp.driverPayoutSharePaise;
+      } else if (m.paymentStatus === "PAID_CASH") {
+        cashCollectedByDriverPaise += m.totalFarePaise;
+        commissionOwedByDriverPaise += sp.platformCommissionPaise;
+      } else if (m.paymentStatus !== "WAIVED") {
+        allActiveMembersPaid = false;
+      }
+    }
+    const netDriverPayablePaise = upiDriverSharePaise - commissionOwedByDriverPaise;
 
     const captured = a.rideBooking.payments.filter((p) => CAPTURED_LIKE_STATUSES.has(p.status));
     const netCapturedPaise = captured.reduce(
@@ -1001,6 +1248,11 @@ export class PrismaPaymentsRepository implements PaymentsRepository {
       quotedGroupFarePaise: a.rideBooking.quotedGroupFarePaise,
       platformCommissionPaise: a.rideBooking.platformCommissionPaise,
       driverPayoutPaise: a.guaranteedPayoutPaise,
+      upiCollectedByPlatformPaise,
+      cashCollectedByDriverPaise,
+      commissionOwedByDriverPaise,
+      netDriverPayablePaise,
+      allActiveMembersPaid,
       driverRazorpayAccountId: a.driverProfile.razorpayAccountId,
       driverRazorpayAccountApproved: a.driverProfile.razorpayAccountApproved,
       netCapturedPaise,
@@ -1022,6 +1274,11 @@ export class PrismaPaymentsRepository implements PaymentsRepository {
           grossBookingFarePaise: input.grossBookingFarePaise,
           platformCommissionPaise: input.platformCommissionPaise,
           driverPayoutPaise: input.driverPayoutPaise,
+          upiCollectedByPlatformPaise: input.upiCollectedByPlatformPaise ?? 0,
+          cashCollectedByDriverPaise: input.cashCollectedByDriverPaise ?? 0,
+          commissionOwedByDriverPaise: input.commissionOwedByDriverPaise ?? 0,
+          netDriverPayablePaise: input.netDriverPayablePaise ?? input.driverPayoutPaise,
+          commissionSettledAt: input.commissionSettledAt ?? null,
           linkedAccountId: input.linkedAccountId,
           razorpayTransferId: input.razorpayTransferId,
           deferralReason: input.deferralReason,
@@ -1030,6 +1287,11 @@ export class PrismaPaymentsRepository implements PaymentsRepository {
         },
         update: {
           status: input.status,
+          upiCollectedByPlatformPaise: input.upiCollectedByPlatformPaise ?? 0,
+          cashCollectedByDriverPaise: input.cashCollectedByDriverPaise ?? 0,
+          commissionOwedByDriverPaise: input.commissionOwedByDriverPaise ?? 0,
+          netDriverPayablePaise: input.netDriverPayablePaise ?? input.driverPayoutPaise,
+          commissionSettledAt: input.commissionSettledAt ?? null,
           linkedAccountId: input.linkedAccountId,
           razorpayTransferId: input.razorpayTransferId,
           deferralReason: input.deferralReason,
@@ -1042,6 +1304,259 @@ export class PrismaPaymentsRepository implements PaymentsRepository {
         data: { payoutStatus: settlementToAssignmentPayoutStatus(input.status) },
       });
       return mapSettlementDto(record);
+    });
+  }
+
+  public async updateMemberPaymentState(
+    bookingMemberId: string,
+    patch: UpdateMemberPaymentStateInput,
+  ): Promise<void> {
+    await this.prisma.rideBookingMember.update({
+      where: { id: bookingMemberId },
+      data: {
+        ...(patch.preferredPaymentMethod !== undefined
+          ? { preferredPaymentMethod: patch.preferredPaymentMethod }
+          : {}),
+        ...(patch.paymentStatus !== undefined ? { paymentStatus: patch.paymentStatus } : {}),
+        ...(patch.paymentDueAt !== undefined ? { paymentDueAt: patch.paymentDueAt } : {}),
+        ...(patch.paidAt !== undefined ? { paidAt: patch.paidAt } : {}),
+        ...(patch.cashMarkedPaidByPassengerAt !== undefined
+          ? { cashMarkedPaidByPassengerAt: patch.cashMarkedPaidByPassengerAt }
+          : {}),
+        ...(patch.cashMarkedPaidByUserId !== undefined
+          ? { cashMarkedPaidByUserId: patch.cashMarkedPaidByUserId }
+          : {}),
+        ...(patch.cashConfirmedByDriverAt !== undefined
+          ? { cashConfirmedByDriverAt: patch.cashConfirmedByDriverAt }
+          : {}),
+        ...(patch.cashConfirmedByUserId !== undefined
+          ? { cashConfirmedByUserId: patch.cashConfirmedByUserId }
+          : {}),
+        ...(patch.cashReceiptNumber !== undefined
+          ? { cashReceiptNumber: patch.cashReceiptNumber }
+          : {}),
+        ...(patch.cashReceiptSnapshot !== undefined
+          ? {
+              cashReceiptSnapshotJson: patch.cashReceiptSnapshot
+                ? (patch.cashReceiptSnapshot as unknown as object)
+                : undefined,
+            }
+          : {}),
+        ...(patch.unpaidReviewStatus !== undefined
+          ? { unpaidReviewStatus: patch.unpaidReviewStatus }
+          : {}),
+        ...(patch.unpaidReviewNotes !== undefined
+          ? { unpaidReviewNotes: patch.unpaidReviewNotes }
+          : {}),
+      },
+    });
+  }
+
+  public async createPaymentDisputeRecord(input: CreateDisputeInput): Promise<{ id: string }> {
+    return this.prisma.$transaction(async (tx) => {
+      const dispute = await tx.paymentDispute.create({
+        data: {
+          paymentId: input.paymentId,
+          bookingMemberId: input.bookingMemberId,
+          rideBookingId: input.rideBookingId,
+          paymentChannel: input.paymentChannel,
+          openedByUserId: input.openedByUserId,
+          openedByRole: input.openedByRole,
+          reason: input.reason,
+          status: "OPEN",
+        },
+      });
+      await tx.rideBookingMember.update({
+        where: { id: input.bookingMemberId },
+        data: { paymentStatus: "DISPUTED" },
+      });
+      return { id: dispute.id };
+    });
+  }
+
+  public async syncRideSettlementLedger(
+    rideBookingId: string,
+    providerMode: PaymentProviderMode,
+    _now: Date = new Date(),
+  ): Promise<DriverSettlementDto | null> {
+    return this.prisma.$transaction(async (tx) => {
+      const booking = await tx.rideBooking.findUnique({
+        where: { id: rideBookingId },
+        include: {
+          members: true,
+          assignments: {
+            where: { status: { in: ["ACCEPTED", "COMPLETED"] } },
+            orderBy: { createdAt: "desc" },
+            take: 1,
+            include: { settlement: true, driverProfile: true },
+          },
+        },
+      });
+      const assignment = booking?.assignments[0];
+      if (!booking || !assignment) return null;
+      if (assignment.settlement?.status === "SETTLED") {
+        return mapSettlementDto(assignment.settlement);
+      }
+
+      const activeMembers = booking.members.filter(
+        (m) =>
+          !m.noShowAt &&
+          ACTIVE_RIDE_MEMBER_STATUSES.includes(m.status as RideMemberStatus),
+      );
+      const splitMap = computeMemberCommissionMap(
+        activeMembers.map((m) => ({ id: m.id, totalFarePaise: m.totalFarePaise })),
+        booking.platformCommissionPaise,
+        booking.driverPayoutPaise,
+      );
+      let upiCollectedByPlatformPaise = 0;
+      let cashCollectedByDriverPaise = 0;
+      let commissionOwedByDriverPaise = 0;
+      let upiDriverSharePaise = 0;
+
+      for (const m of activeMembers) {
+        const sp = splitMap.get(m.id)!;
+        if (m.paymentStatus === "PAID_UPI") {
+          upiCollectedByPlatformPaise += m.totalFarePaise;
+          upiDriverSharePaise += sp.driverPayoutSharePaise;
+        } else if (m.paymentStatus === "PAID_CASH") {
+          cashCollectedByDriverPaise += m.totalFarePaise;
+          commissionOwedByDriverPaise += sp.platformCommissionPaise;
+        }
+      }
+      const netDriverPayablePaise = upiDriverSharePaise - commissionOwedByDriverPaise;
+      const allPaid = activeMembers.every(
+        (m) =>
+          m.paymentStatus === "PAID_UPI" ||
+          m.paymentStatus === "PAID_CASH" ||
+          m.paymentStatus === "WAIVED",
+      );
+
+      const deferralReason = !allPaid
+        ? "Awaiting post-ride passenger payment(s) before final settlement."
+        : netDriverPayablePaise < 0
+          ? `Driver owes ${Math.abs(netDriverPayablePaise)} paise platform commission from cash collections.`
+          : netDriverPayablePaise === 0
+            ? "Net balance is zero after cash commission offset; awaiting admin reconciliation."
+            : "Awaiting Razorpay Route payout approval/settlement.";
+
+      const row = await tx.driverSettlement.upsert({
+        where: { driverAssignmentId: assignment.id },
+        create: {
+          driverAssignmentId: assignment.id,
+          rideBookingId: booking.id,
+          driverProfileId: assignment.driverProfileId,
+          providerMode,
+          status: "DEFERRED",
+          grossBookingFarePaise: booking.quotedGroupFarePaise,
+          platformCommissionPaise: booking.platformCommissionPaise,
+          driverPayoutPaise: assignment.guaranteedPayoutPaise,
+          upiCollectedByPlatformPaise,
+          cashCollectedByDriverPaise,
+          commissionOwedByDriverPaise,
+          netDriverPayablePaise,
+          linkedAccountId: assignment.driverProfile.razorpayAccountId,
+          deferralReason,
+        },
+        update: {
+          upiCollectedByPlatformPaise,
+          cashCollectedByDriverPaise,
+          commissionOwedByDriverPaise,
+          netDriverPayablePaise,
+          deferralReason:
+            assignment.settlement?.status === "FAILED"
+              ? assignment.settlement.deferralReason
+              : deferralReason,
+        },
+      });
+      return mapSettlementDto(row);
+    });
+  }
+
+  public async markCommissionSettled(params: {
+    assignmentId: string;
+    adminUserId: string;
+    adminEmail: string | null;
+    notes: string;
+    now?: Date;
+  }): Promise<DriverSettlementDto> {
+    const now = params.now ?? new Date();
+    return this.prisma.$transaction(async (tx) => {
+      const s = await tx.driverSettlement.findUnique({
+        where: { driverAssignmentId: params.assignmentId },
+      });
+      if (!s) throw new AppError("Driver settlement record not found.", 404, "NOT_FOUND");
+      if (s.status === "SETTLED") {
+        throw new AppError("Settlement is already marked SETTLED.", 409, "ALREADY_SETTLED");
+      }
+      if (s.netDriverPayablePaise > 0) {
+        throw new AppError(
+          "Positive net driver payout must be settled via Razorpay Route or bank transfer, not cash commission receipt.",
+          409,
+          "SETTLEMENT_NOT_ELIGIBLE",
+        );
+      }
+      const updated = await tx.driverSettlement.update({
+        where: { id: s.id },
+        data: {
+          status: "SETTLED",
+          commissionSettledAt: now,
+          settledAt: now,
+          deferralReason: null,
+          failureReason: null,
+        },
+      });
+      await tx.driverAssignment.update({
+        where: { id: params.assignmentId },
+        data: { payoutStatus: "SETTLED" },
+      });
+      await tx.adminAuditLog.create({
+        data: {
+          adminUserId: params.adminUserId,
+          adminEmail: params.adminEmail,
+          action: "MARK_COMMISSION_SETTLED",
+          entityType: "DriverSettlement",
+          entityId: s.id,
+          reason: params.notes,
+          metadataJson: {
+            driverAssignmentId: params.assignmentId,
+            commissionOwedByDriverPaise: s.commissionOwedByDriverPaise,
+            netDriverPayablePaise: s.netDriverPayablePaise,
+          },
+        },
+      });
+      return mapSettlementDto(updated);
+    });
+  }
+
+  public async updateMemberUnpaidReview(params: {
+    bookingMemberId: string;
+    status: "FLAGGED" | "UNDER_REVIEW" | "RESOLVED" | "WAIVED";
+    notes: string;
+    adminUserId: string;
+    adminEmail: string | null;
+  }): Promise<void> {
+    await this.prisma.$transaction(async (tx) => {
+      const m = await tx.rideBookingMember.findUnique({ where: { id: params.bookingMemberId } });
+      if (!m) throw new AppError("Booking member not found.", 404, "NOT_FOUND");
+      await tx.rideBookingMember.update({
+        where: { id: m.id },
+        data: {
+          unpaidReviewStatus: params.status,
+          unpaidReviewNotes: params.notes,
+          ...(params.status === "WAIVED" ? { paymentStatus: "WAIVED" } : {}),
+        },
+      });
+      await tx.adminAuditLog.create({
+        data: {
+          adminUserId: params.adminUserId,
+          adminEmail: params.adminEmail,
+          action: "UNPAID_BOOKING_REVIEW",
+          entityType: "RideBookingMember",
+          entityId: m.id,
+          reason: params.notes,
+          metadataJson: { status: params.status, rideBookingId: m.rideBookingId },
+        },
+      });
     });
   }
 
@@ -1083,31 +1598,199 @@ export class PrismaPaymentsRepository implements PaymentsRepository {
     providerMode: PaymentProviderMode,
     routeEnabled: boolean,
   ): Promise<AdminPaymentReconciliationDto> {
-    const [payments, refunds, settlements, bookings] = await Promise.all([
-      this.prisma.passengerPayment.findMany({
-        include: { refunds: { orderBy: { createdAt: "desc" } } },
-        orderBy: { createdAt: "desc" },
-        take: 100,
-      }),
-      this.prisma.paymentRefund.findMany({ orderBy: { createdAt: "desc" }, take: 100 }),
-      this.prisma.driverSettlement.findMany({ orderBy: { updatedAt: "desc" }, take: 100 }),
-      this.prisma.rideBooking.findMany({
-        select: {
-          id: true,
-          status: true,
-          quotedGroupFarePaise: true,
-          platformCommissionPaise: true,
-          driverPayoutPaise: true,
-        },
-        orderBy: { createdAt: "desc" },
-        take: 100,
-      }),
-    ]);
+    const [payments, refunds, settlements, bookings, members, openDisputeCount, auditLogs] =
+      await Promise.all([
+        this.prisma.passengerPayment.findMany({
+          include: { refunds: { orderBy: { createdAt: "desc" } } },
+          orderBy: { createdAt: "desc" },
+          take: 100,
+        }),
+        this.prisma.paymentRefund.findMany({ orderBy: { createdAt: "desc" }, take: 100 }),
+        this.prisma.driverSettlement.findMany({ orderBy: { updatedAt: "desc" }, take: 100 }),
+        this.prisma.rideBooking.findMany({
+          select: {
+            id: true,
+            status: true,
+            quotedGroupFarePaise: true,
+            platformCommissionPaise: true,
+            driverPayoutPaise: true,
+          },
+          orderBy: { createdAt: "desc" },
+          take: 100,
+        }),
+        this.prisma.rideBookingMember.findMany({
+          where: {
+            OR: [
+              { preferredPaymentMethod: "CASH" },
+              {
+                paymentStatus: {
+                  in: [
+                    "PAID_CASH",
+                    "AWAITING_CASH_CONFIRMATION",
+                    "AWAITING_PAYMENT",
+                    "UPI_PENDING",
+                    "FAILED",
+                    "DISPUTED",
+                  ],
+                },
+              },
+            ],
+          },
+          include: {
+            passengerProfile: { include: { user: { select: { fullName: true } } } },
+            rideBooking: {
+              include: {
+                members: { select: { id: true, totalFarePaise: true } },
+                assignments: {
+                  where: { status: { in: ["ACCEPTED", "COMPLETED"] } },
+                  orderBy: { createdAt: "desc" },
+                  take: 1,
+                  include: {
+                    driverProfile: { include: { user: { select: { fullName: true } } } },
+                  },
+                },
+              },
+            },
+          },
+          orderBy: { updatedAt: "desc" },
+          take: 120,
+        }),
+        this.prisma.paymentDispute.count({
+          where: { status: { in: ["OPEN", "UNDER_REVIEW"] } },
+        }),
+        this.prisma.adminAuditLog.findMany({
+          where: {
+            action: {
+              in: [
+                "INITIATE_REFUND",
+                "SETTLE_DRIVER_PAYOUT",
+                "MARK_COMMISSION_SETTLED",
+                "UNPAID_BOOKING_REVIEW",
+                "RESOLVE_DISPUTE",
+                "EXPIRE_PAYMENT_TIMEOUTS",
+              ],
+            },
+          },
+          orderBy: { createdAt: "desc" },
+          take: 40,
+        }),
+      ]);
+
+    const cashTransactions: AdminCashTransactionDto[] = [];
+    const unpaidCompletedRides: AdminUnpaidRideMemberDto[] = [];
+
+    for (const m of members) {
+      const driverName =
+        m.rideBooking.assignments[0]?.driverProfile.user.fullName ?? null;
+      const splitMap = computeMemberCommissionMap(
+        m.rideBooking.members.map((x) => ({ id: x.id, totalFarePaise: x.totalFarePaise })),
+        m.rideBooking.platformCommissionPaise,
+        m.rideBooking.driverPayoutPaise,
+      );
+      const sp = splitMap.get(m.id) ?? {
+        platformCommissionPaise: 0,
+        driverPayoutSharePaise: m.totalFarePaise,
+      };
+      if (
+        m.paymentStatus === "PAID_CASH" ||
+        m.paymentStatus === "AWAITING_CASH_CONFIRMATION" ||
+        (m.preferredPaymentMethod === "CASH" && m.droppedOffAt)
+      ) {
+        cashTransactions.push({
+          bookingMemberId: m.id,
+          rideBookingId: m.rideBookingId,
+          passengerName: m.passengerProfile.user.fullName,
+          driverName,
+          amountPaise: m.totalFarePaise,
+          platformCommissionPaise: sp.platformCommissionPaise,
+          driverNetSharePaise: sp.driverPayoutSharePaise,
+          paymentStatus: m.paymentStatus as MemberPaymentStatus,
+          cashMarkedPaidByPassengerAt: m.cashMarkedPaidByPassengerAt
+            ? m.cashMarkedPaidByPassengerAt.toISOString()
+            : null,
+          cashConfirmedByDriverAt: m.cashConfirmedByDriverAt
+            ? m.cashConfirmedByDriverAt.toISOString()
+            : null,
+          cashReceiptNumber: m.cashReceiptNumber,
+          droppedOffAt: m.droppedOffAt ? m.droppedOffAt.toISOString() : null,
+        });
+      }
+      if (
+        m.droppedOffAt &&
+        !m.noShowAt &&
+        (m.paymentStatus === "AWAITING_PAYMENT" ||
+          m.paymentStatus === "UPI_PENDING" ||
+          m.paymentStatus === "AWAITING_CASH_CONFIRMATION" ||
+          m.paymentStatus === "FAILED" ||
+          m.paymentStatus === "DISPUTED")
+      ) {
+        unpaidCompletedRides.push({
+          bookingMemberId: m.id,
+          rideBookingId: m.rideBookingId,
+          bookingStatus: m.rideBooking.status,
+          passengerName: m.passengerProfile.user.fullName,
+          driverName,
+          generalArea: m.generalArea,
+          preferredPaymentMethod: m.preferredPaymentMethod as PreferredPaymentMethod,
+          paymentStatus: m.paymentStatus as MemberPaymentStatus,
+          amountDuePaise: m.totalFarePaise,
+          droppedOffAt: m.droppedOffAt.toISOString(),
+          paymentDueAt: m.paymentDueAt ? m.paymentDueAt.toISOString() : null,
+          unpaidReviewStatus: m.unpaidReviewStatus,
+          unpaidReviewNotes: m.unpaidReviewNotes,
+        });
+      }
+    }
+
+    const driverProfiles = await this.prisma.driverProfile.findMany({
+      where: { id: { in: [...new Set(settlements.map((s) => s.driverProfileId))] } },
+      include: { user: { select: { fullName: true } } },
+    });
+    const driverMeta = new Map(driverProfiles.map((d) => [d.id, d]));
+    const balMap = new Map<string, AdminDriverCommissionBalanceDto>();
+    for (const s of settlements) {
+      const dm = driverMeta.get(s.driverProfileId);
+      const cur = balMap.get(s.driverProfileId) ?? {
+        driverProfileId: s.driverProfileId,
+        driverName: dm?.user.fullName ?? null,
+        vehiclePlateNumber: dm?.vehiclePlateNumber ?? "UNKNOWN",
+        completedRides: 0,
+        upiCollectedByPlatformPaise: 0,
+        cashCollectedByDriverPaise: 0,
+        totalPlatformCommissionPaise: 0,
+        commissionOwedByDriverPaise: 0,
+        netPayableToDriverPaise: 0,
+        unsettledCount: 0,
+      };
+      cur.completedRides += 1;
+      cur.upiCollectedByPlatformPaise += s.upiCollectedByPlatformPaise;
+      cur.cashCollectedByDriverPaise += s.cashCollectedByDriverPaise;
+      cur.totalPlatformCommissionPaise += s.platformCommissionPaise;
+      if (s.status !== "SETTLED" && s.status !== "CANCELLED") {
+        cur.commissionOwedByDriverPaise += s.commissionOwedByDriverPaise;
+        cur.netPayableToDriverPaise += s.netDriverPayablePaise;
+        cur.unsettledCount += 1;
+      }
+      balMap.set(s.driverProfileId, cur);
+    }
 
     return buildReconciliationResponse({
       providerMode,
       routeEnabled,
       payments: payments.map(mapPaymentDto),
+      cashTransactions,
+      unpaidCompletedRides,
+      driverCommissionBalances: [...balMap.values()],
+      openDisputeCount,
+      recentPaymentAuditLogs: auditLogs.map((a) => ({
+        id: a.id,
+        action: a.action,
+        entityType: a.entityType,
+        entityId: a.entityId,
+        reason: a.reason,
+        adminEmail: a.adminEmail,
+        createdAt: a.createdAt.toISOString(),
+      })),
       refunds: refunds.map(mapRefundDto),
       settlements: settlements.map(mapSettlementDto),
       bookingTotals: bookings,
@@ -1170,6 +1853,11 @@ interface StoredInMemorySettlement {
   grossBookingFarePaise: number;
   platformCommissionPaise: number;
   driverPayoutPaise: number;
+  upiCollectedByPlatformPaise: number;
+  cashCollectedByDriverPaise: number;
+  commissionOwedByDriverPaise: number;
+  netDriverPayablePaise: number;
+  commissionSettledAt: Date | null;
   linkedAccountId: string | null;
   razorpayTransferId: string | null;
   deferralReason: string | null;
@@ -1186,6 +1874,7 @@ export class InMemoryPaymentsRepository implements PaymentsRepository {
   public readonly payments = new Map<string, StoredInMemoryPayment>();
   public readonly refunds = new Map<string, StoredInMemoryRefund>();
   public readonly settlements = new Map<string, StoredInMemorySettlement>();
+  public readonly disputes = new Map<string, CreateDisputeInput & { id: string; status: string; createdAt: Date }>();
   public readonly webhookEvents = new Map<string, { eventType: string; payloadHash: string }>();
 
   constructor(
@@ -1205,6 +1894,10 @@ export class InMemoryPaymentsRepository implements PaymentsRepository {
   public async getBookingPaymentContext(bookingId: string): Promise<BookingPaymentContext | null> {
     const b = this.bookingsRepo.bookings.get(bookingId);
     if (!b) return null;
+    const assigned = [...this.dispatchRepo.assignments.values()]
+      .filter((a) => a.rideBookingId === b.id && (a.status === "ACCEPTED" || a.status === "COMPLETED"))
+      .sort((a, x) => x.createdAt.getTime() - a.createdAt.getTime())[0];
+    const driver = assigned ? this.authRepo.drivers.get(assigned.driverProfileId) : undefined;
     return {
       id: b.id,
       status: b.status,
@@ -1214,8 +1907,12 @@ export class InMemoryPaymentsRepository implements PaymentsRepository {
       quoteVersion: b.quoteVersion,
       reservationExpiresAt: b.reservationExpiresAt,
       quotedGroupFarePaise: b.quotedGroupFarePaise,
+      platformCommissionBps: b.platformCommissionBps,
       platformCommissionPaise: b.platformCommissionPaise,
       driverPayoutPaise: b.driverPayoutPaise,
+      assignedDriverProfileId: assigned?.driverProfileId ?? b.assignedDriverProfileId ?? null,
+      assignedDriverUserId: driver?.userId ?? null,
+      assignedDriverAssignmentId: assigned?.id ?? null,
       members: b.members.map((m) => {
         const passenger = this.authRepo.passengers.get(m.passengerProfileId);
         const user = passenger ? this.authRepo.users.get(passenger.userId) : undefined;
@@ -1235,6 +1932,16 @@ export class InMemoryPaymentsRepository implements PaymentsRepository {
           passengerName: user?.fullName ?? null,
           passengerEmail: user?.email ?? null,
           passengerPhone: user?.phone ?? null,
+          preferredPaymentMethod: m.preferredPaymentMethod ?? "UPI",
+          paymentStatus: m.paymentStatus ?? "NOT_YET_DUE",
+          droppedOffAt: m.droppedOffAt ?? null,
+          paymentDueAt: m.paymentDueAt ?? null,
+          paidAt: m.paidAt ?? null,
+          cashMarkedPaidByPassengerAt: m.cashMarkedPaidByPassengerAt ?? null,
+          cashConfirmedByDriverAt: m.cashConfirmedByDriverAt ?? null,
+          cashReceiptNumber: m.cashReceiptNumber ?? null,
+          cashReceiptSnapshot: (m.cashReceiptSnapshotJson as PaymentReceiptDto | null) ?? null,
+          noShowAt: m.noShowAt ?? null,
         };
       }),
     };
@@ -1377,6 +2084,17 @@ export class InMemoryPaymentsRepository implements PaymentsRepository {
     p.failureReason = failureReason;
     if (razorpayPaymentId) p.razorpayPaymentId = razorpayPaymentId;
     p.updatedAt = new Date();
+    const b = this.bookingsRepo.bookings.get(p.rideBookingId);
+    const m = b?.members.find((x) => x.id === p.bookingMemberId);
+    if (
+      m &&
+      (m.paymentStatus === "NOT_YET_DUE" ||
+        m.paymentStatus === "AWAITING_PAYMENT" ||
+        m.paymentStatus === "UPI_PENDING" ||
+        !m.paymentStatus)
+    ) {
+      m.paymentStatus = "FAILED";
+    }
     return this.toDto(p);
   }
 
@@ -1391,6 +2109,11 @@ export class InMemoryPaymentsRepository implements PaymentsRepository {
     p.failureCode = "CHECKOUT_CANCELLED";
     p.failureReason = reason;
     p.updatedAt = new Date();
+    const b = this.bookingsRepo.bookings.get(p.rideBookingId);
+    const m = b?.members.find((x) => x.id === p.bookingMemberId);
+    if (m && m.paymentStatus === "UPI_PENDING") {
+      m.paymentStatus = "AWAITING_PAYMENT";
+    }
     return this.toDto(p);
   }
 
@@ -1399,6 +2122,16 @@ export class InMemoryPaymentsRepository implements PaymentsRepository {
   ): Promise<{ payment: PassengerPaymentDto; bookingConfirmed: boolean }> {
     const p = this.payments.get(input.paymentId);
     if (!p) throw new AppError("Payment record not found.", 404, "PAYMENT_NOT_FOUND");
+
+    const booking = this.bookingsRepo.bookings.get(p.rideBookingId)!;
+    const targetMember = booking.members.find((m) => m.id === p.bookingMemberId);
+    if (targetMember?.paymentStatus === "PAID_CASH") {
+      throw new AppError(
+        "This journey fare has already been confirmed as paid via Cash.",
+        409,
+        "PAYMENT_ALREADY_COMPLETED",
+      );
+    }
 
     if (!CAPTURED_LIKE_STATUSES.has(p.status)) {
       p.status = "CAPTURED";
@@ -1413,7 +2146,13 @@ export class InMemoryPaymentsRepository implements PaymentsRepository {
       p.updatedAt = input.now;
     }
 
-    const booking = this.bookingsRepo.bookings.get(p.rideBookingId)!;
+    if (targetMember && targetMember.paymentStatus !== "REFUNDED") {
+      targetMember.preferredPaymentMethod = "UPI";
+      targetMember.paymentStatus = "PAID_UPI";
+      targetMember.paidAt = input.now;
+      targetMember.cashMarkedPaidByPassengerAt = null;
+      targetMember.cashMarkedPaidByUserId = null;
+    }
     const activeMembers = booking.members.filter((m) => ACTIVE_RIDE_MEMBER_STATUSES.includes(m.status));
     const allAccepted =
       activeMembers.length >= 2 &&
@@ -1619,6 +2358,33 @@ export class InMemoryPaymentsRepository implements PaymentsRepository {
     const sourcePayment = captured.find((p) => Boolean(p.razorpayPaymentId));
     const existing = [...this.settlements.values()].find((s) => s.driverAssignmentId === assignmentId);
 
+    const activeMembers = b.members.filter(
+      (m) => !m.noShowAt && ACTIVE_RIDE_MEMBER_STATUSES.includes(m.status),
+    );
+    const splitMap = computeMemberCommissionMap(
+      activeMembers.map((m) => ({ id: m.id, totalFarePaise: m.totalFarePaise })),
+      b.platformCommissionPaise,
+      b.driverPayoutPaise,
+    );
+    let upiCollectedByPlatformPaise = 0;
+    let cashCollectedByDriverPaise = 0;
+    let commissionOwedByDriverPaise = 0;
+    let upiDriverSharePaise = 0;
+    let allActiveMembersPaid = activeMembers.length > 0;
+    for (const m of activeMembers) {
+      const sp = splitMap.get(m.id)!;
+      if (m.paymentStatus === "PAID_UPI") {
+        upiCollectedByPlatformPaise += m.totalFarePaise;
+        upiDriverSharePaise += sp.driverPayoutSharePaise;
+      } else if (m.paymentStatus === "PAID_CASH") {
+        cashCollectedByDriverPaise += m.totalFarePaise;
+        commissionOwedByDriverPaise += sp.platformCommissionPaise;
+      } else if (m.paymentStatus !== "WAIVED") {
+        allActiveMembersPaid = false;
+      }
+    }
+    const netDriverPayablePaise = upiDriverSharePaise - commissionOwedByDriverPaise;
+
     return {
       assignmentId: a.id,
       assignmentStatus: a.status,
@@ -1628,6 +2394,11 @@ export class InMemoryPaymentsRepository implements PaymentsRepository {
       quotedGroupFarePaise: b.quotedGroupFarePaise,
       platformCommissionPaise: b.platformCommissionPaise,
       driverPayoutPaise: a.guaranteedPayoutPaise,
+      upiCollectedByPlatformPaise,
+      cashCollectedByDriverPaise,
+      commissionOwedByDriverPaise,
+      netDriverPayablePaise,
+      allActiveMembersPaid,
       driverRazorpayAccountId: d.razorpayAccountId ?? null,
       driverRazorpayAccountApproved: d.razorpayAccountApproved ?? false,
       netCapturedPaise,
@@ -1645,6 +2416,17 @@ export class InMemoryPaymentsRepository implements PaymentsRepository {
       ? {
           ...existing,
           status: input.status,
+          upiCollectedByPlatformPaise:
+            input.upiCollectedByPlatformPaise ?? existing.upiCollectedByPlatformPaise,
+          cashCollectedByDriverPaise:
+            input.cashCollectedByDriverPaise ?? existing.cashCollectedByDriverPaise,
+          commissionOwedByDriverPaise:
+            input.commissionOwedByDriverPaise ?? existing.commissionOwedByDriverPaise,
+          netDriverPayablePaise: input.netDriverPayablePaise ?? existing.netDriverPayablePaise,
+          commissionSettledAt:
+            input.commissionSettledAt !== undefined
+              ? input.commissionSettledAt
+              : existing.commissionSettledAt,
           linkedAccountId: input.linkedAccountId,
           razorpayTransferId: input.razorpayTransferId,
           deferralReason: input.deferralReason,
@@ -1662,6 +2444,11 @@ export class InMemoryPaymentsRepository implements PaymentsRepository {
           grossBookingFarePaise: input.grossBookingFarePaise,
           platformCommissionPaise: input.platformCommissionPaise,
           driverPayoutPaise: input.driverPayoutPaise,
+          upiCollectedByPlatformPaise: input.upiCollectedByPlatformPaise ?? 0,
+          cashCollectedByDriverPaise: input.cashCollectedByDriverPaise ?? 0,
+          commissionOwedByDriverPaise: input.commissionOwedByDriverPaise ?? 0,
+          netDriverPayablePaise: input.netDriverPayablePaise ?? input.driverPayoutPaise,
+          commissionSettledAt: input.commissionSettledAt ?? null,
           linkedAccountId: input.linkedAccountId,
           razorpayTransferId: input.razorpayTransferId,
           deferralReason: input.deferralReason,
@@ -1677,6 +2464,135 @@ export class InMemoryPaymentsRepository implements PaymentsRepository {
       assignment.payoutStatus = settlementToAssignmentPayoutStatus(input.status);
     }
     return mapSettlementDto(record);
+  }
+
+  public async updateMemberPaymentState(
+    bookingMemberId: string,
+    patch: UpdateMemberPaymentStateInput,
+  ): Promise<void> {
+    for (const b of this.bookingsRepo.bookings.values()) {
+      const m = b.members.find((x) => x.id === bookingMemberId);
+      if (!m) continue;
+      if (patch.preferredPaymentMethod !== undefined) {
+        m.preferredPaymentMethod = patch.preferredPaymentMethod;
+      }
+      if (patch.paymentStatus !== undefined) m.paymentStatus = patch.paymentStatus;
+      if (patch.paymentDueAt !== undefined) m.paymentDueAt = patch.paymentDueAt;
+      if (patch.paidAt !== undefined) m.paidAt = patch.paidAt;
+      if (patch.cashMarkedPaidByPassengerAt !== undefined) {
+        m.cashMarkedPaidByPassengerAt = patch.cashMarkedPaidByPassengerAt;
+      }
+      if (patch.cashMarkedPaidByUserId !== undefined) {
+        m.cashMarkedPaidByUserId = patch.cashMarkedPaidByUserId;
+      }
+      if (patch.cashConfirmedByDriverAt !== undefined) {
+        m.cashConfirmedByDriverAt = patch.cashConfirmedByDriverAt;
+      }
+      if (patch.cashConfirmedByUserId !== undefined) {
+        m.cashConfirmedByUserId = patch.cashConfirmedByUserId;
+      }
+      if (patch.cashReceiptNumber !== undefined) m.cashReceiptNumber = patch.cashReceiptNumber;
+      if (patch.cashReceiptSnapshot !== undefined) {
+        m.cashReceiptSnapshotJson = patch.cashReceiptSnapshot;
+      }
+      if (patch.unpaidReviewStatus !== undefined) m.unpaidReviewStatus = patch.unpaidReviewStatus;
+      if (patch.unpaidReviewNotes !== undefined) m.unpaidReviewNotes = patch.unpaidReviewNotes;
+      return;
+    }
+    throw new AppError("Booking member not found.", 404, "NOT_FOUND");
+  }
+
+  public async createPaymentDisputeRecord(input: CreateDisputeInput): Promise<{ id: string }> {
+    const id = crypto.randomUUID();
+    this.disputes.set(id, { ...input, id, status: "OPEN", createdAt: new Date() });
+    await this.updateMemberPaymentState(input.bookingMemberId, { paymentStatus: "DISPUTED" });
+    return { id };
+  }
+
+  public async syncRideSettlementLedger(
+    rideBookingId: string,
+    providerMode: PaymentProviderMode,
+    _now: Date = new Date(),
+  ): Promise<DriverSettlementDto | null> {
+    const assignment = [...this.dispatchRepo.assignments.values()]
+      .filter((a) => a.rideBookingId === rideBookingId && (a.status === "ACCEPTED" || a.status === "COMPLETED"))
+      .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())[0];
+    const b = this.bookingsRepo.bookings.get(rideBookingId);
+    if (!assignment || !b) return null;
+    const existing = [...this.settlements.values()].find(
+      (s) => s.driverAssignmentId === assignment.id,
+    );
+    if (existing?.status === "SETTLED") return mapSettlementDto(existing);
+
+    const ctx = await this.getDriverAssignmentForSettlement(assignment.id);
+    if (!ctx) return null;
+    const deferralReason = !ctx.allActiveMembersPaid
+      ? "Awaiting post-ride passenger payment(s) before final settlement."
+      : ctx.netDriverPayablePaise < 0
+        ? `Driver owes ${Math.abs(ctx.netDriverPayablePaise)} paise platform commission from cash collections.`
+        : "Awaiting settlement confirmation.";
+    return this.upsertDriverSettlement({
+      driverAssignmentId: assignment.id,
+      rideBookingId: b.id,
+      driverProfileId: assignment.driverProfileId,
+      providerMode,
+      status: existing?.status === "FAILED" ? "FAILED" : "DEFERRED",
+      grossBookingFarePaise: b.quotedGroupFarePaise,
+      platformCommissionPaise: b.platformCommissionPaise,
+      driverPayoutPaise: assignment.guaranteedPayoutPaise,
+      upiCollectedByPlatformPaise: ctx.upiCollectedByPlatformPaise,
+      cashCollectedByDriverPaise: ctx.cashCollectedByDriverPaise,
+      commissionOwedByDriverPaise: ctx.commissionOwedByDriverPaise,
+      netDriverPayablePaise: ctx.netDriverPayablePaise,
+      linkedAccountId: ctx.driverRazorpayAccountId,
+      razorpayTransferId: existing?.razorpayTransferId ?? null,
+      deferralReason,
+      failureReason: existing?.failureReason ?? null,
+      settledAt: null,
+    });
+  }
+
+  public async markCommissionSettled(params: {
+    assignmentId: string;
+    adminUserId: string;
+    adminEmail: string | null;
+    notes: string;
+    now?: Date;
+  }): Promise<DriverSettlementDto> {
+    const s = [...this.settlements.values()].find((x) => x.driverAssignmentId === params.assignmentId);
+    if (!s) throw new AppError("Driver settlement record not found.", 404, "NOT_FOUND");
+    if (s.status === "SETTLED") {
+      throw new AppError("Settlement is already marked SETTLED.", 409, "ALREADY_SETTLED");
+    }
+    if (s.netDriverPayablePaise > 0) {
+      throw new AppError(
+        "Positive net driver payout must be settled via Razorpay Route or bank transfer.",
+        409,
+        "SETTLEMENT_NOT_ELIGIBLE",
+      );
+    }
+    const now = params.now ?? new Date();
+    s.status = "SETTLED";
+    s.commissionSettledAt = now;
+    s.settledAt = now;
+    s.deferralReason = null;
+    s.failureReason = null;
+    s.updatedAt = now;
+    const a = this.dispatchRepo.assignments.get(params.assignmentId);
+    if (a) a.payoutStatus = "SETTLED";
+    return mapSettlementDto(s);
+  }
+
+  public async updateMemberUnpaidReview(params: {
+    bookingMemberId: string;
+    status: "FLAGGED" | "UNDER_REVIEW" | "RESOLVED" | "WAIVED";
+    notes: string;
+  }): Promise<void> {
+    await this.updateMemberPaymentState(params.bookingMemberId, {
+      unpaidReviewStatus: params.status,
+      unpaidReviewNotes: params.notes,
+      ...(params.status === "WAIVED" ? { paymentStatus: "WAIVED" } : {}),
+    });
   }
 
   public async updateSettlementByTransferId(
@@ -1711,18 +2627,125 @@ export class InMemoryPaymentsRepository implements PaymentsRepository {
     providerMode: PaymentProviderMode,
     routeEnabled: boolean,
   ): Promise<AdminPaymentReconciliationDto> {
+    const cashTransactions: AdminCashTransactionDto[] = [];
+    const unpaidCompletedRides: AdminUnpaidRideMemberDto[] = [];
+
+    for (const b of this.bookingsRepo.bookings.values()) {
+      const splitMap = computeMemberCommissionMap(
+        b.members.map((x) => ({ id: x.id, totalFarePaise: x.totalFarePaise })),
+        b.platformCommissionPaise,
+        b.driverPayoutPaise,
+      );
+      const assigned = [...this.dispatchRepo.assignments.values()].find(
+        (a) => a.rideBookingId === b.id && (a.status === "ACCEPTED" || a.status === "COMPLETED"),
+      );
+      const driver = assigned ? this.authRepo.drivers.get(assigned.driverProfileId) : undefined;
+      const driverName = driver ? this.authRepo.users.get(driver.userId)?.fullName ?? null : null;
+
+      for (const m of b.members) {
+        const sp = splitMap.get(m.id) ?? { platformCommissionPaise: 0, driverPayoutSharePaise: m.totalFarePaise };
+        const pName = this.authRepo.users.get(
+          this.authRepo.passengers.get(m.passengerProfileId)?.userId ?? "",
+        )?.fullName ?? null;
+        if (
+          m.paymentStatus === "PAID_CASH" ||
+          m.paymentStatus === "AWAITING_CASH_CONFIRMATION" ||
+          (m.preferredPaymentMethod === "CASH" && m.droppedOffAt)
+        ) {
+          cashTransactions.push({
+            bookingMemberId: m.id,
+            rideBookingId: b.id,
+            passengerName: pName,
+            driverName,
+            amountPaise: m.totalFarePaise,
+            platformCommissionPaise: sp.platformCommissionPaise,
+            driverNetSharePaise: sp.driverPayoutSharePaise,
+            paymentStatus: m.paymentStatus ?? "NOT_YET_DUE",
+            cashMarkedPaidByPassengerAt: m.cashMarkedPaidByPassengerAt
+              ? m.cashMarkedPaidByPassengerAt.toISOString()
+              : null,
+            cashConfirmedByDriverAt: m.cashConfirmedByDriverAt
+              ? m.cashConfirmedByDriverAt.toISOString()
+              : null,
+            cashReceiptNumber: m.cashReceiptNumber ?? null,
+            droppedOffAt: m.droppedOffAt ? m.droppedOffAt.toISOString() : null,
+          });
+        }
+        if (
+          m.droppedOffAt &&
+          !m.noShowAt &&
+          (m.paymentStatus === "AWAITING_PAYMENT" ||
+            m.paymentStatus === "UPI_PENDING" ||
+            m.paymentStatus === "AWAITING_CASH_CONFIRMATION" ||
+            m.paymentStatus === "FAILED" ||
+            m.paymentStatus === "DISPUTED")
+        ) {
+          unpaidCompletedRides.push({
+            bookingMemberId: m.id,
+            rideBookingId: b.id,
+            bookingStatus: b.status,
+            passengerName: pName,
+            driverName,
+            generalArea: m.generalArea,
+            preferredPaymentMethod: m.preferredPaymentMethod ?? "UPI",
+            paymentStatus: m.paymentStatus ?? "AWAITING_PAYMENT",
+            amountDuePaise: m.totalFarePaise,
+            droppedOffAt: m.droppedOffAt.toISOString(),
+            paymentDueAt: m.paymentDueAt ? m.paymentDueAt.toISOString() : null,
+            unpaidReviewStatus: m.unpaidReviewStatus ?? null,
+            unpaidReviewNotes: m.unpaidReviewNotes ?? null,
+          });
+        }
+      }
+    }
+
+    const settlements = [...this.settlements.values()]
+      .sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime())
+      .map(mapSettlementDto);
+    const balMap = new Map<string, AdminDriverCommissionBalanceDto>();
+    for (const s of settlements) {
+      const d = this.authRepo.drivers.get(s.driverProfileId);
+      const u = d ? this.authRepo.users.get(d.userId) : undefined;
+      const cur = balMap.get(s.driverProfileId) ?? {
+        driverProfileId: s.driverProfileId,
+        driverName: u?.fullName ?? null,
+        vehiclePlateNumber: d?.vehiclePlateNumber ?? "UNKNOWN",
+        completedRides: 0,
+        upiCollectedByPlatformPaise: 0,
+        cashCollectedByDriverPaise: 0,
+        totalPlatformCommissionPaise: 0,
+        commissionOwedByDriverPaise: 0,
+        netPayableToDriverPaise: 0,
+        unsettledCount: 0,
+      };
+      cur.completedRides += 1;
+      cur.upiCollectedByPlatformPaise += s.upiCollectedByPlatformPaise;
+      cur.cashCollectedByDriverPaise += s.cashCollectedByDriverPaise;
+      cur.totalPlatformCommissionPaise += s.platformCommissionPaise;
+      if (s.status !== "SETTLED" && s.status !== "CANCELLED") {
+        cur.commissionOwedByDriverPaise += s.commissionOwedByDriverPaise;
+        cur.netPayableToDriverPaise += s.netDriverPayablePaise;
+        cur.unsettledCount += 1;
+      }
+      balMap.set(s.driverProfileId, cur);
+    }
+
     return buildReconciliationResponse({
       providerMode,
       routeEnabled,
       payments: [...this.payments.values()]
         .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
         .map((p) => this.toDto(p)),
+      cashTransactions,
+      unpaidCompletedRides,
+      driverCommissionBalances: [...balMap.values()],
+      openDisputeCount: [...this.disputes.values()].filter(
+        (d) => d.status === "OPEN" || d.status === "UNDER_REVIEW",
+      ).length,
       refunds: [...this.refunds.values()]
         .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
         .map(mapRefundDto),
-      settlements: [...this.settlements.values()]
-        .sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime())
-        .map(mapSettlementDto),
+      settlements,
       bookingTotals: [...this.bookingsRepo.bookings.values()].map((b) => ({
         id: b.id,
         status: b.status,

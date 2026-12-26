@@ -580,6 +580,11 @@ describe("OneSignal Web Push Integration", () => {
       token: p2.token,
       body: { action: "ACCEPT", expectedQuoteVersion: booking.quoteVersion },
     });
+    // Mark passenger dropped off on COMPLETED ride so post-ride UPI payment is eligible
+    const bRow = ctx.bookingsRepo.bookings.get(booking.id)!;
+    bRow.status = "COMPLETED";
+    bRow.members[0]!.droppedOffAt = new Date();
+    bRow.members[0]!.paymentStatus = "AWAITING_PAYMENT";
 
     const orderRes = await req(ctx.baseUrl, "/payments/orders", {
       method: "POST",

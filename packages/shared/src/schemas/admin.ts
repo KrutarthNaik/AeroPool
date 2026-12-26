@@ -225,6 +225,7 @@ export const ResolvePaymentDisputeSchema = z
     status: z.enum(["UNDER_REVIEW", "RESOLVED_REFUNDED", "REJECTED"]),
     resolutionNotes: z.string().trim().min(3).max(500),
     issueRefundAmountPaise: z.coerce.number().int().min(1).max(50_000_000).optional(),
+    memberPaymentResolution: z.enum(["PAID_CASH", "AWAITING_PAYMENT", "WAIVED"]).optional(),
   })
   .strict();
 
@@ -382,7 +383,10 @@ export interface AdminLiveDriverDto {
 
 export interface AdminPaymentDisputeDto {
   id: string;
-  paymentId: string;
+  paymentId: string | null;
+  bookingMemberId?: string | null;
+  paymentChannel?: "UPI" | "CASH";
+  openedByRole?: string;
   rideBookingId: string;
   razorpayOrderId: string;
   amountPaise: number;

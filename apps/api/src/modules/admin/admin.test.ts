@@ -541,6 +541,9 @@ describe("@aeropool/api admin operations, RBAC, analytics & audit logs", () => {
       token: p2.token,
       body: { action: "ACCEPT", expectedQuoteVersion: booking.quoteVersion },
     });
+    // Simulate legacy AWAITING_PAYMENT state for pre-ride analytics/dispute test path
+    const bRow = h.bookingsRepo.bookings.get(booking.id)!;
+    bRow.status = "AWAITING_PAYMENT";
 
     const ordRes = await h.req("/payments/orders", {
       method: "POST",

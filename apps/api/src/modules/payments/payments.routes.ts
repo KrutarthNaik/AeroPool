@@ -2,6 +2,8 @@ import {
   CancelBookingWithRefundSchema,
   CancelCheckoutOrderSchema,
   CreatePaymentOrderSchema,
+  MarkCashPaidSchema,
+  OpenMemberPaymentDisputeSchema,
   SyncPaymentStatusSchema,
   VerifyPaymentSignatureSchema,
 } from "@aeropool/shared";
@@ -153,6 +155,79 @@ export function createPaymentsRouter(
           reason: body.reason,
         });
         res.status(200).json({ success: true, ...result });
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
+
+  router.post(
+    "/bookings/:bookingId/cash/mark-paid",
+    requireAuth,
+    requireRole("PASSENGER"),
+    async (req, res, next) => {
+      try {
+        const bookingId = req.params.bookingId;
+        if (typeof bookingId !== "string" || !bookingId) {
+          throw new AppError("Booking ID is required.", 400, "VALIDATION_ERROR");
+        }
+        parseBody(MarkCashPaidSchema, req.body ?? {});
+        const profileId = await requirePassengerProfileId(req.aeroAuth!.user.id);
+        const result = await paymentsService.markCashPaidByPassenger({
+          userId: req.aeroAuth!.user.id,
+          passengerProfileId: profileId,
+          bookingId,
+        });
+        res.status(200).json({ success: true, ...result });
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
+
+  router.post(
+    "/bookings/:bookingId/dispute",
+    requireAuth,
+    requireRole("PASSENGER"),
+    async (req, res, next) => {
+      try {
+        const bookingId = req.params.bookingId;
+        if (typeof bookingId !== "string" || !bookingId) {
+          throw new AppError("Booking ID is required.", 400, "VALIDATION_ERROR");
+        }
+        const body = parseBody(OpenMemberPaymentDisputeSchema, req.body ?? {});
+        const profileId = await requirePassengerProfileId(req.aeroAuth!.user.id);
+        const dispute = await paymentsService.openPaymentDispute({
+          userId: req.aeroAuth!.user.id,
+          role: "PASSENGER",
+          bookingId,
+          passengerProfileId: profileId,
+          reason: body.reason,
+        });
+        res.status(201).json({ success: true, dispute });
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
+
+  router.get(
+    "/bookings/:bookingId/receipt",
+    requireAuth,
+    requireRole("PASSENGER"),
+    async (req, res, next) => {
+      try {
+        const bookingId = req.params.bookingId;
+        if (typeof bookingId !== "string" || !bookingId) {
+          throw new AppError("Booking ID is required.", 400, "VALIDATION_ERROR");
+        }
+        const profileId = await requirePassengerProfileId(req.aeroAuth!.user.id);
+        const receipt = await paymentsService.getBookingMemberReceipt(
+          req.aeroAuth!.user,
+          profileId,
+          bookingId,
+        );
+        res.status(200).json({ success: true, receipt });
       } catch (error) {
         next(error);
       }

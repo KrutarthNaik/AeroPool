@@ -336,8 +336,11 @@ describe("@aeropool/api Razorpay payments, webhooks, refunds & Route settlements
         body: JSON.stringify({ action: "ACCEPT", expectedQuoteVersion: 1 }),
       });
       const updated = ((await accept2.json()) as { booking: RideBookingDto }).booking;
-      assert.equal(updated.status, "AWAITING_PAYMENT");
-      return { booking: updated, p1, p2 };
+      assert.equal(updated.status, "CONFIRMED");
+      // Simulate legacy AWAITING_PAYMENT state for backward-compat pre-ride webhook/timeout test coverage
+      const raw = bookingsRepo.bookings.get(booking.id)!;
+      raw.status = "AWAITING_PAYMENT";
+      return { booking: { ...updated, status: "AWAITING_PAYMENT" as const }, p1, p2 };
     }
 
     async function payAndVerify(
@@ -529,18 +532,11 @@ describe("@aeropool/api Razorpay payments, webhooks, refunds & Route settlements
     });
     assert.equal(badSig.status, 400);
 
-    // P1 captures -> booking MUST stay AWAITING_PAYMENT & manual confirm returns 402
+    // P1 captures -> booking MUST stay AWAITING_PAYMENT in legacy pre-ride mode
     const p1Pay = await h.payAndVerify(p1.token, booking.id, "pay_p1_ok");
     assert.equal(p1Pay.verifyRes.status, 200);
     const p1Verified = (await p1Pay.verifyRes.json()) as { bookingConfirmed: boolean };
     assert.equal(p1Verified.bookingConfirmed, false);
-
-    const blockedConfirm = await fetch(`${h.baseUrl}/passenger/bookings/${booking.id}/transition`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${p1.token}` },
-      body: JSON.stringify({ targetStatus: "CONFIRMED" }),
-    });
-    assert.equal(blockedConfirm.status, 402);
 
     // P2 payment failure recorded cleanly without confirming
     const p2Fail = await h.payAndVerify(p2.token, booking.id, "pay_p2_fail", "failed");
@@ -1113,6 +1109,7 @@ describe("@aeropool/api Razorpay payments, webhooks, refunds & Route settlements
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${p2.token}` },
       body: JSON.stringify({ action: "ACCEPT", expectedQuoteVersion: 1 }),
     });
+    bookingsRepo.bookings.get(booking.id)!.status = "AWAITING_PAYMENT";
 
     // 1. Create order -> calls api.razorpay.com/v1/orders with Basic Auth and exposes UPI/Card/NetBanking
     const o1Res = await fetch(`${baseUrl}/payments/orders`, {
@@ -1488,6 +1485,7 @@ describe("@aeropool/api Razorpay payments, webhooks, refunds & Route settlements
     });
 
     // Attempting to verify the stale mock order in sandbox mode fails with 409 PAYMENT_MODE_MISMATCH
+    bookingRow.status = "AWAITING_PAYMENT";
     const badVerify = await fetch(`${baseUrl}/payments/verify`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${p1.token}` },

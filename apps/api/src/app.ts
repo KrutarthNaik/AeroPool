@@ -192,11 +192,6 @@ export function createApp(env: AppEnv, deps: AppDependencies = {}): Express {
       aeroShieldService.evaluateDriverLocationPing(bookingId, ping, dur),
     );
   }
-  const enforcePaymentOnConfirm =
-    Boolean(deps.paymentsRepository) ||
-    env.PAYMENT_PROVIDER_MODE !== "mock" ||
-    env.NODE_ENV !== "test";
-
   const identityResolver: AuthIdentityResolver =
     deps.identityResolver ?? createAuthIdentityResolver(env);
 
@@ -264,11 +259,13 @@ export function createApp(env: AppEnv, deps: AppDependencies = {}): Express {
       tripsRepository,
       bookingsService,
       dispatchService,
-      enforcePaymentOnConfirm
-        ? (bookingId) => paymentsService.assertBookingPaidForConfirm(bookingId)
-        : undefined,
+      undefined,
       enableNotificationHooks ? { notificationsService, safetyService } : undefined,
-      { allowDriverManagedTransitions: env.NODE_ENV === "test" },
+      {
+        allowDriverManagedTransitions: env.NODE_ENV === "test",
+        onSwitchPaymentPreference: (profileId, bookingId, method) =>
+          paymentsService.switchPassengerPaymentMethod(profileId, bookingId, method),
+      },
     ),
   );
   app.use(
@@ -306,14 +303,17 @@ export function createApp(env: AppEnv, deps: AppDependencies = {}): Express {
       identityResolver,
       dispatchRepository,
       dispatchService,
-      enableRealtimeHooks
-        ? {
-            realtimeHub,
-            safetyService,
-            notificationsService,
-            ...(enableAeroShieldHooks ? { aeroShieldService } : {}),
-          }
-        : undefined,
+      {
+        ...(enableRealtimeHooks
+          ? {
+              realtimeHub,
+              safetyService,
+              notificationsService,
+              ...(enableAeroShieldHooks ? { aeroShieldService } : {}),
+            }
+          : {}),
+        paymentsService,
+      },
     ),
   );
   app.use(

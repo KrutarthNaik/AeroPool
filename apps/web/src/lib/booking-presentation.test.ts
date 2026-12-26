@@ -62,6 +62,14 @@ function makeBooking(overrides: Partial<RideBookingDto> = {}): RideBookingDto {
       additionalTravelMinutes: 5,
       acceptedQuoteVersion: null,
       quoteLockedAt: null,
+      preferredPaymentMethod: "UPI",
+      paymentStatus: "NOT_YET_DUE",
+      paymentDueAt: null,
+      paidAt: null,
+      cashMarkedPaidByPassengerAt: null,
+      cashConfirmedByDriverAt: null,
+      cashReceiptNumber: null,
+      noShowAt: null,
       fareBreakdown: {
         baseAndPickupSharePaise: 12000,
         sharedSegmentsPaise: 13000,
@@ -292,5 +300,72 @@ describe("@aeropool/web booking presentation helpers", () => {
     });
     assert.equal(getBookingActionPermissions(openWait, undefined, NOW).canDepartImmediately, true);
     assert.equal(getBookingActionPermissions(openWait, undefined, NOW).canDeclineQuote, false);
+  });
+
+  it("displays all 7 post-ride UPI/Cash payment status labels and enforces drop-off payment gating", () => {
+    const base = makeBooking({ status: "IN_PROGRESS", currentUserMemberStatus: "ACCEPTED" });
+    const withStatus = (
+      paymentStatus: RideBookingDto["currentUserSummary"]["paymentStatus"],
+      droppedOffAt: string | null = "2026-12-24T10:00:00.000Z",
+    ) =>
+      makeBooking({
+        ...base,
+        currentUserSummary: {
+          ...base.currentUserSummary,
+          paymentStatus,
+          droppedOffAt,
+        },
+      });
+
+    assert.equal(
+      getPaymentAndRefundPresentation(withStatus("NOT_YET_DUE", null), undefined).paymentLabel,
+      "Payment Not Yet Due",
+    );
+    assert.equal(
+      getPaymentAndRefundPresentation(withStatus("AWAITING_PAYMENT"), undefined).paymentLabel,
+      "Awaiting Payment",
+    );
+    assert.equal(
+      getPaymentAndRefundPresentation(withStatus("UPI_PENDING"), undefined).paymentLabel,
+      "UPI Payment Pending",
+    );
+    assert.equal(
+      getPaymentAndRefundPresentation(withStatus("AWAITING_CASH_CONFIRMATION"), undefined).paymentLabel,
+      "Awaiting Cash Confirmation",
+    );
+    assert.equal(
+      getPaymentAndRefundPresentation(withStatus("PAID_CASH"), undefined).paymentLabel,
+      "Payment Successful",
+    );
+    assert.equal(
+      getPaymentAndRefundPresentation(withStatus("PAID_UPI"), undefined).paymentLabel,
+      "Payment Successful",
+    );
+    assert.equal(
+      getPaymentAndRefundPresentation(withStatus("FAILED"), undefined).paymentLabel,
+      "Payment Failed",
+    );
+    assert.equal(
+      getPaymentAndRefundPresentation(withStatus("DISPUTED"), undefined).paymentLabel,
+      "Payment Disputed",
+    );
+
+    // Before individual drop-off, neither UPI nor Cash actions are enabled
+    const beforeDrop = getBookingActionPermissions(withStatus("NOT_YET_DUE", null), undefined, NOW);
+    assert.equal(beforeDrop.canPay, false);
+    assert.equal(beforeDrop.canMarkCashPaid, false);
+
+    // Immediately after individual drop-off (while ride is still IN_PROGRESS), both open
+    const afterDrop = getBookingActionPermissions(withStatus("AWAITING_PAYMENT"), undefined, NOW);
+    assert.equal(afterDrop.canPay, true);
+    assert.equal(afterDrop.canMarkCashPaid, true);
+    assert.equal(afterDrop.canDisputePayment, true);
+
+    // Once PAID_CASH, switching/paying again is blocked and receipt is viewable
+    const paidCash = getBookingActionPermissions(withStatus("PAID_CASH"), undefined, NOW);
+    assert.equal(paidCash.canPay, false);
+    assert.equal(paidCash.canMarkCashPaid, false);
+    assert.equal(paidCash.canSwitchPaymentMethod, false);
+    assert.equal(paidCash.canViewReceipt, true);
   });
 });

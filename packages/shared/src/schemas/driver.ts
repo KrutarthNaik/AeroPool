@@ -1,7 +1,12 @@
 import { z } from "zod";
 import { TerminalCodeSchema } from "./auth.js";
-import type { RideBookingStatus } from "./bookings.js";
+import type {
+  MemberPaymentStatus,
+  PreferredPaymentMethod,
+  RideBookingStatus,
+} from "./bookings.js";
 import { VEHICLE_CATEGORIES, type VehicleCategory } from "./matching.js";
+import type { DriverSettlementDto } from "./payments.js";
 
 export const DRIVER_AVAILABILITY_STATUSES = ["OFFLINE", "ONLINE", "ON_TRIP"] as const;
 export type DriverAvailabilityStatus = (typeof DRIVER_AVAILABILITY_STATUSES)[number];
@@ -95,6 +100,17 @@ export interface DriverStopNavigationDto {
   boardedAt: string | null;
   droppedOffAt: string | null;
   estimatedAdditionalMinutes: number;
+  lockedFarePaise: number;
+  preferredPaymentMethod: PreferredPaymentMethod;
+  paymentStatus: MemberPaymentStatus;
+  paymentDueAt: string | null;
+  paidAt: string | null;
+  cashMarkedPaidByPassengerAt: string | null;
+  cashConfirmedByDriverAt: string | null;
+  cashReceiptNumber: string | null;
+  platformCommissionPaise: number;
+  driverNetSharePaise: number;
+  noShowAt: string | null;
 }
 
 export interface DriverAssignmentDto {
@@ -140,9 +156,21 @@ export interface DriverCandidateRankDto {
 export interface DriverEarningsSummaryDto {
   completedTrips: number;
   totalEarnedPaise: number;
+  dailyEarnedPaise: number;
+  monthlyEarnedPaise: number;
+  totalGrossFarePaise: number;
+  totalPlatformCommissionPaise: number;
+  totalDriverNetEarningsPaise: number;
+  totalUpiCollectedPaise: number;
+  totalCashCollectedPaise: number;
+  outstandingCommissionPayablePaise: number;
+  outstandingDriverPayoutReceivablePaise: number;
+  unpaidPassengerCount: number;
+  unpaidPassengerBalancePaise: number;
   pendingPayoutPaise: number;
   scheduledPayoutPaise: number;
   settledPayoutPaise: number;
+  settlements: DriverSettlementDto[];
 }
 
 export interface DriverDispatchConsoleDto {

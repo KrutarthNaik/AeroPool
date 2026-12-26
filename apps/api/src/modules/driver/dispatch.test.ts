@@ -389,24 +389,20 @@ describe("@aeropool/api driver management, compliance & automated cab allocation
       assert.equal(createRes.status, 201);
       const { booking } = (await createRes.json()) as { booking: RideBookingDto };
 
-      // Both accept -> AWAITING_PAYMENT -> CONFIRMED
+      // Both accept -> directly CONFIRMED (Pay After Ride — no mandatory advance payment)
       await fetch(`${baseUrl}/passenger/bookings/${booking.id}/respond`, {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${p1.token}` },
         body: JSON.stringify({ action: "ACCEPT", expectedQuoteVersion: 1 }),
       });
-      await fetch(`${baseUrl}/passenger/bookings/${booking.id}/respond`, {
+      const accept2Res = await fetch(`${baseUrl}/passenger/bookings/${booking.id}/respond`, {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${p2.token}` },
         body: JSON.stringify({ action: "ACCEPT", expectedQuoteVersion: 1 }),
       });
-      const confirmRes = await fetch(`${baseUrl}/passenger/bookings/${booking.id}/transition`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${p1.token}` },
-        body: JSON.stringify({ targetStatus: "CONFIRMED" }),
-      });
-      assert.equal(confirmRes.status, 200);
-      const confirmed = ((await confirmRes.json()) as { booking: RideBookingDto }).booking;
+      assert.equal(accept2Res.status, 200);
+      const confirmed = ((await accept2Res.json()) as { booking: RideBookingDto }).booking;
+      assert.equal(confirmed.status, "CONFIRMED");
       return { booking: confirmed, p1, p2 };
     }
 

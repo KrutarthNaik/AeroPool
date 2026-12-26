@@ -7,6 +7,7 @@ import {
   type PassengerPaymentDto,
   type PaymentReceiptDto,
   type PaymentRefundDto,
+  type PreferredPaymentMethod,
   type RideBookingDto,
 } from "@aeropool/shared";
 import { useSupabaseAuth } from "@/components/auth/supabase-auth-provider";
@@ -94,6 +95,11 @@ export function PassengerBookingsPanel({
   const [receiptByPaymentId, setReceiptByPaymentId] = useState<Record<string, PaymentReceiptDto>>(
     {},
   );
+  const [receiptByBookingId, setReceiptByBookingId] = useState<Record<string, PaymentReceiptDto>>(
+    {},
+  );
+  const [disputeBookingId, setDisputeBookingId] = useState<string | null>(null);
+  const [disputeReason, setDisputeReason] = useState("");
   const [activeTab, setActiveTab] = useState<BookingTabKey>("all");
   const [confirmCancelId, setConfirmCancelId] = useState<string | null>(null);
   const [openSafetyIds, setOpenSafetyIds] = useState<Record<string, boolean>>({});
@@ -410,6 +416,105 @@ export function PassengerBookingsPanel({
     }
   }
 
+  async function viewBookingReceipt(bookingId: string) {
+    setBusyId(bookingId);
+    setError(null);
+    try {
+      const token = await getToken();
+      const res = await apiFetch<{ success: true; receipt: PaymentReceiptDto }>(
+        `/payments/bookings/${encodeURIComponent(bookingId)}/receipt`,
+        { token },
+      );
+      setReceiptByBookingId((prev) => ({ ...prev, [bookingId]: res.receipt }));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Unable to load payment receipt.");
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function switchPaymentPreference(bookingId: string, preferredPaymentMethod: PreferredPaymentMethod) {
+    setBusyId(bookingId);
+    setError(null);
+    setNotice(null);
+    try {
+      const token = await getToken();
+      const res = await apiFetch<{ success: true; booking: RideBookingDto }>(
+        `/passenger/bookings/${encodeURIComponent(bookingId)}/payment-preference`,
+        {
+          method: "PATCH",
+          body: JSON.stringify({ preferredPaymentMethod }),
+          token,
+        },
+      );
+      setBookings((prev) => prev.map((b) => (b.id === res.booking.id ? res.booking : b)));
+      setNotice(
+        preferredPaymentMethod === "CASH"
+          ? "Payment preference updated to Cash (Pay Driver After Drop-Off)."
+          : "Payment preference updated to UPI (Razorpay After Drop-Off).",
+      );
+      void loadPayments();
+      onBookingsChanged();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Unable to update payment preference.");
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function markCashPaid(booking: RideBookingDto) {
+    const ref = formatBookingReference(booking.id);
+    setBusyId(booking.id);
+    setError(null);
+    setNotice(null);
+    try {
+      const token = await getToken();
+      await apiFetch(`/payments/bookings/${encodeURIComponent(booking.id)}/cash/mark-paid`, {
+        method: "POST",
+        body: JSON.stringify({ note: "Passenger confirmed cash handed to driver." }),
+        token,
+      });
+      setNotice(
+        `Cash payment marked for ${ref}. Status is now Awaiting Cash Confirmation until your driver confirms receipt of ${formatPaiseToInr(booking.currentUserSummary.fareBreakdown.totalFarePaise)}.`,
+      );
+      void loadPayments();
+      onBookingsChanged();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Unable to mark cash payment.");
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function submitDispute(booking: RideBookingDto) {
+    if (disputeReason.trim().length < 5) {
+      setError("Please describe the payment issue (at least 5 characters).");
+      return;
+    }
+    setBusyId(booking.id);
+    setError(null);
+    setNotice(null);
+    try {
+      const token = await getToken();
+      await apiFetch(`/payments/bookings/${encodeURIComponent(booking.id)}/dispute`, {
+        method: "POST",
+        body: JSON.stringify({ reason: disputeReason.trim() }),
+        token,
+      });
+      setDisputeBookingId(null);
+      setDisputeReason("");
+      setNotice(
+        `Payment dispute submitted for ${formatBookingReference(booking.id)}. An administrator will review it. Your AeroShield safety tools remain fully available.`,
+      );
+      void loadPayments();
+      onBookingsChanged();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Unable to submit payment dispute.");
+    } finally {
+      setBusyId(null);
+    }
+  }
+
   async function cancelWithRefund(booking: RideBookingDto) {
     const ref = formatBookingReference(booking.id);
     setBusyId(booking.id);
@@ -524,6 +629,20 @@ export function PassengerBookingsPanel({
         {error && <StateBanner kind="error" message={error} />}
         {notice && <StateBanner kind="success" message={notice} />}
 
+        {bookings.some((b) => {
+          const ps = b.currentUserSummary.paymentStatus;
+          return (
+            Boolean(b.currentUserSummary.droppedOffAt) &&
+            (ps === "AWAITING_PAYMENT" || ps === "UPI_PENDING" || ps === "AWAITING_CASH_CONFIRMATION" || ps === "FAILED")
+          );
+        }) && (
+          <StateBanner
+            kind="warning"
+            title="Post-ride payment due"
+            message="One or more completed journeys have an outstanding fare. Pay via UPI (Razorpay) or Cash below. Emergency SOS and AeroShield safety tools are never restricted."
+          />
+        )}
+
         {visibleBookings.length === 0 ? (
           <StateBanner kind="empty" message={activeTabMeta.emptyMessage} />
         ) : (
@@ -538,9 +657,13 @@ export function PassengerBookingsPanel({
             const payInfo = getPaymentAndRefundPresentation(booking, bookingPayment);
             const perms = getBookingActionPermissions(booking, bookingPayment);
             const fb = booking.currentUserSummary.fareBreakdown;
-            const receipt = bookingPayment ? receiptByPaymentId[bookingPayment.id] : undefined;
+            const receipt =
+              receiptByBookingId[booking.id] ??
+              (bookingPayment ? receiptByPaymentId[bookingPayment.id] : undefined);
             const isConfirmingCancel = confirmCancelId === booking.id;
             const isSafetyOpen = Boolean(openSafetyIds[booking.id]);
+            const isDroppedOff = Boolean(booking.currentUserSummary.droppedOffAt);
+            const prefMethod = booking.currentUserSummary.preferredPaymentMethod ?? "UPI";
 
             return (
               <div
@@ -591,6 +714,9 @@ export function PassengerBookingsPanel({
                     </span>
                     <Badge variant="emerald" className="font-bold">
                       Save {formatPaiseToInr(fb.savingsPaise)} ({fb.savingsPercent}%)
+                    </Badge>
+                    <Badge variant="outline" className="text-[10px]">
+                      Pay After Ride • {prefMethod === "CASH" ? "Cash" : "UPI"}
                     </Badge>
                   </div>
                 </div>
@@ -672,6 +798,49 @@ export function PassengerBookingsPanel({
                   </div>
                 )}
 
+                {isDroppedOff && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#00BFA6]/35 bg-[#E6F9F6] px-3.5 py-2.5 text-[#0B1426]">
+                    <div>
+                      <p className="font-display text-xs font-extrabold text-[#007A6A]">
+                        Journey Completed
+                      </p>
+                      <p className="text-[11px] text-slate-700">
+                        Final locked fare: <strong className="tabular-nums">{formatPaiseToInr(fb.totalFarePaise)}</strong> • Pay now via UPI or Cash
+                        {booking.currentUserSummary.cashMarkedPaidByPassengerAt &&
+                        booking.currentUserSummary.paymentStatus === "AWAITING_CASH_CONFIRMATION"
+                          ? " (awaiting driver confirmation)"
+                          : ""}
+                      </p>
+                    </div>
+                    <Badge variant={payInfo.paymentVariant}>{payInfo.paymentLabel}</Badge>
+                  </div>
+                )}
+
+                {perms.canSwitchPaymentMethod && (
+                  <div className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-slate-50/70 px-3 py-2">
+                    <span className="text-[11px] font-semibold text-slate-600">
+                      Preferred method (pay after drop-off):
+                    </span>
+                    <div className="flex gap-1.5">
+                      {(["UPI", "CASH"] as const).map((m) => (
+                        <button
+                          key={m}
+                          type="button"
+                          disabled={busyId === booking.id}
+                          onClick={() => void switchPaymentPreference(booking.id, m)}
+                          className={`rounded-md border px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+                            prefMethod === m
+                              ? "border-[#0B1426] bg-[#0B1426] text-white"
+                              : "border-slate-300 bg-white text-slate-700 hover:bg-slate-100"
+                          }`}
+                        >
+                          {m === "UPI" ? "UPI (Razorpay)" : "Cash to Driver"}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
                 {/* Contextual Actions */}
                 <div className="flex flex-wrap items-center gap-2 pt-0.5">
                   {perms.canAcceptQuote && (
@@ -688,16 +857,17 @@ export function PassengerBookingsPanel({
                             body: JSON.stringify({
                               action: "ACCEPT",
                               expectedQuoteVersion: booking.quoteVersion,
+                              preferredPaymentMethod: prefMethod,
                             }),
                           },
-                          `Quote v${booking.quoteVersion} accepted and locked for ${ref}.`,
+                          `Booking confirmed for ${ref} (locked quote v${booking.quoteVersion}). Pay after reaching your destination.`,
                         )
                       }
                     >
                       <CheckCircle2 className="mr-1 h-3.5 w-3.5" aria-hidden="true" />
                       {booking.currentUserMemberStatus === "REACCEPTANCE_REQUIRED"
-                        ? `Re-Accept Quote v${booking.quoteVersion}`
-                        : "Accept Quote"}
+                        ? `Confirm Updated Quote v${booking.quoteVersion}`
+                        : "Confirm Booking (Pay After Ride)"}
                     </Button>
                   )}
 
@@ -760,8 +930,34 @@ export function PassengerBookingsPanel({
                       (bookingPayment.status === "FAILED" ||
                         bookingPayment.status === "CANCELLED" ||
                         bookingPayment.status === "EXPIRED")
-                        ? `Retry Payment • ${formatPaiseToInr(fb.totalFarePaise)}`
-                        : `Pay ${formatPaiseToInr(fb.totalFarePaise)}`}
+                        ? `Retry UPI Payment • ${formatPaiseToInr(fb.totalFarePaise)}`
+                        : `Pay via UPI • ${formatPaiseToInr(fb.totalFarePaise)}`}
+                    </Button>
+                  )}
+
+                  {perms.canMarkCashPaid && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={busyId === booking.id}
+                      onClick={() => void markCashPaid(booking)}
+                    >
+                      <CheckCircle2 className="mr-1 h-3.5 w-3.5" aria-hidden="true" />
+                      I Paid Cash ({formatPaiseToInr(fb.totalFarePaise)})
+                    </Button>
+                  )}
+
+                  {perms.canDisputePayment && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={busyId === booking.id}
+                      onClick={() => {
+                        setDisputeBookingId(disputeBookingId === booking.id ? null : booking.id);
+                        setDisputeReason("");
+                      }}
+                    >
+                      Dispute Payment
                     </Button>
                   )}
 
@@ -808,12 +1004,16 @@ export function PassengerBookingsPanel({
                     </Button>
                   )}
 
-                  {perms.canViewReceipt && bookingPayment && (
+                  {perms.canViewReceipt && (
                     <Button
                       size="sm"
                       variant="outline"
-                      disabled={busyId === bookingPayment.id}
-                      onClick={() => void viewReceipt(bookingPayment.id)}
+                      disabled={busyId === booking.id || (bookingPayment ? busyId === bookingPayment.id : false)}
+                      onClick={() =>
+                        booking.currentUserSummary.paymentStatus === "PAID_CASH" || !bookingPayment
+                          ? void viewBookingReceipt(booking.id)
+                          : void viewReceipt(bookingPayment.id)
+                      }
                     >
                       <Receipt className="mr-1 h-3.5 w-3.5" aria-hidden="true" />
                       View Receipt
@@ -831,6 +1031,39 @@ export function PassengerBookingsPanel({
                     </Button>
                   )}
                 </div>
+
+                {disputeBookingId === booking.id && (
+                  <div className="space-y-2 rounded-xl border border-amber-300 bg-amber-50 p-3 text-amber-950">
+                    <p className="font-semibold">Report a payment dispute for {ref}</p>
+                    <input
+                      type="text"
+                      value={disputeReason}
+                      onChange={(e) => setDisputeReason(e.target.value)}
+                      placeholder="Describe the issue (e.g. driver has not confirmed cash handed over, UPI debited twice)..."
+                      className="w-full rounded-lg border border-amber-300 bg-white px-3 py-2 text-xs text-[#0B1426]"
+                    />
+                    <div className="flex gap-2">
+                      <Button
+                        size="sm"
+                        variant="destructive"
+                        disabled={busyId === booking.id}
+                        onClick={() => void submitDispute(booking)}
+                      >
+                        Submit Dispute
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => {
+                          setDisputeBookingId(null);
+                          setDisputeReason("");
+                        }}
+                      >
+                        Cancel
+                      </Button>
+                    </div>
+                  </div>
+                )}
 
                 {/* Inline Two-Step Cancel Confirmation */}
                 {perms.canCancel && isConfirmingCancel && (

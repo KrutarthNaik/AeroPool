@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { MemberPaymentStatus } from "./bookings.js";
 
 export const PAYMENT_STATUSES = [
   "CREATED",
@@ -61,6 +62,45 @@ export const SyncPaymentStatusSchema = z
 export const CancelBookingWithRefundSchema = z
   .object({
     reason: z.string().trim().min(3).max(240).optional(),
+  })
+  .strict();
+
+export const MarkCashPaidSchema = z
+  .object({
+    note: z.string().trim().max(240).optional(),
+  })
+  .strict();
+
+export const ConfirmCashReceiptSchema = z
+  .object({
+    bookingMemberId: z.string().trim().min(1),
+  })
+  .strict();
+
+export const OpenMemberPaymentDisputeSchema = z
+  .object({
+    bookingMemberId: z.string().trim().min(1).optional(),
+    reason: z.string().trim().min(5).max(500),
+  })
+  .strict();
+
+export const MarkNoShowSchema = z
+  .object({
+    bookingMemberId: z.string().trim().min(1),
+    reason: z.string().trim().min(3).max(240).optional(),
+  })
+  .strict();
+
+export const AdminUnpaidReviewSchema = z
+  .object({
+    status: z.enum(["FLAGGED", "UNDER_REVIEW", "RESOLVED", "WAIVED"]),
+    notes: z.string().trim().min(3).max(500),
+  })
+  .strict();
+
+export const AdminMarkCommissionSettledSchema = z
+  .object({
+    notes: z.string().trim().min(3).max(500),
   })
   .strict();
 
@@ -182,7 +222,10 @@ export interface PaymentReceiptDto {
   paymentId: string;
   rideBookingId: string;
   providerMode: PaymentProviderMode;
-  paymentStatus: PaymentStatus;
+  paymentStatus: PaymentStatus | MemberPaymentStatus;
+  paymentChannel?: "UPI" | "CASH";
+  confirmedByDriverAt?: string | null;
+  passengerMarkedCashAt?: string | null;
   currency: "INR";
   razorpayOrderId: string;
   razorpayPaymentId: string | null;
@@ -218,6 +261,11 @@ export interface DriverSettlementDto {
   grossBookingFarePaise: number;
   platformCommissionPaise: number;
   driverPayoutPaise: number;
+  upiCollectedByPlatformPaise: number;
+  cashCollectedByDriverPaise: number;
+  commissionOwedByDriverPaise: number;
+  netDriverPayablePaise: number;
+  commissionSettledAt: string | null;
   linkedAccountId: string | null;
   razorpayTransferId: string | null;
   deferralReason: string | null;
@@ -225,6 +273,50 @@ export interface DriverSettlementDto {
   settledAt: string | null;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface AdminCashTransactionDto {
+  bookingMemberId: string;
+  rideBookingId: string;
+  passengerName: string | null;
+  driverName: string | null;
+  amountPaise: number;
+  platformCommissionPaise: number;
+  driverNetSharePaise: number;
+  paymentStatus: MemberPaymentStatus;
+  cashMarkedPaidByPassengerAt: string | null;
+  cashConfirmedByDriverAt: string | null;
+  cashReceiptNumber: string | null;
+  droppedOffAt: string | null;
+}
+
+export interface AdminUnpaidRideMemberDto {
+  bookingMemberId: string;
+  rideBookingId: string;
+  bookingStatus: string;
+  passengerName: string | null;
+  driverName: string | null;
+  generalArea: string;
+  preferredPaymentMethod: "UPI" | "CASH";
+  paymentStatus: MemberPaymentStatus;
+  amountDuePaise: number;
+  droppedOffAt: string | null;
+  paymentDueAt: string | null;
+  unpaidReviewStatus: string | null;
+  unpaidReviewNotes: string | null;
+}
+
+export interface AdminDriverCommissionBalanceDto {
+  driverProfileId: string;
+  driverName: string | null;
+  vehiclePlateNumber: string;
+  completedRides: number;
+  upiCollectedByPlatformPaise: number;
+  cashCollectedByDriverPaise: number;
+  totalPlatformCommissionPaise: number;
+  commissionOwedByDriverPaise: number;
+  netPayableToDriverPaise: number;
+  unsettledCount: number;
 }
 
 export interface AdminReconciliationDiscrepancyDto {
@@ -241,8 +333,11 @@ export interface AdminPaymentReconciliationDto {
   routeEnabled: boolean;
   summary: {
     totalGrossCapturedPaise: number;
+    totalUpiCapturedPaise: number;
+    totalCashConfirmedPaise: number;
     totalPlatformCommissionPaise: number;
     totalDriverEarningsPaise: number;
+    totalCashCommissionOwedPaise: number;
     totalRefundedPaise: number;
     totalSettledDriverPayoutsPaise: number;
     pendingDeferredPayoutsPaise: number;
@@ -250,10 +345,25 @@ export interface AdminPaymentReconciliationDto {
     failedPaymentCount: number;
     refundedCount: number;
     failedSettlementCount: number;
+    unpaidCompletedMemberCount: number;
+    unpaidCompletedBalancePaise: number;
+    openDisputeCount: number;
     discrepancyCount: number;
   };
   payments: PassengerPaymentDto[];
+  cashTransactions: AdminCashTransactionDto[];
+  unpaidCompletedRides: AdminUnpaidRideMemberDto[];
+  driverCommissionBalances: AdminDriverCommissionBalanceDto[];
   refunds: PaymentRefundDto[];
   settlements: DriverSettlementDto[];
   discrepancies: AdminReconciliationDiscrepancyDto[];
+  recentPaymentAuditLogs: Array<{
+    id: string;
+    action: string;
+    entityType: string;
+    entityId: string;
+    reason: string | null;
+    adminEmail: string | null;
+    createdAt: string;
+  }>;
 }

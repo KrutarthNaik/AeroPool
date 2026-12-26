@@ -387,18 +387,13 @@ describe("AeroShield Safety Framework", () => {
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${w1.token}` },
       body: JSON.stringify({ action: "ACCEPT", expectedQuoteVersion: 1 }),
     });
-    await fetch(`${h.baseUrl}/passenger/bookings/${booking.id}/respond`, {
+    const w2Res = await fetch(`${h.baseUrl}/passenger/bookings/${booking.id}/respond`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${w2.token}` },
       body: JSON.stringify({ action: "ACCEPT", expectedQuoteVersion: 1 }),
     });
-    await h.seedCapturedPaymentsForBooking(booking.id);
-    const confW = await fetch(`${h.baseUrl}/passenger/bookings/${booking.id}/transition`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${w1.token}` },
-      body: JSON.stringify({ targetStatus: "CONFIRMED" }),
-    });
-    assert.equal(confW.status, 200);
+    assert.equal(w2Res.status, 200);
+    assert.equal(((await w2Res.json()) as { booking: RideBookingDto }).booking.status, "CONFIRMED");
 
     const noWomanDisp = await fetch(`${h.baseUrl}/admin/dispatch/${booking.id}`, {
       method: "POST",
@@ -746,18 +741,13 @@ describe("AeroShield Safety Framework", () => {
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${p1.token}` },
       body: JSON.stringify({ action: "ACCEPT", expectedQuoteVersion: 1 }),
     });
-    await fetch(`${h.baseUrl}/passenger/bookings/${booking.id}/respond`, {
+    const p2Acc = await fetch(`${h.baseUrl}/passenger/bookings/${booking.id}/respond`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${p2.token}` },
       body: JSON.stringify({ action: "ACCEPT", expectedQuoteVersion: 1 }),
     });
-    await h.seedCapturedPaymentsForBooking(booking.id);
-    const confMon = await fetch(`${h.baseUrl}/passenger/bookings/${booking.id}/transition`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${p1.token}` },
-      body: JSON.stringify({ targetStatus: "CONFIRMED" }),
-    });
-    assert.equal(confMon.status, 200);
+    assert.equal(p2Acc.status, 200);
+    assert.equal(((await p2Acc.json()) as { booking: RideBookingDto }).booking.status, "CONFIRMED");
     const dispRes = await fetch(`${h.baseUrl}/admin/dispatch/${booking.id}`, {
       method: "POST",
       headers: { Authorization: `Bearer ${h.adminToken}` },

@@ -45,7 +45,7 @@ All external providers explicitly declare their operating mode via environment v
 - `AUTH_PROVIDER_MODE`: `mock` | `live`
 - `MAPS_PROVIDER_MODE`: set `live` with a valid server-only `GEOAPIFY_API_KEY` for real address search and road routing anywhere supported in India. Explicit `mock` is for development (sample place names and illustrative routes only). If omitted, a configured key enables live maps outside tests. The API loads `apps/api/.env` before root `.env`; restart after changing the mode.
 - `FLIGHT_PROVIDER_MODE`: `mock` | `sandbox` | `live` (`Aviationstack`, HTTPS only, 100 req/month free-tier budget)
-- `PAYMENT_PROVIDER_MODE`: `mock` | `sandbox` | `live` (`Razorpay` — UPI, cards & net banking)
+- `PAYMENT_PROVIDER_MODE`: `mock` | `sandbox` | `live` (`Razorpay` post-ride UPI/checkout; dual-confirmed post-ride Cash also supported; `RAZORPAY_WEBHOOK_SECRET` optional in local dev, required in prod/live)
 - `NOTIFICATIONS_PROVIDER_MODE`: `mock` | `live` (`OneSignal` Web Push v16; optional FCM fallback)
 
 ## Getting Started

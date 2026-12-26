@@ -21,7 +21,7 @@ export const ALLOWED_RIDE_STATE_TRANSITIONS: Readonly<
 > = {
   SEARCHING: ["MATCHED", "CANCELLED", "EXPIRED"],
   MATCHED: ["AWAITING_ACCEPTANCE", "CANCELLED", "EXPIRED"],
-  AWAITING_ACCEPTANCE: ["AWAITING_PAYMENT", "CANCELLED", "EXPIRED"],
+  AWAITING_ACCEPTANCE: ["AWAITING_PAYMENT", "CONFIRMED", "CANCELLED", "EXPIRED"],
   AWAITING_PAYMENT: ["AWAITING_ACCEPTANCE", "CONFIRMED", "CANCELLED", "EXPIRED"],
   CONFIRMED: ["AWAITING_ACCEPTANCE", "DRIVER_ASSIGNED", "CANCELLED"],
   DRIVER_ASSIGNED: ["PICKUP", "CANCELLED"],
@@ -57,6 +57,23 @@ export const ACTIVE_RIDE_MEMBER_STATUSES: readonly RideMemberStatus[] = [
   "ACCEPTED",
   "REACCEPTANCE_REQUIRED",
 ];
+
+export const PREFERRED_PAYMENT_METHODS = ["UPI", "CASH"] as const;
+export type PreferredPaymentMethod = (typeof PREFERRED_PAYMENT_METHODS)[number];
+
+export const MEMBER_PAYMENT_STATUSES = [
+  "NOT_YET_DUE",
+  "AWAITING_PAYMENT",
+  "UPI_PENDING",
+  "AWAITING_CASH_CONFIRMATION",
+  "PAID_UPI",
+  "PAID_CASH",
+  "FAILED",
+  "DISPUTED",
+  "REFUNDED",
+  "WAIVED",
+] as const;
+export type MemberPaymentStatus = (typeof MEMBER_PAYMENT_STATUSES)[number];
 
 export interface OperatorRateCardPaise {
   category: VehicleCategory;
@@ -126,6 +143,7 @@ export const CreateBookingRequestSchema = z
     tripId: z.string().trim().min(1),
     candidateTripIds: z.array(z.string().trim().min(1)).min(1).max(5),
     departureMode: z.enum(DEPARTURE_MODES).default("DEPART_IMMEDIATELY"),
+    preferredPaymentMethod: z.enum(PREFERRED_PAYMENT_METHODS).optional(),
     tollPaiseOverride: z.coerce.number().int().min(0).max(200000).optional(),
   })
   .strict();
@@ -134,6 +152,13 @@ export const RespondBookingRequestSchema = z
   .object({
     action: z.enum(["ACCEPT", "DECLINE"]),
     expectedQuoteVersion: z.coerce.number().int().min(1),
+    preferredPaymentMethod: z.enum(PREFERRED_PAYMENT_METHODS).optional(),
+  })
+  .strict();
+
+export const UpdatePaymentPreferenceSchema = z
+  .object({
+    preferredPaymentMethod: z.enum(PREFERRED_PAYMENT_METHODS),
   })
   .strict();
 
@@ -180,6 +205,7 @@ export interface PassengerFareBreakdownDto {
 }
 
 export interface RideBookingMemberDto {
+  id?: string;
   isCurrentUser: boolean;
   maskedFirstName?: string;
   completedJourneyCount?: number;
@@ -200,6 +226,14 @@ export interface RideBookingMemberDto {
   boardingOtp?: string | null;
   boardedAt?: string | null;
   droppedOffAt?: string | null;
+  preferredPaymentMethod: PreferredPaymentMethod;
+  paymentStatus: MemberPaymentStatus;
+  paymentDueAt: string | null;
+  paidAt: string | null;
+  cashMarkedPaidByPassengerAt: string | null;
+  cashConfirmedByDriverAt: string | null;
+  cashReceiptNumber: string | null;
+  noShowAt: string | null;
   fareBreakdown: PassengerFareBreakdownDto;
 }
 

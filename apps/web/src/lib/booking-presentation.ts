@@ -284,18 +284,118 @@ export function getPaymentAndRefundPresentation(
 } {
   const latestRefund = payment?.refunds?.[0];
   const refundInfo = deriveRefundStatus(latestRefund);
+  const memberPayStatus = booking.currentUserSummary.paymentStatus ?? "NOT_YET_DUE";
+
+  const hasCapturedPayment =
+    memberPayStatus === "PAID_UPI" ||
+    memberPayStatus === "PAID_CASH" ||
+    payment?.status === "CAPTURED" ||
+    payment?.status === "PARTIALLY_REFUNDED" ||
+    payment?.status === "REFUNDED";
+
+  // Check explicit post-ride member payment status first (handles both UPI and Cash).
+  if (memberPayStatus === "DISPUTED") {
+    return {
+      hasCapturedPayment,
+      paymentLabel: "Payment Disputed",
+      paymentVariant: "danger",
+      refundStatus: refundInfo.status,
+      refundLabel: refundInfo.label,
+      refundVariant: refundInfo.variant,
+      latestRefund,
+    };
+  }
+  if (memberPayStatus === "AWAITING_CASH_CONFIRMATION") {
+    return {
+      hasCapturedPayment: false,
+      paymentLabel: "Awaiting Cash Confirmation",
+      paymentVariant: "warning",
+      refundStatus: "NOT_APPLICABLE",
+      refundLabel: "Not Applicable",
+      refundVariant: "outline",
+      latestRefund,
+    };
+  }
+  if (memberPayStatus === "PAID_CASH") {
+    return {
+      hasCapturedPayment: true,
+      paymentLabel: "Payment Successful",
+      paymentVariant: "emerald",
+      refundStatus: "NOT_APPLICABLE",
+      refundLabel: "Not Applicable",
+      refundVariant: "outline",
+      latestRefund,
+    };
+  }
+  if (memberPayStatus === "PAID_UPI" && (!payment || payment.status === "CAPTURED")) {
+    return {
+      hasCapturedPayment: true,
+      paymentLabel: "Payment Successful",
+      paymentVariant: "emerald",
+      refundStatus: refundInfo.status,
+      refundLabel: refundInfo.label,
+      refundVariant: refundInfo.variant,
+      latestRefund,
+    };
+  }
+  if (memberPayStatus === "UPI_PENDING") {
+    return {
+      hasCapturedPayment: false,
+      paymentLabel: "UPI Payment Pending",
+      paymentVariant: "warning",
+      refundStatus: "NOT_APPLICABLE",
+      refundLabel: "Not Applicable",
+      refundVariant: "outline",
+      latestRefund,
+    };
+  }
+  if (memberPayStatus === "WAIVED") {
+    return {
+      hasCapturedPayment: false,
+      paymentLabel: booking.currentUserSummary.noShowAt ? "Waived (No-Show)" : "Payment Waived",
+      paymentVariant: "secondary",
+      refundStatus: "NOT_APPLICABLE",
+      refundLabel: "Not Applicable",
+      refundVariant: "outline",
+      latestRefund,
+    };
+  }
+  if (memberPayStatus === "FAILED" && (!payment || payment.status === "FAILED")) {
+    return {
+      hasCapturedPayment: false,
+      paymentLabel: "Payment Failed",
+      paymentVariant: "danger",
+      refundStatus: "NOT_APPLICABLE",
+      refundLabel: "Not Applicable",
+      refundVariant: "outline",
+      latestRefund,
+    };
+  }
+  if (memberPayStatus === "AWAITING_PAYMENT" && !payment) {
+    return {
+      hasCapturedPayment: false,
+      paymentLabel: "Awaiting Payment",
+      paymentVariant: "warning",
+      refundStatus: "NOT_APPLICABLE",
+      refundLabel: "Not Applicable",
+      refundVariant: "outline",
+      latestRefund,
+    };
+  }
 
   if (!payment) {
     const unpaidLabel =
-      booking.status === "CANCELLED" || booking.status === "EXPIRED" || booking.currentUserMemberStatus === "DECLINED"
+      booking.status === "CANCELLED" ||
+      booking.status === "EXPIRED" ||
+      booking.currentUserMemberStatus === "DECLINED"
         ? "No Payment Charged"
         : booking.status === "AWAITING_PAYMENT"
-          ? "Payment Due"
-          : "Unpaid";
+          ? "Awaiting Payment"
+          : "Payment Not Yet Due";
     return {
       hasCapturedPayment: false,
       paymentLabel: unpaidLabel,
-      paymentVariant: unpaidLabel === "Payment Due" ? "warning" : "outline",
+      paymentVariant: unpaidLabel === "Awaiting Payment" ? "warning" : "outline",
       refundStatus: "NOT_APPLICABLE",
       refundLabel: "Not Applicable",
       refundVariant: "outline",
@@ -303,21 +403,13 @@ export function getPaymentAndRefundPresentation(
     };
   }
 
-  const hasCapturedPayment =
-    payment.status === "CAPTURED" ||
-    payment.status === "PARTIALLY_REFUNDED" ||
-    payment.status === "REFUNDED";
-
   let paymentLabel: string;
   let paymentVariant: BadgeTone;
   switch (payment.status) {
     case "CREATED":
-      paymentLabel = "Payment Pending";
-      paymentVariant = "warning";
-      break;
     case "AUTHORIZED":
-      paymentLabel = "Authorized · Pending Capture";
-      paymentVariant = "sky";
+      paymentLabel = "UPI Payment Pending";
+      paymentVariant = "warning";
       break;
     case "CAPTURED":
       paymentLabel = "Payment Successful";
@@ -336,12 +428,11 @@ export function getPaymentAndRefundPresentation(
       paymentVariant = "danger";
       break;
     case "CANCELLED":
-      paymentLabel = "Checkout Cancelled";
-      paymentVariant = "danger";
-      break;
     case "EXPIRED":
-      paymentLabel = "Payment Link Expired";
-      paymentVariant = "secondary";
+      paymentLabel = booking.currentUserSummary.droppedOffAt
+        ? "Awaiting Payment"
+        : "Payment Not Yet Due";
+      paymentVariant = booking.currentUserSummary.droppedOffAt ? "warning" : "outline";
       break;
   }
 
@@ -361,6 +452,9 @@ export interface BookingActionPermissions {
   canDeclineQuote: boolean;
   canDepartImmediately: boolean;
   canPay: boolean;
+  canMarkCashPaid: boolean;
+  canSwitchPaymentMethod: boolean;
+  canDisputePayment: boolean;
   canCheckPaymentStatus: boolean;
   canCancel: boolean;
   canTrackRide: boolean;
@@ -384,10 +478,24 @@ export function getBookingActionPermissions(
   const memberUnaccepted =
     booking.currentUserMemberStatus === "RESERVED" ||
     booking.currentUserMemberStatus === "REACCEPTANCE_REQUIRED";
+  const memberPayStatus = booking.currentUserSummary.paymentStatus ?? "NOT_YET_DUE";
   const hasCapturedPayment =
+    memberPayStatus === "PAID_UPI" ||
+    memberPayStatus === "PAID_CASH" ||
     payment?.status === "CAPTURED" ||
     payment?.status === "PARTIALLY_REFUNDED" ||
     payment?.status === "REFUNDED";
+  const isFinalizedOrDisputed =
+    hasCapturedPayment ||
+    memberPayStatus === "DISPUTED" ||
+    memberPayStatus === "WAIVED" ||
+    memberPayStatus === "REFUNDED";
+  const isDroppedOff = Boolean(booking.currentUserSummary.droppedOffAt);
+  const isPostRideDue =
+    isDroppedOff &&
+    (booking.status === "IN_PROGRESS" || booking.status === "COMPLETED") &&
+    !isFinalizedOrDisputed;
+  const hasAuthorizedUpi = payment?.status === "AUTHORIZED";
 
   const awaitingStage =
     !expired &&
@@ -412,12 +520,28 @@ export function getBookingActionPermissions(
       booking.activeMemberCount >= 2,
     canPay:
       !expired &&
-      booking.status === "AWAITING_PAYMENT" &&
-      booking.currentUserMemberStatus === "ACCEPTED" &&
-      booking.currentUserSummary.acceptedQuoteVersion === booking.quoteVersion &&
-      !hasCapturedPayment,
-    canCheckPaymentStatus:
+      !isFinalizedOrDisputed &&
+      (isPostRideDue ||
+        (booking.status === "AWAITING_PAYMENT" &&
+          booking.currentUserMemberStatus === "ACCEPTED" &&
+          booking.currentUserSummary.acceptedQuoteVersion === booking.quoteVersion)),
+    canMarkCashPaid:
+      isPostRideDue &&
+      !hasAuthorizedUpi &&
+      memberPayStatus !== "AWAITING_CASH_CONFIRMATION",
+    canSwitchPaymentMethod:
       !expired &&
+      !isFinalizedOrDisputed &&
+      booking.status !== "CANCELLED" &&
+      booking.currentUserMemberStatus !== "DECLINED" &&
+      booking.currentUserMemberStatus !== "CANCELLED" &&
+      !hasAuthorizedUpi,
+    canDisputePayment:
+      (isDroppedOff || booking.status === "COMPLETED") &&
+      memberPayStatus !== "DISPUTED" &&
+      memberPayStatus !== "WAIVED",
+    canCheckPaymentStatus:
+      !hasCapturedPayment &&
       Boolean(payment && (payment.status === "CREATED" || payment.status === "AUTHORIZED")),
     canCancel: !isTerminal && memberActive,
     canTrackRide:
@@ -425,7 +549,7 @@ export function getBookingActionPermissions(
       (booking.status === "DRIVER_ASSIGNED" ||
         booking.status === "PICKUP" ||
         booking.status === "IN_PROGRESS"),
-    canLeaveFeedback: booking.status === "COMPLETED",
-    canViewReceipt: Boolean(payment && hasCapturedPayment),
+    canLeaveFeedback: booking.status === "COMPLETED" || isDroppedOff,
+    canViewReceipt: hasCapturedPayment,
   };
 }

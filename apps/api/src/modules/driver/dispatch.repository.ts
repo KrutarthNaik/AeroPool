@@ -9,8 +9,13 @@ import {
   type DriverDispatchConsoleDto,
   type DriverEarningsSummaryDto,
   type DriverPayoutStatus,
+  type DriverSettlementDto,
   type DriverStopNavigationDto,
+  type MemberPaymentStatus,
+  type PaymentProviderMode,
+  type PreferredPaymentMethod,
   type RideBookingStatus,
+  type SettlementStatus,
   type VehicleCategory,
   type VerificationStatus,
 } from "@aeropool/shared";
@@ -210,6 +215,15 @@ export interface DriverDispatchRepository {
     bookingMemberId: string,
     now?: Date,
   ): Promise<DriverAssignmentDto>;
+  markPassengerNoShow(
+    assignmentId: string,
+    driverProfileId: string,
+    bookingMemberId: string,
+    driverUserId: string,
+    reason?: string,
+    now?: Date,
+  ): Promise<DriverAssignmentDto>;
+  getPassengerUserIdForMember(bookingMemberId: string): Promise<string | null>;
 }
 
 function isUniqueConstraintError(error: unknown): boolean {
@@ -245,6 +259,9 @@ interface RawAssignmentRow {
     totalDistanceMeters: number;
     totalDurationSeconds: number;
     plannedPickupAt: Date;
+    quotedGroupFarePaise?: number;
+    platformCommissionPaise?: number;
+    driverPayoutPaise?: number;
     members: Array<{
       id: string;
       status: string;
@@ -253,12 +270,54 @@ interface RawAssignmentRow {
       additionalTravelMinutes: number;
       boardedAt: Date | null;
       droppedOffAt: Date | null;
+      totalFarePaise?: number;
+      preferredPaymentMethod?: string;
+      paymentStatus?: string;
+      paymentDueAt?: Date | null;
+      paidAt?: Date | null;
+      cashMarkedPaidByPassengerAt?: Date | null;
+      cashConfirmedByDriverAt?: Date | null;
+      cashReceiptNumber?: string | null;
+      noShowAt?: Date | null;
       tripRequest: {
         seatCount: number;
         luggageCount: number;
       };
     }>;
   };
+}
+
+function allocateStopCommissionPaise(
+  members: Array<{ id: string; totalFarePaise: number }>,
+  totalCommissionPaise: number,
+  totalDriverPayoutPaise: number,
+): Map<string, { platformCommissionPaise: number; driverNetSharePaise: number }> {
+  const out = new Map<string, { platformCommissionPaise: number; driverNetSharePaise: number }>();
+  const totalFare = members.reduce((s, m) => s + m.totalFarePaise, 0);
+  if (totalFare <= 0 || totalCommissionPaise + totalDriverPayoutPaise !== totalFare) {
+    for (const m of members) {
+      out.set(m.id, { platformCommissionPaise: 0, driverNetSharePaise: m.totalFarePaise });
+    }
+    return out;
+  }
+  const shares = members.map((m) => {
+    const exact = (totalCommissionPaise * m.totalFarePaise) / totalFare;
+    const floor = Math.min(Math.floor(exact), m.totalFarePaise);
+    return { id: m.id, fare: m.totalFarePaise, comm: floor, rem: exact - floor };
+  });
+  let left = totalCommissionPaise - shares.reduce((s, x) => s + x.comm, 0);
+  const byRem = [...shares].sort((a, b) => (b.rem !== a.rem ? b.rem - a.rem : a.id.localeCompare(b.id)));
+  for (const s of byRem) {
+    if (left <= 0) break;
+    if (s.comm < s.fare) {
+      s.comm += 1;
+      left -= 1;
+    }
+  }
+  for (const s of shares) {
+    out.set(s.id, { platformCommissionPaise: s.comm, driverNetSharePaise: s.fare - s.comm });
+  }
+  return out;
 }
 
 function mapAssignmentDto(row: RawAssignmentRow): DriverAssignmentDto {
@@ -268,17 +327,45 @@ function mapAssignmentDto(row: RawAssignmentRow): DriverAssignmentDto {
   const shownMembers = activeMembers.length > 0 ? activeMembers : row.rideBooking.members;
   const terminal = row.rideBooking.pickupTerminal as "T1" | "T2";
   const category = row.rideBooking.vehicleCategory as VehicleCategory;
+  const totalComm = row.rideBooking.platformCommissionPaise ?? 0;
+  const totalPayout = row.rideBooking.driverPayoutPaise ?? row.guaranteedPayoutPaise;
+  const splitMap = allocateStopCommissionPaise(
+    shownMembers.map((m) => ({ id: m.id, totalFarePaise: m.totalFarePaise ?? 0 })),
+    totalComm,
+    totalPayout,
+  );
 
-  const stops: DriverStopNavigationDto[] = shownMembers.map((m) => ({
-    bookingMemberId: m.id,
-    dropOffOrder: m.dropOffOrder,
-    generalArea: m.generalArea,
-    seatCount: m.tripRequest.seatCount,
-    luggageCount: m.tripRequest.luggageCount,
-    boardedAt: m.boardedAt ? m.boardedAt.toISOString() : null,
-    droppedOffAt: m.droppedOffAt ? m.droppedOffAt.toISOString() : null,
-    estimatedAdditionalMinutes: m.additionalTravelMinutes,
-  }));
+  const stops: DriverStopNavigationDto[] = shownMembers.map((m) => {
+    const split = splitMap.get(m.id) ?? {
+      platformCommissionPaise: 0,
+      driverNetSharePaise: m.totalFarePaise ?? 0,
+    };
+    return {
+      bookingMemberId: m.id,
+      dropOffOrder: m.dropOffOrder,
+      generalArea: m.generalArea,
+      seatCount: m.tripRequest.seatCount,
+      luggageCount: m.tripRequest.luggageCount,
+      boardedAt: m.boardedAt ? m.boardedAt.toISOString() : null,
+      droppedOffAt: m.droppedOffAt ? m.droppedOffAt.toISOString() : null,
+      estimatedAdditionalMinutes: m.additionalTravelMinutes,
+      lockedFarePaise: m.totalFarePaise ?? 0,
+      preferredPaymentMethod: ((m.preferredPaymentMethod as PreferredPaymentMethod | undefined) ?? "UPI"),
+      paymentStatus: ((m.paymentStatus as MemberPaymentStatus | undefined) ?? "NOT_YET_DUE"),
+      paymentDueAt: m.paymentDueAt ? m.paymentDueAt.toISOString() : null,
+      paidAt: m.paidAt ? m.paidAt.toISOString() : null,
+      cashMarkedPaidByPassengerAt: m.cashMarkedPaidByPassengerAt
+        ? m.cashMarkedPaidByPassengerAt.toISOString()
+        : null,
+      cashConfirmedByDriverAt: m.cashConfirmedByDriverAt
+        ? m.cashConfirmedByDriverAt.toISOString()
+        : null,
+      cashReceiptNumber: m.cashReceiptNumber ?? null,
+      platformCommissionPaise: split.platformCommissionPaise,
+      driverNetSharePaise: split.driverNetSharePaise,
+      noShowAt: m.noShowAt ? m.noShowAt.toISOString() : null,
+    };
+  });
 
   return {
     id: row.id,
@@ -311,9 +398,31 @@ function mapAssignmentDto(row: RawAssignmentRow): DriverAssignmentDto {
   };
 }
 
-function summarizeEarnings(assignments: DriverAssignmentDto[]): DriverEarningsSummaryDto {
+function istDateKey(date: Date): string {
+  return date.toLocaleDateString("en-CA", { timeZone: MUMBAI_AIRPORT.timezone });
+}
+
+function summarizeEarnings(
+  assignments: DriverAssignmentDto[],
+  settlements: DriverSettlementDto[] = [],
+  now: Date = new Date(),
+): DriverEarningsSummaryDto {
+  const todayKey = istDateKey(now);
+  const monthKey = todayKey.slice(0, 7);
+
   let completedTrips = 0;
   let totalEarnedPaise = 0;
+  let dailyEarnedPaise = 0;
+  let monthlyEarnedPaise = 0;
+  let totalGrossFarePaise = 0;
+  let totalPlatformCommissionPaise = 0;
+  let totalDriverNetEarningsPaise = 0;
+  let totalUpiCollectedPaise = 0;
+  let totalCashCollectedPaise = 0;
+  let outstandingCommissionPayablePaise = 0;
+  let outstandingDriverPayoutReceivablePaise = 0;
+  let unpaidPassengerCount = 0;
+  let unpaidPassengerBalancePaise = 0;
   let pendingPayoutPaise = 0;
   let scheduledPayoutPaise = 0;
   let settledPayoutPaise = 0;
@@ -322,18 +431,88 @@ function summarizeEarnings(assignments: DriverAssignmentDto[]): DriverEarningsSu
     if (a.status === "COMPLETED") {
       completedTrips += 1;
       totalEarnedPaise += a.guaranteedPayoutPaise;
+      const doneDate = a.completedAt ? new Date(a.completedAt) : null;
+      if (doneDate && !Number.isNaN(doneDate.getTime())) {
+        const key = istDateKey(doneDate);
+        if (key === todayKey) dailyEarnedPaise += a.guaranteedPayoutPaise;
+        if (key.slice(0, 7) === monthKey) monthlyEarnedPaise += a.guaranteedPayoutPaise;
+      }
       if (a.payoutStatus === "PENDING") pendingPayoutPaise += a.guaranteedPayoutPaise;
       if (a.payoutStatus === "SCHEDULED") scheduledPayoutPaise += a.guaranteedPayoutPaise;
       if (a.payoutStatus === "SETTLED") settledPayoutPaise += a.guaranteedPayoutPaise;
     }
+
+    if (a.status === "COMPLETED" || a.status === "ACCEPTED") {
+      for (const stop of a.stops) {
+        if (stop.noShowAt || stop.paymentStatus === "WAIVED") continue;
+        if (a.status === "COMPLETED") {
+          totalGrossFarePaise += stop.lockedFarePaise;
+          totalPlatformCommissionPaise += stop.platformCommissionPaise;
+          totalDriverNetEarningsPaise += stop.driverNetSharePaise;
+        }
+        if (stop.paymentStatus === "PAID_UPI") {
+          totalUpiCollectedPaise += stop.lockedFarePaise;
+        } else if (stop.paymentStatus === "PAID_CASH") {
+          totalCashCollectedPaise += stop.lockedFarePaise;
+        } else if (
+          stop.droppedOffAt &&
+          (stop.paymentStatus === "AWAITING_PAYMENT" ||
+            stop.paymentStatus === "UPI_PENDING" ||
+            stop.paymentStatus === "AWAITING_CASH_CONFIRMATION" ||
+            stop.paymentStatus === "FAILED" ||
+            stop.paymentStatus === "DISPUTED")
+        ) {
+          unpaidPassengerCount += 1;
+          unpaidPassengerBalancePaise += stop.lockedFarePaise;
+        }
+      }
+    }
+  }
+
+  for (const s of settlements) {
+    if (s.status !== "SETTLED" && s.status !== "CANCELLED") {
+      if (s.netDriverPayablePaise < 0) {
+        outstandingCommissionPayablePaise += Math.abs(s.netDriverPayablePaise);
+      } else if (s.netDriverPayablePaise > 0) {
+        outstandingDriverPayoutReceivablePaise += s.netDriverPayablePaise;
+      }
+    }
+  }
+
+  if (settlements.length === 0) {
+    const cashComm = assignments
+      .filter((a) => a.status === "COMPLETED" || a.status === "ACCEPTED")
+      .flatMap((a) => a.stops)
+      .filter((s) => s.paymentStatus === "PAID_CASH")
+      .reduce((sum, s) => sum + s.platformCommissionPaise, 0);
+    const upiDriverShare = assignments
+      .filter((a) => a.status === "COMPLETED" || a.status === "ACCEPTED")
+      .flatMap((a) => a.stops)
+      .filter((s) => s.paymentStatus === "PAID_UPI")
+      .reduce((sum, s) => sum + s.driverNetSharePaise, 0);
+    const net = upiDriverShare - cashComm;
+    if (net < 0) outstandingCommissionPayablePaise = Math.abs(net);
+    if (net > 0) outstandingDriverPayoutReceivablePaise = net;
   }
 
   return {
     completedTrips,
     totalEarnedPaise,
+    dailyEarnedPaise,
+    monthlyEarnedPaise,
+    totalGrossFarePaise,
+    totalPlatformCommissionPaise,
+    totalDriverNetEarningsPaise,
+    totalUpiCollectedPaise,
+    totalCashCollectedPaise,
+    outstandingCommissionPayablePaise,
+    outstandingDriverPayoutReceivablePaise,
+    unpaidPassengerCount,
+    unpaidPassengerBalancePaise,
     pendingPayoutPaise,
     scheduledPayoutPaise,
     settledPayoutPaise,
+    settlements,
   };
 }
 
@@ -377,6 +556,10 @@ export class PrismaDriverDispatchRepository implements DriverDispatchRepository 
           orderBy: { createdAt: "desc" },
           take: 30,
         },
+        settlements: {
+          orderBy: { updatedAt: "desc" },
+          take: 30,
+        },
       },
     });
     if (!profile) return null;
@@ -395,6 +578,29 @@ export class PrismaDriverDispatchRepository implements DriverDispatchRepository 
     );
 
     const mapped = profile.assignments.map(mapAssignmentDto);
+    const settlements: DriverSettlementDto[] = profile.settlements.map((s) => ({
+      id: s.id,
+      driverAssignmentId: s.driverAssignmentId,
+      rideBookingId: s.rideBookingId,
+      driverProfileId: s.driverProfileId,
+      providerMode: s.providerMode as PaymentProviderMode,
+      status: s.status as SettlementStatus,
+      grossBookingFarePaise: s.grossBookingFarePaise,
+      platformCommissionPaise: s.platformCommissionPaise,
+      driverPayoutPaise: s.driverPayoutPaise,
+      upiCollectedByPlatformPaise: s.upiCollectedByPlatformPaise,
+      cashCollectedByDriverPaise: s.cashCollectedByDriverPaise,
+      commissionOwedByDriverPaise: s.commissionOwedByDriverPaise,
+      netDriverPayablePaise: s.netDriverPayablePaise,
+      commissionSettledAt: s.commissionSettledAt ? s.commissionSettledAt.toISOString() : null,
+      linkedAccountId: s.linkedAccountId,
+      razorpayTransferId: s.razorpayTransferId,
+      deferralReason: s.deferralReason,
+      failureReason: s.failureReason,
+      settledAt: s.settledAt ? s.settledAt.toISOString() : null,
+      createdAt: s.createdAt.toISOString(),
+      updatedAt: s.updatedAt.toISOString(),
+    }));
     const currentOffer = mapped.find((a) => a.status === "OFFERED") ?? null;
     const activeAssignment = mapped.find((a) => a.status === "ACCEPTED") ?? null;
     const tripHistory = mapped.filter(
@@ -415,7 +621,7 @@ export class PrismaDriverDispatchRepository implements DriverDispatchRepository 
       currentOffer,
       activeAssignment,
       tripHistory,
-      earnings: summarizeEarnings(mapped),
+      earnings: summarizeEarnings(mapped, settlements, now),
     };
   }
 
@@ -1040,16 +1246,26 @@ export class PrismaDriverDispatchRepository implements DriverDispatchRepository 
       if (!member) {
         throw new AppError("Passenger member not found.", 404, "NOT_FOUND");
       }
+      if (member.noShowAt) {
+        throw new AppError("Cannot mark a no-show passenger as dropped off.", 409, "INVALID_STATE_TRANSITION");
+      }
+      const nextPaymentStatus =
+        member.paymentStatus === "NOT_YET_DUE" ? "AWAITING_PAYMENT" : member.paymentStatus;
       await tx.rideBookingMember.update({
         where: { id: member.id },
-        data: { droppedOffAt: now },
+        data: {
+          droppedOffAt: member.droppedOffAt ?? now,
+          paymentStatus: nextPaymentStatus,
+          paymentDueAt: member.paymentDueAt ?? now,
+        },
       });
 
       const activeMembers = existing.rideBooking.members.filter(
         (m) =>
-          m.status === "ACCEPTED" ||
-          m.status === "RESERVED" ||
-          m.status === "REACCEPTANCE_REQUIRED",
+          !m.noShowAt &&
+          (m.status === "ACCEPTED" ||
+            m.status === "RESERVED" ||
+            m.status === "REACCEPTANCE_REQUIRED"),
       );
       const allDropped = activeMembers.every(
         (m) => m.id === member.id || Boolean(m.droppedOffAt),
@@ -1079,6 +1295,87 @@ export class PrismaDriverDispatchRepository implements DriverDispatchRepository 
       });
     });
     return mapAssignmentDto(updated);
+  }
+
+  public async markPassengerNoShow(
+    assignmentId: string,
+    driverProfileId: string,
+    bookingMemberId: string,
+    driverUserId: string,
+    reason?: string,
+    now: Date = new Date(),
+  ): Promise<DriverAssignmentDto> {
+    const updated = await this.prisma.$transaction(async (tx) => {
+      const existing = await tx.driverAssignment.findUnique({
+        where: { id: assignmentId },
+        include: { rideBooking: { include: { members: true } } },
+      });
+      if (!existing || existing.driverProfileId !== driverProfileId || existing.status !== "ACCEPTED") {
+        throw new AppError("Active assignment not found.", 404, "ASSIGNMENT_NOT_FOUND");
+      }
+      if (existing.rideBooking.status !== "PICKUP") {
+        throw new AppError("No-show can only be recorded during PICKUP.", 409, "INVALID_STATE_TRANSITION");
+      }
+      const member = existing.rideBooking.members.find((m) => m.id === bookingMemberId);
+      if (!member) {
+        throw new AppError("Passenger member not found.", 404, "NOT_FOUND");
+      }
+      if (member.boardedAt) {
+        throw new AppError("A boarded passenger cannot be marked as no-show.", 409, "INVALID_STATE_TRANSITION");
+      }
+      await tx.rideBookingMember.update({
+        where: { id: member.id },
+        data: {
+          noShowAt: now,
+          noShowMarkedByUserId: driverUserId,
+          status: "CANCELLED",
+          paymentStatus: "WAIVED",
+          unpaidReviewStatus: "FLAGGED",
+          unpaidReviewNotes: reason ?? "Passenger marked no-show at pickup zone.",
+        },
+      });
+      await tx.passengerTripRequest.update({
+        where: { id: member.tripRequestId },
+        data: { status: "CANCELLED", cancelledAt: now },
+      });
+
+      const remainingActive = existing.rideBooking.members.filter(
+        (m) =>
+          m.id !== member.id &&
+          !m.noShowAt &&
+          (m.status === "ACCEPTED" ||
+            m.status === "RESERVED" ||
+            m.status === "REACCEPTANCE_REQUIRED"),
+      );
+      if (remainingActive.length < 1) {
+        await tx.rideBooking.update({
+          where: { id: existing.rideBookingId },
+          data: { status: "CANCELLED", cancellationReason: reason ?? "All passengers marked no-show." },
+        });
+        await tx.driverAssignment.update({
+          where: { id: assignmentId },
+          data: { status: "CANCELLED", cancellationReason: reason ?? "All passengers marked no-show." },
+        });
+        await tx.driverProfile.update({
+          where: { id: driverProfileId },
+          data: { availabilityStatus: "ONLINE" },
+        });
+      }
+
+      return tx.driverAssignment.findUniqueOrThrow({
+        where: { id: assignmentId },
+        include: ASSIGNMENT_INCLUDE,
+      });
+    });
+    return mapAssignmentDto(updated);
+  }
+
+  public async getPassengerUserIdForMember(bookingMemberId: string): Promise<string | null> {
+    const member = await this.prisma.rideBookingMember.findUnique({
+      where: { id: bookingMemberId },
+      select: { passengerProfile: { select: { userId: true } } },
+    });
+    return member?.passengerProfile.userId ?? null;
   }
 }
 
@@ -1127,6 +1424,9 @@ export class InMemoryDriverDispatchRepository implements DriverDispatchRepositor
         totalDistanceMeters: booking.totalDistanceMeters,
         totalDurationSeconds: booking.totalDurationSeconds,
         plannedPickupAt: booking.plannedPickupAt,
+        quotedGroupFarePaise: booking.quotedGroupFarePaise,
+        platformCommissionPaise: booking.platformCommissionPaise,
+        driverPayoutPaise: booking.driverPayoutPaise,
         members: booking.members.map((m) => ({
           id: m.id,
           status: m.status,
@@ -1135,6 +1435,15 @@ export class InMemoryDriverDispatchRepository implements DriverDispatchRepositor
           additionalTravelMinutes: m.additionalTravelMinutes,
           boardedAt: m.boardedAt ?? null,
           droppedOffAt: m.droppedOffAt ?? null,
+          totalFarePaise: m.totalFarePaise,
+          preferredPaymentMethod: m.preferredPaymentMethod ?? "UPI",
+          paymentStatus: m.paymentStatus ?? "NOT_YET_DUE",
+          paymentDueAt: m.paymentDueAt ?? null,
+          paidAt: m.paidAt ?? null,
+          cashMarkedPaidByPassengerAt: m.cashMarkedPaidByPassengerAt ?? null,
+          cashConfirmedByDriverAt: m.cashConfirmedByDriverAt ?? null,
+          cashReceiptNumber: m.cashReceiptNumber ?? null,
+          noShowAt: m.noShowAt ?? null,
           tripRequest: {
             seatCount: this.tripsRepo.trips.get(m.tripRequestId)?.seatCount ?? 1,
             luggageCount: this.tripsRepo.trips.get(m.tripRequestId)?.luggageCount ?? 0,
@@ -1188,7 +1497,7 @@ export class InMemoryDriverDispatchRepository implements DriverDispatchRepositor
       currentOffer: mapped.find((a) => a.status === "OFFERED") ?? null,
       activeAssignment: mapped.find((a) => a.status === "ACCEPTED") ?? null,
       tripHistory: mapped.filter((a) => a.status !== "OFFERED" && a.status !== "ACCEPTED"),
-      earnings: summarizeEarnings(mapped),
+      earnings: summarizeEarnings(mapped, [], now),
     };
   }
 
@@ -1623,9 +1932,18 @@ export class InMemoryDriverDispatchRepository implements DriverDispatchRepositor
     if (!member) {
       throw new AppError("Passenger member not found.", 404, "NOT_FOUND");
     }
-    member.droppedOffAt = now;
+    if (member.noShowAt) {
+      throw new AppError("Cannot mark a no-show passenger as dropped off.", 409, "INVALID_STATE_TRANSITION");
+    }
+    member.droppedOffAt = member.droppedOffAt ?? now;
+    if ((member.paymentStatus ?? "NOT_YET_DUE") === "NOT_YET_DUE") {
+      member.paymentStatus = "AWAITING_PAYMENT";
+    }
+    member.paymentDueAt = member.paymentDueAt ?? now;
     const active = booking.members.filter(
-      (m) => m.status === "ACCEPTED" || m.status === "RESERVED" || m.status === "REACCEPTANCE_REQUIRED",
+      (m) =>
+        !m.noShowAt &&
+        (m.status === "ACCEPTED" || m.status === "RESERVED" || m.status === "REACCEPTANCE_REQUIRED"),
     );
     if (active.every((m) => Boolean(m.droppedOffAt))) {
       booking.status = "COMPLETED";
@@ -1641,5 +1959,65 @@ export class InMemoryDriverDispatchRepository implements DriverDispatchRepositor
     }
     offer.updatedAt = now;
     return mapAssignmentDto(this.hydrate(offer));
+  }
+
+  public async markPassengerNoShow(
+    assignmentId: string,
+    driverProfileId: string,
+    bookingMemberId: string,
+    driverUserId: string,
+    reason?: string,
+    now: Date = new Date(),
+  ): Promise<DriverAssignmentDto> {
+    const offer = this.assignments.get(assignmentId);
+    if (!offer || offer.driverProfileId !== driverProfileId || offer.status !== "ACCEPTED") {
+      throw new AppError("Active assignment not found.", 404, "ASSIGNMENT_NOT_FOUND");
+    }
+    const booking = this.bookingsRepo.bookings.get(offer.rideBookingId)!;
+    if (booking.status !== "PICKUP") {
+      throw new AppError("No-show can only be recorded during PICKUP.", 409, "INVALID_STATE_TRANSITION");
+    }
+    const member = booking.members.find((m) => m.id === bookingMemberId);
+    if (!member) {
+      throw new AppError("Passenger member not found.", 404, "NOT_FOUND");
+    }
+    if (member.boardedAt) {
+      throw new AppError("A boarded passenger cannot be marked as no-show.", 409, "INVALID_STATE_TRANSITION");
+    }
+    member.noShowAt = now;
+    member.noShowMarkedByUserId = driverUserId;
+    member.status = "CANCELLED";
+    member.paymentStatus = "WAIVED";
+    member.unpaidReviewStatus = "FLAGGED";
+    member.unpaidReviewNotes = reason ?? "Passenger marked no-show at pickup zone.";
+    const trip = this.tripsRepo.trips.get(member.tripRequestId);
+    if (trip) trip.status = "CANCELLED";
+
+    const remainingActive = booking.members.filter(
+      (m) =>
+        !m.noShowAt &&
+        (m.status === "ACCEPTED" || m.status === "RESERVED" || m.status === "REACCEPTANCE_REQUIRED"),
+    );
+    if (remainingActive.length < 1) {
+      booking.status = "CANCELLED";
+      booking.cancellationReason = reason ?? "All passengers marked no-show.";
+      offer.status = "CANCELLED";
+      offer.cancellationReason = reason ?? "All passengers marked no-show.";
+      const driver = this.authRepo.drivers.get(driverProfileId);
+      if (driver) driver.availabilityStatus = "ONLINE";
+    }
+    offer.updatedAt = now;
+    return mapAssignmentDto(this.hydrate(offer));
+  }
+
+  public async getPassengerUserIdForMember(bookingMemberId: string): Promise<string | null> {
+    for (const b of this.bookingsRepo.bookings.values()) {
+      const m = b.members.find((x) => x.id === bookingMemberId);
+      if (m) {
+        const p = this.authRepo.passengers.get(m.passengerProfileId);
+        return p?.userId ?? null;
+      }
+    }
+    return null;
   }
 }

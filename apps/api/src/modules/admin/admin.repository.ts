@@ -271,7 +271,11 @@ export interface AdminOperationsRepository {
   resolveDispute(
     disputeId: string,
     adminUserId: string,
-    input: { status: "UNDER_REVIEW" | "RESOLVED_REFUNDED" | "REJECTED"; resolutionNotes: string },
+    input: {
+      status: "UNDER_REVIEW" | "RESOLVED_REFUNDED" | "REJECTED";
+      resolutionNotes: string;
+      memberPaymentResolution?: "PAID_CASH" | "AWAITING_PAYMENT" | "WAIVED";
+    },
   ): Promise<AdminPaymentDisputeDto>;
 
   listIncidents(query: {
@@ -1132,24 +1136,39 @@ export class PrismaAdminOperationsRepository implements AdminOperationsRepositor
       where: query.status ? { status: query.status } : undefined,
       orderBy: { createdAt: "desc" },
     });
-    const paymentIds = [...new Set(rows.map((r) => r.paymentId))];
+    const paymentIds = [
+      ...new Set(rows.map((r) => r.paymentId).filter((id): id is string => Boolean(id))),
+    ];
     const payments =
       paymentIds.length > 0
         ? await this.prisma.passengerPayment.findMany({ where: { id: { in: paymentIds } } })
         : [];
     const paymentMap = new Map(payments.map((p) => [p.id, p]));
+    const memberIds = [
+      ...new Set(rows.map((r) => r.bookingMemberId).filter((id): id is string => Boolean(id))),
+    ];
+    const members =
+      memberIds.length > 0
+        ? await this.prisma.rideBookingMember.findMany({ where: { id: { in: memberIds } } })
+        : [];
+    const memberMap = new Map(members.map((m) => [m.id, m]));
 
     const mapped: AdminPaymentDisputeDto[] = [];
     for (const d of rows) {
-      const p = paymentMap.get(d.paymentId);
+      const p = d.paymentId ? paymentMap.get(d.paymentId) : undefined;
+      const m = d.bookingMemberId ? memberMap.get(d.bookingMemberId) : undefined;
       const item: AdminPaymentDisputeDto = {
         id: d.id,
         paymentId: d.paymentId,
+        bookingMemberId: d.bookingMemberId,
+        paymentChannel: (d.paymentChannel as "UPI" | "CASH") ?? "UPI",
+        openedByRole: d.openedByRole,
         rideBookingId: d.rideBookingId,
-        razorpayOrderId: p?.razorpayOrderId ?? "UNKNOWN",
-        amountPaise: p?.amountPaise ?? 0,
+        razorpayOrderId:
+          p?.razorpayOrderId ?? (d.paymentChannel === "CASH" ? "CASH_DIRECT_TO_DRIVER" : "UNKNOWN"),
+        amountPaise: p?.amountPaise ?? m?.totalFarePaise ?? 0,
         refundedAmountPaise: p?.refundedAmountPaise ?? 0,
-        paymentStatus: p?.status ?? "UNKNOWN",
+        paymentStatus: p?.status ?? m?.paymentStatus ?? "UNKNOWN",
         status: d.status as PaymentDisputeStatus,
         reason: d.reason,
         resolutionNotes: d.resolutionNotes,
@@ -1162,7 +1181,8 @@ export class PrismaAdminOperationsRepository implements AdminOperationsRepositor
       if (
         !matchesSearch(query.search, [
           item.id,
-          item.paymentId,
+          item.paymentId ?? "",
+          item.bookingMemberId ?? "",
           item.rideBookingId,
           item.razorpayOrderId,
           item.reason,
@@ -1219,7 +1239,11 @@ export class PrismaAdminOperationsRepository implements AdminOperationsRepositor
   public async resolveDispute(
     disputeId: string,
     adminUserId: string,
-    input: { status: "UNDER_REVIEW" | "RESOLVED_REFUNDED" | "REJECTED"; resolutionNotes: string },
+    input: {
+      status: "UNDER_REVIEW" | "RESOLVED_REFUNDED" | "REJECTED";
+      resolutionNotes: string;
+      memberPaymentResolution?: "PAID_CASH" | "AWAITING_PAYMENT" | "WAIVED";
+    },
   ): Promise<AdminPaymentDisputeDto> {
     const existing = await this.prisma.paymentDispute.findUnique({ where: { id: disputeId } });
     if (!existing) {
@@ -1235,17 +1259,37 @@ export class PrismaAdminOperationsRepository implements AdminOperationsRepositor
         resolvedAt: isTerminal ? new Date() : null,
       },
     });
-    const payment = await this.prisma.passengerPayment.findUnique({
-      where: { id: row.paymentId },
-    });
+    if (isTerminal && existing.bookingMemberId && input.memberPaymentResolution) {
+      await this.prisma.rideBookingMember.update({
+        where: { id: existing.bookingMemberId },
+        data: {
+          paymentStatus: input.memberPaymentResolution,
+          ...(input.memberPaymentResolution === "PAID_CASH" ? { paidAt: new Date() } : {}),
+        },
+      });
+    }
+    const payment = row.paymentId
+      ? await this.prisma.passengerPayment.findUnique({
+          where: { id: row.paymentId },
+        })
+      : null;
+    const member = row.bookingMemberId
+      ? await this.prisma.rideBookingMember.findUnique({
+          where: { id: row.bookingMemberId },
+        })
+      : null;
     return {
       id: row.id,
       paymentId: row.paymentId,
+      bookingMemberId: row.bookingMemberId,
+      paymentChannel: (row.paymentChannel as "UPI" | "CASH") ?? "UPI",
+      openedByRole: row.openedByRole,
       rideBookingId: row.rideBookingId,
-      razorpayOrderId: payment?.razorpayOrderId ?? "UNKNOWN",
-      amountPaise: payment?.amountPaise ?? 0,
+      razorpayOrderId:
+        payment?.razorpayOrderId ?? (row.paymentChannel === "CASH" ? "CASH_DIRECT_TO_DRIVER" : "UNKNOWN"),
+      amountPaise: payment?.amountPaise ?? member?.totalFarePaise ?? 0,
       refundedAmountPaise: payment?.refundedAmountPaise ?? 0,
-      paymentStatus: payment?.status ?? "UNKNOWN",
+      paymentStatus: payment?.status ?? member?.paymentStatus ?? "UNKNOWN",
       status: row.status as PaymentDisputeStatus,
       reason: row.reason,
       resolutionNotes: row.resolutionNotes,
@@ -2207,7 +2251,7 @@ export class InMemoryAdminOperationsRepository implements AdminOperationsReposit
   }): Promise<PaginatedResultDto<AdminPaymentDisputeDto>> {
     const filtered = [...this.disputes.values()]
       .map((d) => {
-        const p = this.paymentsRepo.payments.get(d.paymentId);
+        const p = d.paymentId ? this.paymentsRepo.payments.get(d.paymentId) : undefined;
         return p
           ? {
               ...d,
@@ -2220,7 +2264,7 @@ export class InMemoryAdminOperationsRepository implements AdminOperationsReposit
         if (query.status && d.status !== query.status) return false;
         return matchesSearch(query.search, [
           d.id,
-          d.paymentId,
+          d.paymentId ?? "",
           d.rideBookingId,
           d.razorpayOrderId,
           d.reason,
@@ -2263,13 +2307,17 @@ export class InMemoryAdminOperationsRepository implements AdminOperationsReposit
   public async resolveDispute(
     disputeId: string,
     adminUserId: string,
-    input: { status: "UNDER_REVIEW" | "RESOLVED_REFUNDED" | "REJECTED"; resolutionNotes: string },
+    input: {
+      status: "UNDER_REVIEW" | "RESOLVED_REFUNDED" | "REJECTED";
+      resolutionNotes: string;
+      memberPaymentResolution?: "PAID_CASH" | "AWAITING_PAYMENT" | "WAIVED";
+    },
   ): Promise<AdminPaymentDisputeDto> {
     const existing = this.disputes.get(disputeId);
     if (!existing) throw new AppError("Payment dispute not found.", 404, "NOT_FOUND");
     const now = new Date().toISOString();
     const isTerminal = input.status === "RESOLVED_REFUNDED" || input.status === "REJECTED";
-    const p = this.paymentsRepo.payments.get(existing.paymentId);
+    const p = existing.paymentId ? this.paymentsRepo.payments.get(existing.paymentId) : undefined;
     const updated: AdminPaymentDisputeDto = {
       ...existing,
       refundedAmountPaise: p?.refundedAmountPaise ?? existing.refundedAmountPaise,

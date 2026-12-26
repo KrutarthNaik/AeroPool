@@ -4,6 +4,7 @@ import {
   RespondBookingRequestSchema,
   TransitionRideStateSchema,
   UpdateBookingDepartureModeSchema,
+  UpdatePaymentPreferenceSchema,
 } from "@aeropool/shared";
 import { Router } from "express";
 import { AppError } from "../../shared/errors/app-error.js";
@@ -38,6 +39,11 @@ export function createPassengerBookingsRouter(
   },
   options?: {
     allowDriverManagedTransitions?: boolean;
+    onSwitchPaymentPreference?: (
+      passengerProfileId: string,
+      bookingId: string,
+      preferredPaymentMethod: "UPI" | "CASH",
+    ) => Promise<void>;
   },
 ): Router {
   const router = Router();
@@ -84,6 +90,7 @@ export function createPassengerBookingsRouter(
         passengerProfileId: profileId,
         candidateTripIds: body.candidateTripIds,
         departureMode: body.departureMode,
+        preferredPaymentMethod: body.preferredPaymentMethod,
         tollPaiseOverride: body.tollPaiseOverride,
       });
       if (notificationHooks?.notificationsService && notificationHooks.safetyService) {
@@ -119,6 +126,31 @@ export function createPassengerBookingsRouter(
         passengerProfileId: profileId,
         action: body.action,
         expectedQuoteVersion: body.expectedQuoteVersion,
+        preferredPaymentMethod: body.preferredPaymentMethod,
+      });
+      res.status(200).json({ success: true, booking });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.patch("/:bookingId/payment-preference", async (req, res, next) => {
+    try {
+      const bookingId = req.params.bookingId;
+      if (!bookingId) throw new AppError("Booking ID is required.", 400, "VALIDATION_ERROR");
+      const body = parseBody(UpdatePaymentPreferenceSchema, req.body);
+      const profileId = await requireProfileId(req.aeroAuth!.user.id);
+      if (options?.onSwitchPaymentPreference) {
+        await options.onSwitchPaymentPreference(
+          profileId,
+          bookingId,
+          body.preferredPaymentMethod,
+        );
+      }
+      const booking = await bookingsService.updatePaymentPreference({
+        bookingId,
+        passengerProfileId: profileId,
+        preferredPaymentMethod: body.preferredPaymentMethod,
       });
       res.status(200).json({ success: true, booking });
     } catch (error) {

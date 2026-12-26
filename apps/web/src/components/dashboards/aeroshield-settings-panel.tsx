@@ -19,6 +19,7 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Input } from "@/components/ui/input";
 import { apiFetch } from "@/lib/api-client";
 
@@ -41,6 +42,7 @@ export function AeroShieldSettingsPanel() {
   const [cPhone, setCPhone] = useState("");
   const [cEmail, setCEmail] = useState("");
   const [cConsent, setCConsent] = useState(false);
+  const [pendingDeleteContactId, setPendingDeleteContactId] = useState<string | null>(null);
 
   const loadAll = useCallback(async () => {
     setLoading(true);
@@ -201,11 +203,13 @@ export function AeroShieldSettingsPanel() {
 
   return (
     <Card id="aeroshield" className="scroll-mt-32 border-slate-200/90 shadow-aero md:col-span-2">
-      <CardHeader className="border-b border-slate-100 bg-[#0B1426] text-white">
+      <CardHeader className="border-b border-slate-100 bg-[#F0FDFA]/70">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <CardTitle className="flex items-center gap-2 text-white">
-            <ShieldCheck className="h-5 w-5 text-[#00BFA6]" aria-hidden="true" />
-            AeroShield Safety Settings
+          <CardTitle className="flex items-center gap-2 text-[#0F172A]">
+            <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#0D9488] text-white">
+              <ShieldCheck className="h-4 w-4" aria-hidden="true" />
+            </span>
+            AeroShield Trust & Safety
           </CardTitle>
           {profile && (
             <div className="flex flex-wrap gap-2">
@@ -220,14 +224,13 @@ export function AeroShieldSettingsPanel() {
                       ? "sky"
                       : "outline"
                 }
-                className="text-white"
               >
                 Women-Only Eligibility: {profile.genderEligibilityStatus.replace(/_/g, " ")}
               </Badge>
             </div>
           )}
         </div>
-        <CardDescription className="text-slate-300">
+        <CardDescription className="text-[#475569]">
           Verified co-passenger protections, consent-based women&apos;s safety eligibility,
           encrypted Guardian Mode contacts, and private Never Match Again preferences.
         </CardDescription>
@@ -369,9 +372,9 @@ export function AeroShieldSettingsPanel() {
                       <Button
                         size="sm"
                         variant="outline"
-                        className="h-7 px-2 text-rose-700"
+                        className="h-7 px-2 text-red-700 hover:bg-red-50"
                         disabled={busy === `del-c-${c.id}`}
-                        onClick={() => void handleDeleteContact(c.id)}
+                        onClick={() => setPendingDeleteContactId(c.id)}
                       >
                         <Trash2 className="mr-1 h-3 w-3" aria-hidden="true" />
                         Remove
@@ -478,6 +481,20 @@ export function AeroShieldSettingsPanel() {
           </div>
         )}
       </CardContent>
+      <ConfirmDialog
+        open={Boolean(pendingDeleteContactId)}
+        title="Remove trusted contact?"
+        description="This contact will immediately lose Guardian Mode live trip alerts and access."
+        confirmLabel="Remove contact"
+        destructive
+        busy={Boolean(pendingDeleteContactId && busy === `del-c-${pendingDeleteContactId}`)}
+        onCancel={() => setPendingDeleteContactId(null)}
+        onConfirm={() => {
+          const id = pendingDeleteContactId;
+          setPendingDeleteContactId(null);
+          if (id) void handleDeleteContact(id);
+        }}
+      />
     </Card>
   );
 }

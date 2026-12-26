@@ -412,36 +412,53 @@ export function AdminOperationsConsole({
         />
       </div>
 
-      <div className="flex items-center gap-1.5 overflow-x-auto rounded-2xl border border-slate-200 bg-white p-1.5 shadow-aero">
-        <div className="flex flex-nowrap items-center gap-1.5">
-          {TABS.map(({ id, label, icon: Icon }) => (
-            <Button
-              key={id}
-              size="sm"
-              className="shrink-0 whitespace-nowrap"
-              variant={tab === id ? "teal" : "ghost"}
-              onClick={() => {
-                setError(null);
-                setNotice(null);
-                setTab(id);
-              }}
+      {/* Stripe-style responsive ops layout: sticky 220px left rail on desktop, horizontal scroll on mobile */}
+      <div className="grid gap-5 lg:grid-cols-[220px_minmax(0,1fr)] lg:items-start">
+        <aside className="rounded-xl border border-slate-200/90 bg-white p-2 shadow-aero lg:sticky lg:top-16">
+          <div
+            role="tablist"
+            aria-label="Administrator operations navigation"
+            className="flex flex-nowrap items-center gap-1 overflow-x-auto lg:flex-col lg:items-stretch lg:overflow-visible"
+          >
+            {TABS.map(({ id, label, icon: Icon }) => {
+              const selected = tab === id;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  role="tab"
+                  aria-selected={selected}
+                  onClick={() => {
+                    setError(null);
+                    setNotice(null);
+                    setTab(id);
+                  }}
+                  className={`inline-flex shrink-0 items-center gap-2 whitespace-nowrap rounded-lg px-3 py-2 text-left text-xs font-semibold transition-colors ${
+                    selected
+                      ? "bg-[#0B1426] text-white"
+                      : "text-[#475569] hover:bg-slate-100 hover:text-[#0F172A]"
+                  }`}
+                >
+                  <Icon
+                    className={`h-3.5 w-3.5 shrink-0 ${selected ? "text-teal-300" : "text-slate-400"}`}
+                    aria-hidden="true"
+                  />
+                  <span>{label}</span>
+                </button>
+              );
+            })}
+            <button
+              type="button"
+              onClick={() => void refreshActiveTab()}
+              className="ml-auto inline-flex shrink-0 items-center gap-2 whitespace-nowrap rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-[#0F172A] hover:bg-slate-100 lg:ml-0 lg:mt-2 lg:justify-center"
             >
-              <Icon className="mr-1.5 h-3.5 w-3.5" aria-hidden="true" />
-              {label}
-            </Button>
-          ))}
-        </div>
-        <Button
-          size="sm"
-          variant="outline"
-          className="ml-auto shrink-0 whitespace-nowrap"
-          onClick={() => void refreshActiveTab()}
-        >
-          <RefreshCw className="mr-1 h-3.5 w-3.5" aria-hidden="true" />
-          Refresh
-        </Button>
-      </div>
+              <RefreshCw className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span>Refresh</span>
+            </button>
+          </div>
+        </aside>
 
+        <div className="min-w-0 space-y-4">
       {error && <StateBanner kind="error" message={error} />}
       {notice && <StateBanner kind="success" message={notice} />}
 
@@ -1983,6 +2000,8 @@ export function AdminOperationsConsole({
           </CardContent>
         </Card>
       )}
+        </div>
+      </div>
     </div>
   );
 }

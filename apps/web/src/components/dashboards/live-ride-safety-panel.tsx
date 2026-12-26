@@ -287,10 +287,10 @@ export function LiveRideSafetyPanel({
   }
 
   return (
-    <div className="space-y-3 rounded-2xl border border-slate-200 bg-slate-50/90 p-3.5 text-xs">
+    <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/80 p-3.5 text-xs">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-2 font-semibold text-[#0B1426]">
-          <span className="flex h-6 w-6 items-center justify-center rounded-md bg-[#0B1426] text-[#38BDF8]">
+        <div className="flex flex-wrap items-center gap-2 font-semibold text-[#0F172A]">
+          <span className="flex h-6 w-6 items-center justify-center rounded-md bg-[#0B1426] text-teal-300">
             <Radio className="h-3.5 w-3.5" aria-hidden="true" />
           </span>
           <span className="font-display">Live Ride Tracking & Safety</span>
@@ -306,10 +306,19 @@ export function LiveRideSafetyPanel({
             </Badge>
           )}
         </div>
-        <Button size="sm" variant="destructive" onClick={() => setSosOpen((v) => !v)}>
-          <AlertTriangle className="mr-1 h-3.5 w-3.5" aria-hidden="true" />
-          Emergency SOS
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <a
+            href="tel:112"
+            className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-red-200 bg-white px-3 py-1.5 text-xs font-semibold text-[#B91C1C] transition-colors hover:bg-red-50"
+          >
+            <PhoneCall className="h-3.5 w-3.5" aria-hidden="true" />
+            Call 112 (Manual)
+          </a>
+          <Button size="sm" variant="destructive" onClick={() => setSosOpen((v) => !v)}>
+            <AlertTriangle className="mr-1 h-3.5 w-3.5" aria-hidden="true" />
+            Emergency SOS
+          </Button>
+        </div>
       </div>
 
       {error && <StateBanner kind="error" message={error} />}

@@ -12,17 +12,18 @@ const config: Config = {
     extend: {
       fontFamily: {
         sans: ["var(--font-inter)", "system-ui", "sans-serif"],
-        display: ["var(--font-manrope)", "var(--font-inter)", "system-ui", "sans-serif"],
+        display: ["var(--font-display)", "var(--font-inter)", "system-ui", "sans-serif"],
       },
       colors: {
         background: "hsl(var(--background))",
         foreground: "hsl(var(--foreground))",
         navy: "#0B1426",
-        "aero-teal": "#00BFA6",
-        "aero-sky": "#38BDF8",
+        "aero-teal": "#0D9488",
+        "aero-teal-dark": "#0F766E",
+        "aero-sky": "#0284C7",
         cloud: "#F8FAFC",
         "slate-muted": "#64748B",
-        "emerald-brand": "#16A34A",
+        "emerald-brand": "#15803D",
         card: {
           DEFAULT: "hsl(var(--card))",
           foreground: "hsl(var(--card-foreground))",
@@ -34,6 +35,12 @@ const config: Config = {
         teal: {
           DEFAULT: "hsl(var(--teal))",
           foreground: "hsl(var(--teal-foreground))",
+          50: "#F0FDFA",
+          100: "#CCFBF1",
+          200: "#99F6E4",
+          600: "#0D9488",
+          700: "#0F766E",
+          800: "#115E59",
         },
         secondary: {
           DEFAULT: "hsl(var(--secondary))",
@@ -57,8 +64,8 @@ const config: Config = {
         sm: "calc(var(--radius) - 4px)",
       },
       boxShadow: {
-        aero: "0 1px 2px rgba(11, 25, 44, 0.05), 0 6px 18px -8px rgba(11, 25, 44, 0.09)",
-        "aero-md": "0 4px 12px rgba(11, 25, 44, 0.08), 0 14px 32px -12px rgba(11, 25, 44, 0.14)",
+        aero: "0 1px 2px rgba(15, 23, 42, 0.04), 0 4px 12px -4px rgba(15, 23, 42, 0.06)",
+        "aero-md": "0 4px 12px -2px rgba(15, 23, 42, 0.08), 0 12px 28px -8px rgba(15, 23, 42, 0.1)",
       },
     },
   },

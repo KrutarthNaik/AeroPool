@@ -40,7 +40,7 @@ export const BOOKING_TABS: ReadonlyArray<{ key: BookingTabKey; label: string; em
   },
   {
     key: "expired_declined",
-    label: "Expired / Declined Bookings",
+    label: "Expired Bookings",
     emptyMessage: "No expired or declined quotes.",
   },
 ];

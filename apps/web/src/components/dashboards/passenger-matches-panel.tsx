@@ -238,15 +238,14 @@ export function PassengerMatchesPanel({
         )}
 
         {selectedTripId && (
-          <div className="space-y-3 rounded-2xl border border-slate-200 bg-slate-50/70 p-4">
+          <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/70 p-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h3 className="font-display text-sm font-bold text-[#0B1426]">
-                Compatible Shared Pools
+              <h3 className="font-display text-sm font-bold text-[#0F172A]">
+                Compatible Shared Rides
               </h3>
               {candidatesResult && (
-                <Badge variant="sky">
-                  Evaluated: {candidatesResult.candidatesEvaluated} • Maps:{" "}
-                  {candidatesResult.providerMode.toUpperCase()}
+                <Badge variant="outline">
+                  {candidatesResult.matches.length} option(s) found
                 </Badge>
               )}
             </div>
@@ -385,16 +384,21 @@ export function PassengerMatchesPanel({
                     />
                   </div>
 
-                  <div className="space-y-1 text-[11px] text-slate-500">
-                    <p>
-                      Score weights — Route (45%): <strong className="tabular-nums text-[#0B1426]">{match.score.routeCompatibility}</strong> •
-                      Timing (25%): <strong className="tabular-nums text-[#0B1426]">{match.score.pickupTiming}</strong> •
-                      Detour (15%): <strong className="tabular-nums text-[#0B1426]">{match.score.additionalTravelTime}</strong> •
-                      Luggage (10%): <strong className="tabular-nums text-[#0B1426]">{match.score.luggageCompatibility}</strong> •
-                      Same-Flight (5%): <strong className="tabular-nums text-[#0B1426]">{match.score.sameFlightPreference}</strong>
-                    </p>
-                    <p>{match.estimationNote}</p>
-                  </div>
+                  <details className="rounded-lg border border-slate-200 bg-slate-50/70">
+                    <summary className="cursor-pointer px-3 py-2 text-[11px] font-semibold text-[#475569] hover:text-[#0F172A]">
+                      View fare & matching details (Score {match.score.totalScore}/100)
+                    </summary>
+                    <div className="space-y-1 border-t border-slate-200 px-3 py-2.5 text-[11px] text-[#64748B]">
+                      <p>
+                        Weights — Route (45%): <strong className="tabular-nums text-[#0F172A]">{match.score.routeCompatibility}</strong> •
+                        Timing (25%): <strong className="tabular-nums text-[#0F172A]">{match.score.pickupTiming}</strong> •
+                        Detour (15%): <strong className="tabular-nums text-[#0F172A]">{match.score.additionalTravelTime}</strong> •
+                        Luggage (10%): <strong className="tabular-nums text-[#0F172A]">{match.score.luggageCompatibility}</strong> •
+                        Same-Flight (5%): <strong className="tabular-nums text-[#0F172A]">{match.score.sameFlightPreference}</strong>
+                      </p>
+                      <p>{match.estimationNote}</p>
+                    </div>
+                  </details>
 
                   <div className="flex flex-wrap gap-2 pt-1">
                     <Button

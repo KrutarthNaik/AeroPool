@@ -1,8 +1,10 @@
 "use client";
 
 import {
+  formatPaiseToInr,
   LUGGAGE_SIZES,
   MUMBAI_AIRPORT,
+  OPERATOR_RATE_CARDS_PAISE,
   requiresWomenOnlyPool,
   SAFETY_POOLING_PREFERENCE_LABELS,
   SAFETY_POOLING_PREFERENCES,
@@ -20,8 +22,21 @@ import {
   type VerificationStatus,
 } from "@aeropool/shared";
 import { useSupabaseAuth } from "@/components/auth/supabase-auth-provider";
-import { Clock, MapPin, PlaneLanding, RefreshCw, Route, Trash2, Users } from "lucide-react";
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import {
+  AlertTriangle,
+  CalendarCheck,
+  Clock,
+  MapPin,
+  PlaneLanding,
+  Radio,
+  RefreshCw,
+  Route,
+  ShieldCheck,
+  Trash2,
+  UserCheck,
+  Users,
+} from "lucide-react";
+import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { PassengerBookingsPanel } from "@/components/dashboards/passenger-bookings-panel";
 import { AeroShieldTripCompanions } from "@/components/dashboards/aeroshield-trip-companions";
 import { PassengerMatchesPanel } from "@/components/dashboards/passenger-matches-panel";
@@ -36,8 +51,25 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Input } from "@/components/ui/input";
 import { apiFetch, isAbortError } from "@/lib/api-client";
+
+type PassengerTab = "plan" | "matches" | "bookings" | "safety" | "profile";
+
+const DRAFT_STORAGE_KEY = "aeropool_trip_draft_v3";
+
+function estimateSoloFarePaise(distanceMeters: number, durationSeconds: number): number {
+  const rate = OPERATOR_RATE_CARDS_PAISE.SEDAN;
+  const km = Math.max(0, distanceMeters / 1000);
+  const mins = Math.max(0, durationSeconds / 60);
+  return Math.round(
+    rate.baseFarePaise +
+      rate.airportPickupChargePaise +
+      km * rate.perKmPaise +
+      mins * rate.perMinPaise,
+  );
+}
 
 function formatLocal(iso: string | null): string {
   if (!iso) return "N/A";
@@ -66,6 +98,8 @@ export function PassengerTripsManager({
   initialMatchGroups,
   initialBookings,
   initialSearch,
+  safetySlot,
+  profileSlot,
 }: {
   initialTrips: PassengerTripDto[];
   defaultTerminal: "T1" | "T2";
@@ -78,6 +112,8 @@ export function PassengerTripsManager({
     flight?: string;
     seats?: string;
   };
+  safetySlot?: ReactNode;
+  profileSlot?: ReactNode;
 }) {
   const { getToken } = useSupabaseAuth();
   const [trips, setTrips] = useState<PassengerTripDto[]>(initialTrips);
@@ -85,6 +121,24 @@ export function PassengerTripsManager({
   const [bookings, setBookings] = useState<RideBookingDto[]>(initialBookings);
   const [matchingTripId, setMatchingTripId] = useState<string | null>(null);
   const [editingTripId, setEditingTripId] = useState<string | null>(null);
+  const [pendingCancelTripId, setPendingCancelTripId] = useState<string | null>(null);
+  const [activeTab, setActiveTab] = useState<PassengerTab>(() => {
+    if (initialSearch?.destination || initialSearch?.flight) return "plan";
+    const hasLiveOrDue = initialBookings.some((b) => {
+      if (b.status === "DRIVER_ASSIGNED" || b.status === "PICKUP" || b.status === "IN_PROGRESS") {
+        return true;
+      }
+      const ps = b.currentUserSummary.paymentStatus;
+      return Boolean(
+        b.currentUserSummary.droppedOffAt &&
+          (ps === "AWAITING_PAYMENT" ||
+            ps === "UPI_PENDING" ||
+            ps === "AWAITING_CASH_CONFIRMATION" ||
+            ps === "FAILED"),
+      );
+    });
+    return hasLiveOrDue ? "bookings" : "plan";
+  });
 
   // Airport & Flight
   const [terminalCode, setTerminalCode] = useState<"T1" | "T2">(
@@ -158,6 +212,89 @@ export function PassengerTripsManager({
       flightAbortRef.current?.abort();
     };
   }, []);
+
+  // Restore non-sensitive trip form draft if no landing search override was passed.
+  useEffect(() => {
+    if (initialSearch?.destination || initialSearch?.flight || initialSearch?.terminal) return;
+    try {
+      const raw = window.sessionStorage.getItem(DRAFT_STORAGE_KEY);
+      if (!raw) return;
+      const draft = JSON.parse(raw) as {
+        terminalCode?: "T1" | "T2";
+        flightNumber?: string;
+        destQuery?: string;
+        seatCount?: string;
+        luggageCount?: string;
+        luggageSize?: LuggageSize;
+      };
+      if (draft.terminalCode === "T1" || draft.terminalCode === "T2") {
+        setTerminalCode(draft.terminalCode);
+      }
+      if (draft.flightNumber) setFlightNumber(draft.flightNumber);
+      if (draft.destQuery) setDestQuery(draft.destQuery);
+      if (draft.seatCount && /^[1-4]$/.test(draft.seatCount)) setSeatCount(draft.seatCount);
+      if (draft.luggageCount && /^[0-6]$/.test(draft.luggageCount)) {
+        setLuggageCount(draft.luggageCount);
+      }
+      if (draft.luggageSize && LUGGAGE_SIZES.includes(draft.luggageSize)) {
+        setLuggageSize(draft.luggageSize);
+      }
+    } catch {
+      // Ignore draft restore errors.
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    if (editingTripId) return;
+    try {
+      window.sessionStorage.setItem(
+        DRAFT_STORAGE_KEY,
+        JSON.stringify({
+          terminalCode,
+          flightNumber,
+          destQuery,
+          seatCount,
+          luggageCount,
+          luggageSize,
+        }),
+      );
+    } catch {
+      // Ignore storage quota errors.
+    }
+  }, [editingTripId, terminalCode, flightNumber, destQuery, seatCount, luggageCount, luggageSize]);
+
+  const liveBookingsCount = useMemo(
+    () =>
+      bookings.filter(
+        (b) =>
+          b.status === "DRIVER_ASSIGNED" ||
+          b.status === "PICKUP" ||
+          b.status === "IN_PROGRESS",
+      ).length,
+    [bookings],
+  );
+  const unpaidPostRideCount = useMemo(
+    () =>
+      bookings.filter((b) => {
+        const ps = b.currentUserSummary.paymentStatus;
+        return Boolean(
+          b.currentUserSummary.droppedOffAt &&
+            (ps === "AWAITING_PAYMENT" ||
+              ps === "UPI_PENDING" ||
+              ps === "AWAITING_CASH_CONFIRMATION" ||
+              ps === "FAILED"),
+        );
+      }).length,
+    [bookings],
+  );
+  const soloEstimatePaise = useMemo(
+    () =>
+      routeEstimate
+        ? estimateSoloFarePaise(routeEstimate.distanceMeters, routeEstimate.durationSeconds)
+        : null,
+    [routeEstimate],
+  );
 
   useEffect(() => {
     const trimmed = destQuery.trim();
@@ -652,23 +789,170 @@ export function PassengerTripsManager({
     }
   }
 
+  const step1Done = flightNumber.trim().length >= 3;
+  const step2Done = Boolean(selectedDest);
+
+  const navTabs: Array<{
+    id: PassengerTab;
+    label: string;
+    icon: typeof PlaneLanding;
+    count?: number;
+    alert?: boolean;
+  }> = [
+    { id: "plan", label: "Plan Journey", icon: PlaneLanding, count: trips.length || undefined },
+    { id: "matches", label: "Ride Matches", icon: Users, count: matchGroups.length || undefined },
+    {
+      id: "bookings",
+      label: "My Bookings",
+      icon: CalendarCheck,
+      count: bookings.length || undefined,
+      alert: liveBookingsCount > 0 || unpaidPostRideCount > 0,
+    },
+    { id: "safety", label: "AeroShield Safety", icon: ShieldCheck },
+    {
+      id: "profile",
+      label: "Profile",
+      icon: UserCheck,
+      alert: verificationStatus !== "VERIFIED",
+    },
+  ];
+
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
+      {/* Context-aware actionable strip (only shown when something needs attention) */}
+      {(liveBookingsCount > 0 || unpaidPostRideCount > 0 || verificationStatus !== "VERIFIED") && (
+        <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-slate-200 bg-white px-4 py-3 text-xs shadow-aero">
+          <div className="flex flex-wrap items-center gap-2 text-[#0F172A]">
+            {liveBookingsCount > 0 ? (
+              <>
+                <Radio className="h-4 w-4 text-[#0D9488]" aria-hidden="true" />
+                <span>
+                  <strong>{liveBookingsCount} live ride</strong> in progress — boarding OTP, live
+                  map, and AeroShield controls ready.
+                </span>
+              </>
+            ) : unpaidPostRideCount > 0 ? (
+              <>
+                <AlertTriangle className="h-4 w-4 text-[#B45309]" aria-hidden="true" />
+                <span>
+                  <strong>{unpaidPostRideCount} completed ride</strong> waiting for post-ride UPI
+                  or cash settlement.
+                </span>
+              </>
+            ) : (
+              <>
+                <ShieldCheck className="h-4 w-4 text-[#B45309]" aria-hidden="true" />
+                <span>
+                  Identity status is <strong>{verificationStatus}</strong>. Complete verification to
+                  unlock shared ride matching.
+                </span>
+              </>
+            )}
+          </div>
+          <Button
+            size="sm"
+            variant={liveBookingsCount > 0 || unpaidPostRideCount > 0 ? "teal" : "outline"}
+            onClick={() =>
+              setActiveTab(
+                liveBookingsCount > 0 || unpaidPostRideCount > 0 ? "bookings" : "profile",
+              )
+            }
+          >
+            {liveBookingsCount > 0
+              ? "Open Live Ride"
+              : unpaidPostRideCount > 0
+                ? "Complete Payment"
+                : "Go to Profile"}
+          </Button>
+        </div>
+      )}
+
+      {/* Clean 5-tab passenger navigation */}
+      <nav
+        role="tablist"
+        aria-label="Passenger portal navigation"
+        className="sticky top-14 z-20 flex items-center gap-1 overflow-x-auto rounded-xl border border-slate-200 bg-white p-1.5 shadow-aero"
+      >
+        {navTabs.map(({ id, label, icon: Icon, count, alert }) => {
+          const selected = activeTab === id;
+          return (
+            <button
+              key={id}
+              type="button"
+              role="tab"
+              aria-selected={selected}
+              onClick={() => setActiveTab(id)}
+              className={`relative inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors ${
+                selected
+                  ? "bg-[#0B1426] text-white"
+                  : "text-[#475569] hover:bg-slate-100 hover:text-[#0F172A]"
+              }`}
+            >
+              <Icon className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>{label}</span>
+              {typeof count === "number" && (
+                <span
+                  className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold tabular-nums ${
+                    selected ? "bg-white/20 text-white" : "bg-slate-100 text-[#475569]"
+                  }`}
+                >
+                  {count}
+                </span>
+              )}
+              {alert && (
+                <span
+                  className={`h-2 w-2 rounded-full ${
+                    selected ? "bg-teal-300" : "bg-[#0D9488]"
+                  }`}
+                  aria-label="Needs attention"
+                />
+              )}
+            </button>
+          );
+        })}
+      </nav>
+
+      {activeTab === "plan" && (
+        <div className="space-y-5">
       <Card id="plan-arrival" className="scroll-mt-32 overflow-hidden border-slate-200/90 shadow-aero">
-        <CardHeader className="border-b border-slate-100 bg-slate-50/70">
+        <CardHeader className="border-b border-slate-100 bg-white">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <CardTitle className="flex items-center gap-2 text-[#0B1426]">
-              <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#0B1426] text-[#38BDF8]">
-                <PlaneLanding className="h-4 w-4" aria-hidden="true" />
-              </span>
-              {editingTripId ? "Edit Unmatched Trip Request" : "Register Airport Arrival Trip"}
+            <CardTitle className="flex items-center gap-2 text-[#0F172A]">
+              <PlaneLanding className="h-4.5 w-4.5 text-[#0D9488]" aria-hidden="true" />
+              {editingTripId ? "Edit Unmatched Trip Request" : "Plan Your Airport Journey"}
             </CardTitle>
-            <Badge variant="sky">Hub: BOM ({MUMBAI_AIRPORT.city})</Badge>
+            <Badge variant="outline">BOM · {MUMBAI_AIRPORT.city}</Badge>
           </div>
           <CardDescription>
-            Look up your flight arrival at Mumbai Airport, pick a destination, and set seat,
-            luggage, and waiting preferences.
+            Add your flight, pin your destination inside or outside Mumbai, and preview estimated
+            fares before matching.
           </CardDescription>
+          {/* 3-step visual progress bar */}
+          <ol className="mt-3 grid gap-2 pt-1 sm:grid-cols-3" aria-label="Journey steps">
+            {[
+              { n: 1, title: "Flight & Arrival", done: step1Done },
+              { n: 2, title: "Destination & Map", done: step2Done },
+              { n: 3, title: "Seats, Luggage & Safety", done: false },
+            ].map((s) => (
+              <li
+                key={s.n}
+                className={`flex items-center gap-2 rounded-lg border px-3 py-2 text-xs ${
+                  s.done
+                    ? "border-teal-200 bg-[#F0FDFA] text-[#0F766E]"
+                    : "border-slate-200 bg-slate-50/70 text-[#475569]"
+                }`}
+              >
+                <span
+                  className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[10px] font-bold ${
+                    s.done ? "bg-[#0D9488] text-white" : "bg-[#0B1426] text-white"
+                  }`}
+                >
+                  {s.n}
+                </span>
+                <span className="font-semibold">{s.title}</span>
+              </li>
+            ))}
+          </ol>
         </CardHeader>
         <CardContent className="pt-5">
           <form onSubmit={handleSubmit} className="space-y-6">
@@ -851,171 +1135,220 @@ export function PassengerTripsManager({
               )}
             </div>
 
-            {/* Step 2: Destination & Route Map */}
-            <div className="space-y-2.5 border-t border-slate-100 pt-5">
+            {/* Step 2: Destination & Route Map — spacious 2-column desktop split */}
+            <div className="space-y-3 border-t border-slate-100 pt-5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
-                  <span className="flex h-5 w-5 items-center justify-center rounded-full bg-[#0B1426] text-[10px] font-bold text-[#38BDF8]">
+                  <span className="flex h-5 w-5 items-center justify-center rounded-full bg-[#0B1426] text-[10px] font-bold text-white">
                     2
                   </span>
-                  <label className="font-display text-xs font-bold uppercase tracking-wider text-[#0B1426] flex items-center gap-1.5">
-                    <MapPin className="h-3.5 w-3.5 text-[#00897B]" aria-hidden="true" />
-                    Destination & Route Map
+                  <label className="font-display flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-[#0F172A]">
+                    <MapPin className="h-3.5 w-3.5 text-[#0D9488]" aria-hidden="true" />
+                    Destination & Interactive Map
                   </label>
                 </div>
-                {placesMode && <Badge variant="sky">MAPS: {placesMode.toUpperCase()}</Badge>}
-              </div>
-              <div className="relative space-y-2">
-                <label htmlFor="destination-search" className="text-xs font-semibold text-slate-700">Search any address or place in India</label>
-                <div className="flex flex-wrap gap-2 sm:flex-nowrap">
-                  <Input
-                    id="destination-search"
-                    value={destQuery}
-                    onChange={(e) => {
-                      geocodeAbortRef.current?.abort();
-                      autocompleteAbortRef.current?.abort();
-                      explicitSearchQueryRef.current = null;
-                      setSuggestions([]);
-                      routeAbortRef.current?.abort();
-                      setDestinationBusy(false);
-                      setRouteBusy(false);
-                      setManualPin(false);
-                      setDestinationMessage(null);
-                      setDestQuery(e.target.value);
-                      setSelectedDest(null);
-                      setRouteEstimate(null);
-                      setRouteError(null);
-                      lastRouteKeyRef.current = null;
-                    }}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter") {
-                        e.preventDefault();
-                        if (!destinationBusy && destQuery.trim().length >= 3) void handleSearch();
-                      }
-                    }}
-                    placeholder="Society, street, landmark, city or PIN code"
-                    autoComplete="off"
-                    maxLength={250}
-                    required
-                  />
-                  <Button type="button" disabled={destinationBusy || destQuery.trim().length < 3}
-                    onClick={() => void handleSearch()}>
-                    {destinationBusy ? "Searching..." : "Search"}
-                  </Button>
-                </div>
-                {destinationMessage && <p role="status" className="text-xs text-amber-800">{destinationMessage}</p>}
-                {placesMode === "mock" && <p className="text-xs text-amber-800">Demo mode: address search is limited to sample places and routes are illustrative. Use a pin, or enable live Geoapify for real addresses.</p>}
-                {suggestions.length > 0 && (
-                  <ul className="mt-1 max-h-52 overflow-auto rounded-xl border border-slate-200 bg-white shadow-aero-md">
-                    {suggestions.map((s) => (
-                      <li key={s.placeId} className="border-b border-slate-100 last:border-b-0">
-                        <button
-                          type="button"
-                          onClick={() => void handleSelectSuggestion(s)}
-                          className="w-full px-3.5 py-2.5 text-left text-xs transition-colors hover:bg-[#E6F9F6]"
-                        >
-                          <p className="font-semibold text-[#0B1426]">{s.primaryText}</p>
-                          <p className="mt-0.5 text-slate-500">{s.description}</p>
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
-                )}
+                {placesMode === "mock" && <Badge variant="warning">Demo Maps</Badge>}
               </div>
 
-              <details className="rounded-lg border border-slate-200 p-3">
-                <summary className="cursor-pointer text-xs font-semibold text-slate-700">Enter latitude and longitude manually</summary>
-                <div className="mt-2 flex flex-wrap gap-2 sm:flex-nowrap">
-                  <Input aria-label="Destination coordinates" placeholder="19.4559, 72.8114"
-                    value={coordinateInput} onChange={(e) => setCoordinateInput(e.target.value)} />
-                  <Button type="button" variant="outline" onClick={selectEnteredCoordinates}>Plot pin</Button>
-                </div>
-              </details>
-              {manualPin && selectedDest && (
-                <div className="space-y-1">
-                  <label htmlFor="pin-address" className="text-xs font-semibold text-slate-700">Drop-off address or landmark (optional correction)</label>
-                  <Input id="pin-address" value={selectedDest.address} maxLength={300}
-                    disabled={destinationBusy}
-                    onChange={(e) => {
-                      setSelectedDest({ ...selectedDest, address: e.target.value });
-                      setDestQuery(e.target.value);
-                    }} />
-                </div>
-              )}
-              {routeBusy && <p role="status" className="text-xs text-slate-600">Calculating driving route…</p>}
-              {selectedDest && routeError && (
-                <div
-                  role="alert"
-                  className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900"
-                >
-                  <span>
-                    <strong>Route unavailable:</strong> {routeError}
-                  </span>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    disabled={routeBusy}
-                    onClick={() =>
-                      void refreshRoute(
-                        terminalCode,
-                        selectedDest.latitude,
-                        selectedDest.longitude,
-                        { force: true },
-                      )
-                    }
-                  >
-                    <RefreshCw className="mr-1.5 h-3.5 w-3.5" aria-hidden="true" />
-                    {routeBusy ? "Retrying..." : "Retry Route"}
-                  </Button>
-                </div>
-              )}
-
-              {selectedDest && routeEstimate && (
-                <div className="space-y-1.5 rounded-xl border border-[#00BFA6]/25 bg-[#E6F9F6] p-3.5 text-xs">
-                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-                    <span className="flex items-center gap-1.5 font-semibold text-[#0B1426]">
-                      <Route className="h-3.5 w-3.5 text-[#00897B]" aria-hidden="true" />
-                      BOM {routeEstimate.originTerminal} → {selectedDest.address}
-                    </span>
-                    <span className="text-slate-600 tabular-nums">
-                      Distance:{" "}
-                      <strong className="text-[#0B1426]">
-                        {(routeEstimate.distanceMeters / 1000).toFixed(1)} km
-                      </strong>
-                    </span>
-                    <span className="text-slate-600 tabular-nums">
-                      Est. Drive:{" "}
-                      <strong className="text-[#0B1426]">
-                        {Math.round(routeEstimate.durationSeconds / 60)} min
-                      </strong>
-                      {routeBusy ? " (updating...)" : ""}
-                    </span>
-                    <span className="text-slate-500 tabular-nums">
-                      Coords: {selectedDest.latitude.toFixed(4)}, {selectedDest.longitude.toFixed(4)}
-                    </span>
+              <div className="grid gap-4 lg:grid-cols-[1fr_1.15fr] lg:items-start">
+                <div className="space-y-3">
+                  <div className="relative space-y-2">
+                    <label htmlFor="destination-search" className="text-xs font-semibold text-[#0F172A]">
+                      Search any address or landmark (Mumbai &amp; beyond)
+                    </label>
+                    <div className="flex flex-wrap gap-2 sm:flex-nowrap">
+                      <Input
+                        id="destination-search"
+                        value={destQuery}
+                        onChange={(e) => {
+                          geocodeAbortRef.current?.abort();
+                          autocompleteAbortRef.current?.abort();
+                          explicitSearchQueryRef.current = null;
+                          setSuggestions([]);
+                          routeAbortRef.current?.abort();
+                          setDestinationBusy(false);
+                          setRouteBusy(false);
+                          setManualPin(false);
+                          setDestinationMessage(null);
+                          setDestQuery(e.target.value);
+                          setSelectedDest(null);
+                          setRouteEstimate(null);
+                          setRouteError(null);
+                          lastRouteKeyRef.current = null;
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") {
+                            e.preventDefault();
+                            if (!destinationBusy && destQuery.trim().length >= 3) void handleSearch();
+                          }
+                        }}
+                        placeholder="Society, street, landmark, city or PIN code"
+                        autoComplete="off"
+                        maxLength={250}
+                        required
+                      />
+                      <Button
+                        type="button"
+                        disabled={destinationBusy || destQuery.trim().length < 3}
+                        onClick={() => void handleSearch()}
+                      >
+                        {destinationBusy ? "Searching..." : "Search"}
+                      </Button>
+                    </div>
+                    {destinationMessage && (
+                      <p role="status" className="text-xs text-[#92400E]">
+                        {destinationMessage}
+                      </p>
+                    )}
+                    {placesMode === "mock" && (
+                      <p className="text-xs text-[#92400E]">
+                        Demo mode: address search is limited to sample places and routes are
+                        illustrative. Use a pin, or enable live Geoapify for real addresses.
+                      </p>
+                    )}
+                    {suggestions.length > 0 && (
+                      <ul className="mt-1 max-h-52 overflow-auto rounded-xl border border-slate-200 bg-white shadow-aero-md">
+                        {suggestions.map((s) => (
+                          <li key={s.placeId} className="border-b border-slate-100 last:border-b-0">
+                            <button
+                              type="button"
+                              onClick={() => void handleSelectSuggestion(s)}
+                              className="w-full px-3.5 py-2.5 text-left text-xs transition-colors hover:bg-[#F0FDFA]"
+                            >
+                              <p className="font-semibold text-[#0F172A]">{s.primaryText}</p>
+                              <p className="mt-0.5 text-[#64748B]">{s.description}</p>
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
                   </div>
-                  <p className="text-[11px] text-slate-600">{routeEstimate.estimationNote}</p>
-                </div>
-              )}
 
-              <div className="overflow-hidden rounded-xl border border-slate-200">
-                <TripRouteMap
-                  terminalCode={terminalCode}
-                  destination={
-                    selectedDest
-                      ? {
-                          latitude: selectedDest.latitude,
-                          longitude: selectedDest.longitude,
-                          label: selectedDest.address,
+                  <details className="rounded-lg border border-slate-200 bg-slate-50/50 p-3">
+                    <summary className="cursor-pointer text-xs font-semibold text-[#475569]">
+                      Enter latitude and longitude manually
+                    </summary>
+                    <div className="mt-2 flex flex-wrap gap-2 sm:flex-nowrap">
+                      <Input
+                        aria-label="Destination coordinates"
+                        placeholder="19.4559, 72.8114"
+                        value={coordinateInput}
+                        onChange={(e) => setCoordinateInput(e.target.value)}
+                      />
+                      <Button type="button" variant="outline" onClick={selectEnteredCoordinates}>
+                        Plot pin
+                      </Button>
+                    </div>
+                  </details>
+
+                  {manualPin && selectedDest && (
+                    <div className="space-y-1">
+                      <label htmlFor="pin-address" className="text-xs font-semibold text-[#0F172A]">
+                        Drop-off address or landmark (optional correction)
+                      </label>
+                      <Input
+                        id="pin-address"
+                        value={selectedDest.address}
+                        maxLength={300}
+                        disabled={destinationBusy}
+                        onChange={(e) => {
+                          setSelectedDest({ ...selectedDest, address: e.target.value });
+                          setDestQuery(e.target.value);
+                        }}
+                      />
+                    </div>
+                  )}
+
+                  {routeBusy && (
+                    <p role="status" className="text-xs text-[#64748B]">
+                      Calculating driving route…
+                    </p>
+                  )}
+
+                  {selectedDest && routeError && (
+                    <div
+                      role="alert"
+                      className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900"
+                    >
+                      <span>
+                        <strong>Route unavailable:</strong> {routeError}
+                      </span>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        disabled={routeBusy}
+                        onClick={() =>
+                          void refreshRoute(
+                            terminalCode,
+                            selectedDest.latitude,
+                            selectedDest.longitude,
+                            { force: true },
+                          )
                         }
-                      : null
-                  }
-                  routeCoordinates={routeEstimate?.coordinates}
-                  attribution={routeEstimate?.attribution}
-                  mockRoute={routeEstimate?.providerMode === "mock"}
-                  onSelectCoordinates={(lat, lng) => void handleMapClick(lat, lng)}
-                />
+                      >
+                        <RefreshCw className="mr-1.5 h-3.5 w-3.5" aria-hidden="true" />
+                        {routeBusy ? "Retrying..." : "Retry Route"}
+                      </Button>
+                    </div>
+                  )}
+
+                  {selectedDest && routeEstimate && (
+                    <div className="space-y-2 rounded-xl border border-teal-200 bg-[#F0FDFA] p-3.5 text-xs">
+                      <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+                        <span className="flex items-center gap-1.5 font-semibold text-[#0F172A]">
+                          <Route className="h-3.5 w-3.5 text-[#0D9488]" aria-hidden="true" />
+                          BOM {routeEstimate.originTerminal} → {selectedDest.address}
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-2 gap-2 pt-1 tabular-nums sm:grid-cols-3">
+                        <div className="rounded-lg bg-white px-2.5 py-2">
+                          <p className="text-[10px] text-[#64748B]">Distance</p>
+                          <p className="font-bold text-[#0F172A]">
+                            {(routeEstimate.distanceMeters / 1000).toFixed(1)} km
+                          </p>
+                        </div>
+                        <div className="rounded-lg bg-white px-2.5 py-2">
+                          <p className="text-[10px] text-[#64748B]">Est. Drive</p>
+                          <p className="font-bold text-[#0F172A]">
+                            ~{Math.round(routeEstimate.durationSeconds / 60)} min
+                          </p>
+                        </div>
+                        {soloEstimatePaise !== null && (
+                          <div className="col-span-2 rounded-lg bg-white px-2.5 py-2 sm:col-span-1">
+                            <p className="text-[10px] text-[#64748B]">Est. Solo Sedan</p>
+                            <p className="font-bold text-[#0F766E]">
+                              {formatPaiseToInr(soloEstimatePaise)}
+                            </p>
+                          </div>
+                        )}
+                      </div>
+                      <p className="text-[11px] text-[#475569]">
+                        {routeEstimate.estimationNote} Final locked shared fare is computed on
+                        matching.
+                      </p>
+                    </div>
+                  )}
+                </div>
+
+                <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
+                  <TripRouteMap
+                    terminalCode={terminalCode}
+                    destination={
+                      selectedDest
+                        ? {
+                            latitude: selectedDest.latitude,
+                            longitude: selectedDest.longitude,
+                            label: selectedDest.address,
+                          }
+                        : null
+                    }
+                    routeCoordinates={routeEstimate?.coordinates}
+                    attribution={routeEstimate?.attribution}
+                    mockRoute={routeEstimate?.providerMode === "mock"}
+                    onSelectCoordinates={(lat, lng) => void handleMapClick(lat, lng)}
+                  />
+                </div>
               </div>
             </div>
 
@@ -1326,7 +1659,10 @@ export function PassengerTripsManager({
                       size="sm"
                       variant="teal"
                       disabled={rowBusyId === trip.id}
-                      onClick={() => setMatchingTripId(trip.id)}
+                      onClick={() => {
+                        setMatchingTripId(trip.id);
+                        setActiveTab("matches");
+                      }}
                     >
                       <Users className="mr-1 h-3 w-3" aria-hidden="true" />
                       Find Matches
@@ -1352,7 +1688,7 @@ export function PassengerTripsManager({
                       size="sm"
                       variant="destructive"
                       disabled={rowBusyId === trip.id}
-                      onClick={() => void handleCancel(trip.id)}
+                      onClick={() => setPendingCancelTripId(trip.id)}
                     >
                       <Trash2 className="mr-1 h-3 w-3" aria-hidden="true" />
                       Cancel
@@ -1365,7 +1701,10 @@ export function PassengerTripsManager({
           )}
         </CardContent>
       </Card>
+        </div>
+      )}
 
+      {activeTab === "matches" && (
       <div id="matches" className="scroll-mt-32">
         <PassengerMatchesPanel
         verificationStatus={verificationStatus}
@@ -1373,6 +1712,7 @@ export function PassengerTripsManager({
         initialMatchGroups={matchGroups}
         onBookingCreated={(booking) => {
           setBookings((prev) => [booking, ...prev]);
+          setActiveTab("bookings");
         }}
         onMatchesChanged={() => {
           void (async () => {
@@ -1400,7 +1740,9 @@ export function PassengerTripsManager({
         }}
       />
       </div>
+      )}
 
+      {activeTab === "bookings" && (
       <div id="bookings" className="scroll-mt-32">
         <PassengerBookingsPanel
         initialBookings={bookings}
@@ -1425,6 +1767,26 @@ export function PassengerTripsManager({
         }}
       />
       </div>
+      )}
+
+      {activeTab === "safety" && safetySlot}
+      {activeTab === "profile" && profileSlot}
+
+      <ConfirmDialog
+        open={Boolean(pendingCancelTripId)}
+        title="Cancel trip request?"
+        description="This unmatched arrival trip will be marked cancelled and removed from ride matching."
+        confirmLabel="Cancel Trip"
+        cancelLabel="Keep Trip"
+        destructive
+        busy={Boolean(pendingCancelTripId && rowBusyId === pendingCancelTripId)}
+        onCancel={() => setPendingCancelTripId(null)}
+        onConfirm={() => {
+          const id = pendingCancelTripId;
+          setPendingCancelTripId(null);
+          if (id) void handleCancel(id);
+        }}
+      />
     </div>
   );
 }

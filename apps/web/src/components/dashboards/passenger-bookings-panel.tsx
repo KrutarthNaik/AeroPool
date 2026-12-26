@@ -27,7 +27,7 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { LiveRideSafetyPanel } from "@/components/dashboards/live-ride-safety-panel";
-import { StateBanner, VehicleIllustration } from "@/components/ui/aero-primitives";
+import { StateBanner, StatusDotPill, VehicleIllustration } from "@/components/ui/aero-primitives";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -37,6 +37,7 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { apiFetch } from "@/lib/api-client";
 import {
   BOOKING_TABS,
@@ -670,35 +671,46 @@ export function PassengerBookingsPanel({
                 key={booking.id}
                 className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4 text-xs shadow-sm"
               >
-                {/* Header: Reference, Status, Fare & Savings */}
+                {/* Header: Reference, 4 Status Slots, Fare & Savings */}
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div className="flex items-start gap-3">
-                    <div className="hidden rounded-xl border border-slate-100 bg-slate-50 p-1.5 sm:block">
+                    <div className="hidden rounded-lg border border-slate-100 bg-slate-50 p-1.5 sm:block">
                       <VehicleIllustration category={booking.vehicleCategory} />
                     </div>
                     <div className="space-y-1.5">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="font-mono text-xs font-extrabold tracking-wide text-[#0B1426]">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="font-mono text-xs font-extrabold tracking-wide text-[#0F172A]">
                           {ref}
                         </span>
                         <Badge variant={statusInfo.variant}>{statusInfo.label}</Badge>
-                        <Badge variant={memberInfo.variant}>{memberInfo.label}</Badge>
+                        <StatusDotPill
+                          label={memberInfo.label}
+                          tone={
+                            memberInfo.variant === "emerald" || memberInfo.variant === "teal"
+                              ? "emerald"
+                              : memberInfo.variant === "warning"
+                                ? "warning"
+                                : memberInfo.variant === "danger"
+                                  ? "danger"
+                                  : "neutral"
+                          }
+                        />
                         {booking.safetyPreferences?.womenOnlyPassengers && (
-                          <Badge variant="sky">Women-Only Pool</Badge>
+                          <StatusDotPill label="Women-Only" tone="sky" />
                         )}
                         {booking.safetyPreferences?.womanDriverRequired && (
-                          <Badge variant="sky">Woman Driver</Badge>
+                          <StatusDotPill label="Woman Driver" tone="sky" />
                         )}
                         {booking.safetyPreferences?.noSoloLegRequired && (
-                          <Badge variant="outline">No Solo Leg</Badge>
+                          <StatusDotPill label="No Solo Leg" tone="neutral" />
                         )}
                         {statusInfo.capacityNote && (
                           <Badge variant="outline">{statusInfo.capacityNote}</Badge>
                         )}
                       </div>
-                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-slate-600">
-                        <span className="inline-flex items-center gap-1 font-medium text-[#0B1426]">
-                          <MapPin className="h-3.5 w-3.5 text-[#00897B]" aria-hidden="true" />
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[#475569]">
+                        <span className="inline-flex items-center gap-1 font-medium text-[#0F172A]">
+                          <MapPin className="h-3.5 w-3.5 text-[#0D9488]" aria-hidden="true" />
                           BOM {booking.pickupTerminal} → {booking.currentUserSummary.generalArea}
                         </span>
                         <span className="inline-flex items-center gap-1">
@@ -709,15 +721,16 @@ export function PassengerBookingsPanel({
                     </div>
                   </div>
                   <div className="flex flex-col items-start gap-1 tabular-nums sm:items-end">
-                    <span className="font-display text-lg font-extrabold text-[#0B1426]">
+                    <span className="font-display text-lg font-extrabold text-[#0F172A]">
                       {formatPaiseToInr(fb.totalFarePaise)}
                     </span>
-                    <Badge variant="emerald" className="font-bold">
+                    <Badge variant="emerald" className="font-semibold">
                       Save {formatPaiseToInr(fb.savingsPaise)} ({fb.savingsPercent}%)
                     </Badge>
-                    <Badge variant="outline" className="text-[10px]">
-                      Pay After Ride • {prefMethod === "CASH" ? "Cash" : "UPI"}
-                    </Badge>
+                    <span className="text-[11px] font-medium text-[#64748B]">
+                      {isDroppedOff ? "Pay now" : "Pay after drop-off"} ·{" "}
+                      {prefMethod === "CASH" ? "Cash" : "UPI"}
+                    </span>
                   </div>
                 </div>
 
@@ -1065,54 +1078,38 @@ export function PassengerBookingsPanel({
                   </div>
                 )}
 
-                {/* Inline Two-Step Cancel Confirmation */}
-                {perms.canCancel && isConfirmingCancel && (
-                  <div className="space-y-2 rounded-xl border border-rose-200 bg-rose-50 p-3 text-rose-900">
-                    <p className="font-semibold">
-                      Confirm cancellation for {ref}?
-                    </p>
-                    <p className="text-[11px] leading-relaxed">
-                      {payInfo.hasCapturedPayment
-                        ? booking.status === "DRIVER_ASSIGNED" || booking.status === "PICKUP"
-                          ? "A 10% pickup-stage cancellation fee may apply to your payment. Your net eligible refund will be processed automatically."
-                          : "Your captured payment is eligible for a 100% refund upon cancellation."
-                        : "No payment has been charged for this booking, so no refund is required."}{" "}
-                      Other passengers will not be silently charged more.
-                    </p>
-                    <div className="flex flex-wrap gap-2">
-                      <Button
-                        size="sm"
-                        variant="destructive"
-                        disabled={busyId === booking.id}
-                        onClick={() =>
-                          payInfo.hasCapturedPayment
-                            ? void cancelWithRefund(booking)
-                            : void runBookingAction(
-                                booking.id,
-                                `/passenger/bookings/${encodeURIComponent(booking.id)}/cancel`,
-                                { method: "POST" },
-                                `Booking ${ref} cancelled. No payment was charged, so no refund is applicable.`,
-                                "cancelled",
-                              )
-                        }
-                      >
-                        {busyId === booking.id
-                          ? "Cancelling..."
-                          : payInfo.hasCapturedPayment
-                            ? "Yes, Cancel & Initiate Refund"
-                            : "Yes, Cancel Booking"}
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        disabled={busyId === booking.id}
-                        onClick={() => setConfirmCancelId(null)}
-                      >
-                        Keep Booking
-                      </Button>
-                    </div>
-                  </div>
-                )}
+                {/* Accessible Modal Confirmation for Cancellation */}
+                <ConfirmDialog
+                  open={perms.canCancel && isConfirmingCancel}
+                  title={`Cancel booking ${ref}?`}
+                  description={
+                    payInfo.hasCapturedPayment
+                      ? booking.status === "DRIVER_ASSIGNED" || booking.status === "PICKUP"
+                        ? "A 10% pickup-stage cancellation fee may apply to your payment. Your net eligible refund will be processed automatically. Other passengers will not be silently charged more."
+                        : "Your captured payment is eligible for a 100% refund upon cancellation. Other passengers will not be silently charged more."
+                      : "No payment has been charged for this booking, so no refund is required. Other passengers will not be silently charged more."
+                  }
+                  confirmLabel={
+                    payInfo.hasCapturedPayment
+                      ? "Cancel & Initiate Refund"
+                      : "Confirm Cancellation"
+                  }
+                  cancelLabel="Keep Booking"
+                  destructive
+                  busy={busyId === booking.id}
+                  onCancel={() => setConfirmCancelId(null)}
+                  onConfirm={() =>
+                    payInfo.hasCapturedPayment
+                      ? void cancelWithRefund(booking)
+                      : void runBookingAction(
+                          booking.id,
+                          `/passenger/bookings/${encodeURIComponent(booking.id)}/cancel`,
+                          { method: "POST" },
+                          `Booking ${ref} cancelled. No payment was charged, so no refund is applicable.`,
+                          "cancelled",
+                        )
+                  }
+                />
 
                 {/* Collapsible Secondary Fare & Route Details */}
                 <details className="group rounded-xl border border-slate-200 bg-slate-50/60">

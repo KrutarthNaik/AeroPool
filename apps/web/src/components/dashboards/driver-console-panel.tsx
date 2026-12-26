@@ -14,12 +14,13 @@ import {
   CheckCircle2,
   MapPin,
   Navigation,
+  PhoneCall,
   Power,
   RefreshCw,
   ShieldCheck,
   Wallet,
 } from "lucide-react";
-import { useState, type FormEvent } from "react";
+import { useState, type FormEvent, type ReactNode } from "react";
 import {
   MetricTile,
   RouteTimeline,
@@ -52,15 +53,20 @@ function formatIst(iso: string | null): string {
   });
 }
 
+type DriverTab = "drive" | "earnings" | "vehicle" | "safety";
+
 export function DriverConsolePanel({
   initialConsole,
   initialVehicleMakeModel,
+  docsSlot,
 }: {
   initialConsole: DriverDispatchConsoleDto;
   initialVehicleMakeModel: string;
+  docsSlot?: ReactNode;
 }) {
   const { getToken } = useSupabaseAuth();
   const [state, setState] = useState<DriverDispatchConsoleDto>(initialConsole);
+  const [activeTab, setActiveTab] = useState<DriverTab>("drive");
 
   // Vehicle profile form
   const [partnerOperatorName, setPartnerOperatorName] = useState(
@@ -168,20 +174,82 @@ export function DriverConsolePanel({
   const offer = state.currentOffer;
   const active = state.activeAssignment;
 
+  const driverTabs: Array<{
+    id: DriverTab;
+    label: string;
+    icon: typeof Navigation;
+    alert?: boolean;
+  }> = [
+    { id: "drive", label: "Drive", icon: Navigation, alert: Boolean(offer || active) },
+    {
+      id: "earnings",
+      label: "Earnings & Ledger",
+      icon: Wallet,
+      alert: state.earnings.unpaidPassengerCount > 0,
+    },
+    { id: "vehicle", label: "Vehicle & Docs", icon: CarFront, alert: !state.compliant },
+    { id: "safety", label: "Safety", icon: ShieldCheck },
+  ];
+
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
+      {/* Mobile-first Driver 4-Tab Bar */}
+      <nav
+        role="tablist"
+        aria-label="Driver console sections"
+        className="sticky top-14 z-20 flex items-center gap-1 overflow-x-auto rounded-xl border border-slate-200 bg-white p-1.5 shadow-aero"
+      >
+        {driverTabs.map(({ id, label, icon: Icon, alert }) => {
+          const selected = activeTab === id;
+          return (
+            <button
+              key={id}
+              type="button"
+              role="tab"
+              aria-selected={selected}
+              onClick={() => setActiveTab(id)}
+              className={`inline-flex min-h-[42px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors ${
+                selected
+                  ? "bg-[#0B1426] text-white"
+                  : "text-[#475569] hover:bg-slate-100 hover:text-[#0F172A]"
+              }`}
+            >
+              <Icon className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>{label}</span>
+              {alert && (
+                <span
+                  className={`h-2 w-2 rounded-full ${
+                    selected ? "bg-teal-300" : "bg-[#0D9488]"
+                  }`}
+                  aria-label="Attention needed"
+                />
+              )}
+            </button>
+          );
+        })}
+        <a
+          href="tel:112"
+          className="ml-auto inline-flex min-h-[38px] shrink-0 items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-3 py-1.5 text-xs font-semibold text-[#B91C1C] hover:bg-red-100"
+        >
+          <PhoneCall className="h-3.5 w-3.5" aria-hidden="true" />
+          112
+        </a>
+      </nav>
+
       {error && <StateBanner kind="error" message={error} />}
       {notice && <StateBanner kind="success" message={notice} />}
 
-      <AeroShieldSettingsPanel />
+      {activeTab === "safety" && <AeroShieldSettingsPanel />}
 
+      {activeTab === "earnings" && (
+        <div className="space-y-4">
       {/* Earnings & Commission Ledger Summary */}
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <MetricTile
           label="Daily Earned (IST)"
           value={formatPaiseToInr(state.earnings.dailyEarnedPaise)}
           sublabel={`Month: ${formatPaiseToInr(state.earnings.monthlyEarnedPaise)}`}
-          icon={<Wallet className="h-4 w-4 text-[#00BFA6]" aria-hidden="true" />}
+          icon={<Wallet className="h-4 w-4 text-teal-300" aria-hidden="true" />}
           tone="navy"
         />
         <MetricTile
@@ -210,7 +278,11 @@ export function DriverConsolePanel({
           message={`Outstanding passenger balance: ${formatPaiseToInr(state.earnings.unpaidPassengerBalancePaise)}. Confirm cash receipt below only after collecting the exact locked fare.`}
         />
       )}
+        </div>
+      )}
 
+      {activeTab === "drive" && (
+        <div className="space-y-4">
       {/* Availability & Compliance */}
       <Card className="overflow-hidden border-slate-200/90 shadow-aero">
         <CardHeader className="border-b border-slate-100 bg-slate-50/70">
@@ -648,6 +720,12 @@ export function DriverConsolePanel({
       )}
 
       {/* Partner Operator Vehicle Profile */}
+        </div>
+      )}
+
+      {activeTab === "vehicle" && (
+        <div className="space-y-4">
+          {docsSlot}
       <Card className="overflow-hidden border-slate-200/90 shadow-aero">
         <CardHeader className="border-b border-slate-100 bg-slate-50/70">
           <CardTitle className="text-[#0B1426]">Partner Operator & Vehicle Capacity</CardTitle>
@@ -719,6 +797,8 @@ export function DriverConsolePanel({
           </form>
         </CardContent>
       </Card>
+        </div>
+      )}
 
       {disputeTarget && (
         <Card className="border-amber-300 bg-amber-50">
@@ -758,6 +838,8 @@ export function DriverConsolePanel({
         </Card>
       )}
 
+      {activeTab === "earnings" && (
+        <div className="space-y-4">
       {/* Settlement & Commission Ledger */}
       <Card className="overflow-hidden border-slate-200/90 shadow-aero">
         <CardHeader className="border-b border-slate-100 bg-slate-50/70">
@@ -915,6 +997,8 @@ export function DriverConsolePanel({
           )}
         </CardContent>
       </Card>
+        </div>
+      )}
     </div>
   );
 }

@@ -11,18 +11,18 @@ async function NavbarAuthControls() {
   const user = session.user;
 
   return (
-    <nav aria-label="Primary navigation" className="flex flex-wrap items-center gap-2 text-sm">
+    <nav aria-label="Primary navigation" className="flex items-center gap-1.5 text-sm sm:gap-2">
       {!session.isSignedIn ? (
         <>
           <Link
             href="/sign-in"
-            className="inline-flex min-h-[38px] items-center rounded-lg px-3.5 py-1.5 font-medium text-slate-200 transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#38BDF8]"
+            className="inline-flex min-h-[36px] items-center rounded-lg px-2.5 py-1.5 text-xs font-medium text-slate-200 transition-colors hover:bg-white/10 hover:text-white sm:px-3.5 sm:text-sm"
           >
             Sign In
           </Link>
           <Link
             href="/sign-up"
-            className="inline-flex min-h-[38px] items-center rounded-lg bg-[#00BFA6] px-4 py-1.5 font-semibold text-[#0B1426] shadow-sm transition-colors hover:bg-[#00A892] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#38BDF8]"
+            className="inline-flex min-h-[36px] items-center rounded-lg bg-[#0D9488] px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[#0F766E] sm:px-4 sm:text-sm"
           >
             Get Started
           </Link>
@@ -33,16 +33,16 @@ async function NavbarAuthControls() {
             <>
               <Link
                 href={getDashboardPathForRole(user.role)}
-                className="inline-flex min-h-[38px] items-center rounded-lg px-3.5 py-1.5 font-medium text-slate-100 transition-colors hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#38BDF8]"
+                className="inline-flex min-h-[36px] items-center rounded-lg px-2.5 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-white/10 sm:px-3 sm:text-sm"
               >
                 Dashboard
               </Link>
-              <span className="hidden rounded-full border border-[#38BDF8]/35 bg-[#38BDF8]/15 px-2.5 py-0.5 text-[11px] font-semibold tracking-wide text-[#38BDF8] sm:inline-flex">
+              <span className="hidden rounded-full bg-white/10 px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-teal-300 sm:inline-flex">
                 {user.role}
               </span>
               {(user.email ?? session.authEmail) && (
                 <span
-                  className="hidden max-w-[180px] truncate text-xs text-slate-300 md:inline"
+                  className="hidden max-w-[180px] truncate text-xs text-slate-300 lg:inline"
                   title={user.email ?? session.authEmail ?? undefined}
                 >
                   {user.email ?? session.authEmail}
@@ -52,24 +52,24 @@ async function NavbarAuthControls() {
           ) : (
             <Link
               href="/register"
-              className="inline-flex min-h-[38px] items-center rounded-lg bg-[#00BFA6] px-4 py-1.5 font-semibold text-[#0B1426] transition-colors hover:bg-[#00A892] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#38BDF8]"
+              className="inline-flex min-h-[36px] items-center rounded-lg bg-[#0D9488] px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[#0F766E]"
             >
-              {session.needsAccountRelink ? "Relink Account" : "Complete Profile"}
+              {session.needsAccountRelink ? "Relink" : "Complete Profile"}
             </Link>
           )}
           <AccountSwitchButton
             redirectUrl="/sign-in"
-            label="Switch Account"
+            label="Switch"
             variant="ghost"
             size="sm"
-            className="text-slate-200 hover:bg-white/10 hover:text-white"
+            className="px-2 text-xs text-slate-200 hover:bg-white/10 hover:text-white sm:px-3"
           />
           <AccountSwitchButton
             redirectUrl="/"
             label="Sign Out"
             variant="ghost"
             size="sm"
-            className="text-slate-300 hover:bg-white/10 hover:text-white"
+            className="px-2 text-xs text-slate-300 hover:bg-white/10 hover:text-white sm:px-3"
           />
         </>
       )}
@@ -79,25 +79,24 @@ async function NavbarAuthControls() {
 
 export function Navbar() {
   return (
-    <header className="sticky top-0 z-40 border-b border-white/10 bg-[#0B1426]/95 text-white backdrop-blur-md">
-      <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6 lg:px-8">
-        <div className="flex items-center gap-3">
+    <header className="sticky top-0 z-40 border-b border-white/10 bg-[#0B1426] text-white">
+      <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-2 px-4 sm:px-6 lg:px-8">
+        <div className="flex items-center gap-2.5 shrink-0">
           <Link
             href="/"
-            className="flex items-center gap-2.5 rounded-lg font-display text-lg font-extrabold tracking-tight text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#38BDF8]"
+            className="flex items-center gap-2 rounded-lg font-display text-base font-extrabold tracking-tight text-white sm:text-lg"
           >
-            <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-gradient-to-br from-[#00BFA6] to-[#38BDF8] text-[#0B1426] shadow-sm">
-              <Plane className="h-4 w-4 -rotate-45" aria-hidden="true" />
+            <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-[#0D9488] text-white">
+              <Plane className="h-3.5 w-3.5 -rotate-45" aria-hidden="true" />
             </span>
             <span>AeroPool</span>
           </Link>
-          <span className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/5 px-2.5 py-0.5 text-[11px] font-semibold text-[#38BDF8]">
-            <span className="h-1.5 w-1.5 rounded-full bg-[#00BFA6]" aria-hidden="true" />
+          <span className="hidden items-center gap-1 rounded-full bg-white/10 px-2 py-0.5 text-[10px] font-semibold tracking-wide text-slate-200 sm:inline-flex">
             {webEnv.defaultAirportCode}
           </span>
         </div>
 
-        <Suspense fallback={<div className="h-9 w-36 rounded-lg bg-white/5" />}>
+        <Suspense fallback={<div className="h-8 w-28 rounded-lg bg-white/5" />}>
           <NavbarAuthControls />
         </Suspense>
       </div>

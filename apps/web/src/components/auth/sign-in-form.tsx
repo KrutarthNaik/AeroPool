@@ -137,7 +137,7 @@ export function SignInForm({
               </label>
               <Link
                 href="/forgot-password"
-                className="text-xs font-medium text-[#00897B] hover:text-[#00695C] hover:underline"
+                className="text-xs font-medium text-[#0F766E] hover:underline"
               >
                 Forgot password?
               </Link>
@@ -162,7 +162,7 @@ export function SignInForm({
           New to AeroPool?{" "}
           <Link
             href={safeNext ? `/sign-up?next=${encodeURIComponent(safeNext)}` : "/sign-up"}
-            className="font-semibold text-[#00897B] hover:underline"
+            className="font-semibold text-[#0F766E] hover:underline"
           >
             Create an account
           </Link>

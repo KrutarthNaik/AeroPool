@@ -65,18 +65,20 @@ export function AdminAeroShieldPanel() {
 
   return (
     <Card className="border-slate-200/90 shadow-aero">
-      <CardHeader className="border-b border-slate-100 bg-[#0B1426] text-white">
+      <CardHeader className="border-b border-slate-100 bg-[#F0FDFA]/70">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <CardTitle className="flex items-center gap-2 text-white">
-            <ShieldCheck className="h-5 w-5 text-[#00BFA6]" aria-hidden="true" />
+          <CardTitle className="flex items-center gap-2 text-[#0F172A]">
+            <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#0D9488] text-white">
+              <ShieldCheck className="h-4 w-4" aria-hidden="true" />
+            </span>
             AeroShield Safety Control Center
           </CardTitle>
-          <Button size="sm" variant="outline" className="border-white/20 bg-white/10 text-white" onClick={() => void loadCenter()}>
+          <Button size="sm" variant="outline" onClick={() => void loadCenter()}>
             <RefreshCw className="mr-1 h-3.5 w-3.5" aria-hidden="true" />
             Refresh
           </Button>
         </div>
-        <CardDescription className="text-slate-300">
+        <CardDescription className="text-[#475569]">
           Priority incident queues, escalation history, stale GPS / overdue check-in monitoring,
           human-reviewed eligibility, companion verification, safety refunds, and appeals.
         </CardDescription>

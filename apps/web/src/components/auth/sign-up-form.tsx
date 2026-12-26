@@ -207,7 +207,7 @@ export function SignUpForm({
           Already have an account?{" "}
           <Link
             href={safeNext ? `/sign-in?next=${encodeURIComponent(safeNext)}` : "/sign-in"}
-            className="font-semibold text-[#00897B] hover:underline"
+            className="font-semibold text-[#0F766E] hover:underline"
           >
             Sign in
           </Link>

@@ -296,8 +296,8 @@ async function main(): Promise<void> {
             data: {
               adminUserId: input.reviewerAdminUserId,
               action: "PROD_TEST_PASSENGER_APPROVED",
-              targetType: "PassengerProfile",
-              targetId: profile.id,
+              entityType: "PassengerProfile",
+              entityId: profile.id,
               reason: "Explicit --approve-test-profiles operator provisioning",
             },
           });
@@ -425,8 +425,8 @@ async function main(): Promise<void> {
             data: {
               adminUserId: input.reviewerAdminUserId,
               action: "PROD_TEST_DRIVER_APPROVED",
-              targetType: "DriverProfile",
-              targetId: profile.id,
+              entityType: "DriverProfile",
+              entityId: profile.id,
               reason: "Explicit --approve-test-profiles operator provisioning",
             },
           });

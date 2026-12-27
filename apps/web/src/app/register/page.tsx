@@ -23,7 +23,7 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { apiFetch } from "@/lib/api-client";
+import { ApiClientError, apiFetch } from "@/lib/api-client";
 import { getDashboardPathForRole } from "@/lib/route-guard";
 
 type RegisterRole = "PASSENGER" | "DRIVER";
@@ -41,6 +41,10 @@ function RegisterPageContent() {
   const [existingMismatch, setExistingMismatch] = useState<{
     role: "PASSENGER" | "DRIVER" | "ADMIN";
     email: string | null;
+  } | null>(null);
+  const [blockedAccount, setBlockedAccount] = useState<{
+    code: string;
+    message: string;
   } | null>(null);
 
   const [fullName, setFullName] = useState("");
@@ -109,11 +113,18 @@ function RegisterPageContent() {
         }
       } catch (err) {
         if (active) {
-          setError(
-            err instanceof Error
-              ? err.message
-              : "Unable to verify onboarding status with the backend API.",
-          );
+          if (err instanceof ApiClientError && (err.code === "DEV_TEST_ACCOUNT_FORBIDDEN" || err.status === 403)) {
+            setBlockedAccount({
+              code: err.code || "ACCOUNT_RESTRICTED",
+              message: err.message,
+            });
+          } else {
+            setError(
+              err instanceof Error
+                ? err.message
+                : "Unable to verify onboarding status with the backend API.",
+            );
+          }
         }
       } finally {
         if (active) setCheckingExisting(false);
@@ -248,6 +259,50 @@ function RegisterPageContent() {
             <AccountSwitchButton
               redirectUrl="/sign-in"
               label="Sign Out & Use Another Account"
+              variant="outline"
+              className="w-full"
+            />
+          </CardContent>
+        </Card>
+      </main>
+    );
+  }
+
+  if (blockedAccount) {
+    const isDevBlocked = blockedAccount.code === "DEV_TEST_ACCOUNT_FORBIDDEN";
+    return (
+      <main className="mx-auto max-w-md px-4 py-12">
+        <Card className="border-slate-200 bg-white shadow-aero-md">
+          <CardHeader className="space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <CardTitle>
+                {isDevBlocked ? "Development Test Account Blocked" : "Account Access Restricted"}
+              </CardTitle>
+              <Badge variant="danger">
+                {isDevBlocked ? "BLOCKED IN PRODUCTION" : "ACCOUNT RESTRICTED"}
+              </Badge>
+            </div>
+            <CardDescription>{blockedAccount.message}</CardDescription>
+          </CardHeader>
+          <CardContent className="flex flex-col gap-2.5">
+            <StateBanner
+              kind="error"
+              message={
+                isDevBlocked
+                  ? "Onboarding is disabled for @example.com and @aeropool.local test emails in production. Sign out and sign in with an authorized real email address."
+                  : "Onboarding is unavailable while this account is restricted."
+              }
+            />
+            <AccountSwitchButton
+              redirectUrl="/sign-in"
+              label="Sign Out & Switch Account"
+              variant="teal"
+              size="lg"
+              className="w-full"
+            />
+            <AccountSwitchButton
+              redirectUrl="/"
+              label="Sign Out"
               variant="outline"
               className="w-full"
             />

@@ -1,11 +1,11 @@
-import { CheckCircle2, PlaneLanding, ShieldCheck } from "lucide-react";
+import { AlertCircle, CheckCircle2, PlaneLanding, ShieldCheck } from "lucide-react";
 import Link from "next/link";
 import { Suspense } from "react";
 import { AccountSwitchButton } from "@/components/auth/account-switch-button";
 import { SignUpForm } from "@/components/auth/sign-up-form";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { getDashboardPathForRole, sanitizeInternalRedirect } from "@/lib/route-guard";
+import { getActiveSessionPresentation, sanitizeInternalRedirect } from "@/lib/route-guard";
 import { getServerSession } from "@/lib/server-auth";
 
 export const dynamic = "force-dynamic";
@@ -20,8 +20,14 @@ async function SignUpCardContent({
   const session = await getServerSession();
 
   if (session.isSignedIn) {
-    const activeRole = session.user?.role ?? null;
-    const dashboardHref = activeRole ? getDashboardPathForRole(activeRole) : "/register";
+    const presentation = getActiveSessionPresentation({
+      statusCode: session.statusCode,
+      errorCode: session.errorCode,
+      userRole: session.user?.role ?? null,
+      needsRegistration: session.needsRegistration,
+      needsAccountRelink: session.needsAccountRelink,
+      mode: "sign-up",
+    });
     const switchTarget = safeNext
       ? `/sign-up?next=${encodeURIComponent(safeNext)}`
       : "/sign-up";
@@ -30,30 +36,35 @@ async function SignUpCardContent({
       <Card className="w-full max-w-md border-slate-200 bg-white shadow-aero-md">
         <CardHeader className="space-y-2">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <CardTitle>Active Session Detected</CardTitle>
-            <Badge variant={activeRole ? "sky" : "warning"}>
-              {activeRole ?? (session.needsAccountRelink ? "RELINK REQUIRED" : "ONBOARDING PENDING")}
-            </Badge>
+            <CardTitle>{presentation.title}</CardTitle>
+            <Badge variant={presentation.badgeVariant}>{presentation.badgeLabel}</Badge>
           </div>
           <CardDescription>
             You are currently signed in as{" "}
             <strong className="text-[#0B1426]">
               {session.user?.email ?? session.authEmail ?? "your active Supabase account"}
             </strong>
-            . Sign out before creating a separate Passenger or Partner Driver account.
+            . {presentation.description}
           </CardDescription>
         </CardHeader>
         <CardContent className="flex flex-col gap-2.5">
-          <Link
-            href={dashboardHref}
-            className="inline-flex min-h-[42px] items-center justify-center rounded-lg bg-[#0B1426] px-4 text-sm font-semibold text-white hover:bg-[#14233F]"
-          >
-            {activeRole
-              ? `Continue to ${activeRole} Dashboard`
-              : session.needsAccountRelink
-                ? "Relink Existing Account"
-                : "Complete Onboarding"}
-          </Link>
+          {presentation.alertMessage && (
+            <div
+              role="alert"
+              className="flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-800"
+            >
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>{presentation.alertMessage}</span>
+            </div>
+          )}
+          {presentation.primaryAction && (
+            <Link
+              href={presentation.primaryAction.href}
+              className="inline-flex min-h-[42px] items-center justify-center rounded-lg bg-[#0B1426] px-4 text-sm font-semibold text-white hover:bg-[#14233F]"
+            >
+              {presentation.primaryAction.label}
+            </Link>
+          )}
           <AccountSwitchButton
             redirectUrl={switchTarget}
             label="Sign Out & Create New Account"

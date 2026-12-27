@@ -27,6 +27,11 @@ import {
   type SeedDevAccountsDeps,
 } from "./dev-accounts-seeder.js";
 import {
+  assertValidProductionProvisioningRequest,
+  provisionProductionTestAccounts,
+  type ProvisionProdAccountsDeps,
+} from "./prod-accounts-provisioning.js";
+import {
   LiveSupabaseIdentityResolver,
   MockAuthIdentityResolver,
   type AuthIdentity,
@@ -775,5 +780,185 @@ describe("@aeropool/api Supabase authentication, RBAC, relinking & verification"
     assert.equal(supaUsers.size, 3);
     assert.equal(repo.users.size, 4);
     assert.equal(repo.users.get(realOwner.id)?.role, "ADMIN");
+  });
+
+  it("validates and idempotently provisions production accounts with real emails only", async () => {
+    const prodEnv = {
+      NODE_ENV: "production",
+      SUPABASE_URL: "https://prod-demo.supabase.co",
+      SUPABASE_SECRET_KEY: "sb_secret_prod_valid_key",
+      DATABASE_URL: "postgresql://user:pass@ep-prod.neon.tech/neondb?sslmode=require",
+    };
+    const validEmails = {
+      passengerEmail: "passenger.prod@company.in",
+      driverEmail: "driver.prod@company.in",
+      adminEmail: "admin.prod@company.in",
+    };
+
+    assert.deepEqual(
+      assertValidProductionProvisioningRequest(prodEnv, { ...validEmails, confirmProduction: true }),
+      validEmails,
+    );
+    assert.throws(
+      () => assertValidProductionProvisioningRequest(prodEnv, { ...validEmails, confirmProduction: false }),
+      /confirm-production/i,
+    );
+    assert.throws(
+      () =>
+        assertValidProductionProvisioningRequest(prodEnv, {
+          ...validEmails,
+          passengerEmail: "passenger@example.com",
+          confirmProduction: true,
+        }),
+      /DEV_TEST_ACCOUNT_FORBIDDEN|reserved domain/i,
+    );
+    assert.throws(
+      () =>
+        assertValidProductionProvisioningRequest(prodEnv, {
+          ...validEmails,
+          driverEmail: "driver@aeropool.local",
+          confirmProduction: true,
+        }),
+      /DEV_TEST_ACCOUNT_FORBIDDEN|reserved domain/i,
+    );
+    assert.throws(
+      () =>
+        assertValidProductionProvisioningRequest(prodEnv, {
+          ...validEmails,
+          driverEmail: validEmails.passengerEmail,
+          confirmProduction: true,
+        }),
+      /separate email/i,
+    );
+
+    const repo = new InMemoryAuthRepository();
+    const supaUsers = new Map<string, { id: string; email: string; fullName: string; emailVerified: boolean }>();
+    const passwords = new Map<string, string>();
+    let seq = 1;
+
+    const deps: ProvisionProdAccountsDeps = {
+      findSupabaseUserByEmail: async (email) => {
+        const u = supaUsers.get(email.toLowerCase());
+        return u ? { ...u, phone: null } : null;
+      },
+      createSupabaseUser: async (input) => {
+        const id = `40000000-0000-4000-8000-00000000000${seq++}`;
+        const rec = { id, email: input.email.toLowerCase(), fullName: input.fullName, emailVerified: true };
+        supaUsers.set(rec.email, rec);
+        passwords.set(id, input.password);
+        return { ...rec, phone: null };
+      },
+      ensureSupabaseEmailConfirmed: async (id) => {
+        for (const u of supaUsers.values()) {
+          if (u.id === id) u.emailVerified = true;
+        }
+      },
+      updateSupabaseUserPassword: async (id, pw) => {
+        passwords.set(id, pw);
+      },
+      adminProvisioning: {
+        getSupabaseUser: async (id) => {
+          const u = [...supaUsers.values()].find((x) => x.id === id)!;
+          return { ...u, phone: null };
+        },
+        findUserBySupabaseUserId: async (id) => {
+          const u = [...repo.users.values()].find((x) => x.supabaseUserId === id);
+          return u ? { id: u.id, supabaseUserId: u.supabaseUserId, clerkUserId: u.clerkUserId, email: u.email, role: u.role, isActive: u.isActive } : null;
+        },
+        findUserByEmail: async (email) => {
+          const u = [...repo.users.values()].find((x) => x.email === email.toLowerCase());
+          return u ? { id: u.id, supabaseUserId: u.supabaseUserId, clerkUserId: u.clerkUserId, email: u.email, role: u.role, isActive: u.isActive } : null;
+        },
+        createAdminUser: (input) => repo.createAdminUser(input),
+        updateUserRoleAndStatus: async (userId, data) => {
+          const u = repo.users.get(userId)!;
+          u.role = data.role;
+          u.isActive = data.isActive;
+          if (data.supabaseUserId) u.supabaseUserId = data.supabaseUserId;
+          return { id: u.id, supabaseUserId: u.supabaseUserId, clerkUserId: u.clerkUserId, email: u.email, role: u.role, isActive: u.isActive };
+        },
+      },
+      upsertPassengerAccount: async (input) => {
+        const existing = await repo.findUserBySupabaseUserId(input.supabaseUserId);
+        if (existing) {
+          return { userId: existing.id, verificationStatus: input.approveProfile ? "VERIFIED" : "PENDING" };
+        }
+        const created = await repo.createPassengerUser({
+          supabaseUserId: input.supabaseUserId,
+          email: input.email,
+          fullName: input.fullName,
+          preferredTerminal: input.preferredTerminal,
+          documentType: input.documentType,
+          documentReference: input.documentReference,
+        });
+        return { userId: created.id, verificationStatus: input.approveProfile ? "VERIFIED" : "PENDING" };
+      },
+      upsertDriverAccount: async (input) => {
+        const existing = await repo.findUserBySupabaseUserId(input.supabaseUserId);
+        if (existing) {
+          return {
+            userId: existing.id,
+            verificationStatus: input.approveProfile ? "VERIFIED" : "PENDING",
+            vehiclePlateNumber: input.vehiclePlateNumber,
+          };
+        }
+        const created = await repo.createDriverUser({
+          supabaseUserId: input.supabaseUserId,
+          email: input.email,
+          fullName: input.fullName,
+          vehicleMakeModel: input.vehicleMakeModel,
+          vehiclePlateNumber: input.vehiclePlateNumber,
+          seatCapacity: input.seatCapacity,
+          luggageCapacity: input.luggageCapacity,
+          licenseNumber: input.licenseNumber,
+          licenseExpiryDate: input.licenseExpiryDate,
+          rcNumber: input.rcNumber,
+          commercialPermitRef: input.commercialPermitRef,
+        });
+        return {
+          userId: created.id,
+          verificationStatus: input.approveProfile ? "VERIFIED" : "PENDING",
+          vehiclePlateNumber: input.vehiclePlateNumber,
+        };
+      },
+    };
+
+    // First run defaults passenger & driver verification to PENDING (never silently VERIFIED)
+    const run1 = await provisionProductionTestAccounts(deps, {
+      emails: validEmails,
+      supabaseUrl: prodEnv.SUPABASE_URL,
+    });
+    assert.equal(run1.summaries.every((s) => s.authAction === "created"), true);
+    assert.equal(run1.summaries.find((s) => s.role === "ADMIN")?.adminAction, "created");
+    assert.equal(run1.summaries.find((s) => s.role === "PASSENGER")?.verificationStatus, "PENDING");
+    assert.equal(run1.summaries.find((s) => s.role === "DRIVER")?.verificationStatus, "PENDING");
+    for (const entry of Object.values(run1.credentialsFile.accounts)) {
+      assert.ok(entry.password.length >= 22);
+    }
+
+    // Second run is idempotent and preserves passwords
+    const run2 = await provisionProductionTestAccounts(deps, {
+      emails: validEmails,
+      supabaseUrl: prodEnv.SUPABASE_URL,
+      existingCredentials: run1.credentialsFile,
+      approveTestProfiles: true,
+    });
+    assert.equal(run2.summaries.every((s) => s.authAction === "existing"), true);
+    assert.equal(run2.summaries.every((s) => s.passwordStatus === "preserved"), true);
+    assert.equal(run2.summaries.find((s) => s.role === "PASSENGER")?.verificationStatus, "VERIFIED");
+    assert.equal(run2.summaries.find((s) => s.role === "DRIVER")?.verificationStatus, "VERIFIED");
+    assert.equal(supaUsers.size, 3);
+    assert.equal(repo.users.size, 3);
+
+    // Rotation explicitly rotates passwords
+    const oldAdminPw = run2.credentialsFile.accounts[validEmails.adminEmail]!.password;
+    const run3 = await provisionProductionTestAccounts(deps, {
+      emails: validEmails,
+      supabaseUrl: prodEnv.SUPABASE_URL,
+      existingCredentials: run2.credentialsFile,
+      rotatePasswords: true,
+    });
+    assert.equal(run3.summaries.every((s) => s.passwordStatus === "rotated"), true);
+    assert.notEqual(run3.credentialsFile.accounts[validEmails.adminEmail]!.password, oldAdminPw);
   });
 });

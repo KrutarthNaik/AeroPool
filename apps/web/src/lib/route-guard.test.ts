@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
+  getActiveSessionPresentation,
   getDashboardPathForRole,
   resolvePostAuthRedirect,
   resolveRoleAccess,
@@ -192,5 +193,75 @@ describe("@aeropool/web route protection helpers", () => {
       requestedNext: "/driver",
     });
     assert.match(disabledErr, /^\/sign-in\?error_code=ACCOUNT_DISABLED&error=/);
+
+    const devBlocked = resolvePostAuthRedirect({
+      isSignedIn: true,
+      meStatusCode: 403,
+      meErrorCode: "DEV_TEST_ACCOUNT_FORBIDDEN",
+      requestedNext: "/admin",
+    });
+    assert.match(devBlocked, /^\/sign-in\?error_code=DEV_TEST_ACCOUNT_FORBIDDEN&error=/);
+  });
+
+  it("never shows ONBOARDING PENDING for blocked dev accounts, restricted accounts, or backend outages", () => {
+    const devBlockedRole = resolveRoleAccess({
+      isSignedIn: true,
+      meStatusCode: 403,
+      meErrorCode: "DEV_TEST_ACCOUNT_FORBIDDEN",
+      requiredRole: "PASSENGER",
+    });
+    assert.equal(devBlockedRole.allow, false);
+    if (!devBlockedRole.allow) {
+      assert.match(devBlockedRole.redirectTo, /error_code=DEV_TEST_ACCOUNT_FORBIDDEN/);
+    }
+
+    const devBlocked = getActiveSessionPresentation({
+      statusCode: 403,
+      errorCode: "DEV_TEST_ACCOUNT_FORBIDDEN",
+      mode: "sign-in",
+    });
+    assert.equal(devBlocked.badgeLabel, "BLOCKED IN PRODUCTION");
+    assert.equal(devBlocked.badgeVariant, "danger");
+    assert.equal(devBlocked.isBlocked, true);
+    assert.equal(devBlocked.primaryAction, null);
+    assert.ok(devBlocked.alertMessage?.includes("DEV_TEST_ACCOUNT_FORBIDDEN"));
+
+    const restricted = getActiveSessionPresentation({
+      statusCode: 403,
+      errorCode: "ACCOUNT_DISABLED",
+    });
+    assert.equal(restricted.badgeLabel, "ACCOUNT RESTRICTED");
+    assert.equal(restricted.primaryAction, null);
+
+    const backendDown = getActiveSessionPresentation({
+      statusCode: 503,
+      errorCode: "API_UNAVAILABLE",
+    });
+    assert.equal(backendDown.badgeLabel, "PROFILE UNAVAILABLE");
+    assert.equal(backendDown.primaryAction, null);
+
+    const activeDriver = getActiveSessionPresentation({
+      statusCode: 200,
+      userRole: "DRIVER",
+    });
+    assert.equal(activeDriver.badgeLabel, "DRIVER");
+    assert.deepEqual(activeDriver.primaryAction, {
+      href: "/driver",
+      label: "Continue to DRIVER Dashboard",
+    });
+
+    const relink = getActiveSessionPresentation({
+      statusCode: 200,
+      needsAccountRelink: true,
+    });
+    assert.equal(relink.badgeLabel, "RELINK REQUIRED");
+    assert.equal(relink.primaryAction?.href, "/register");
+
+    const onboarding = getActiveSessionPresentation({
+      statusCode: 200,
+      needsRegistration: true,
+    });
+    assert.equal(onboarding.badgeLabel, "ONBOARDING PENDING");
+    assert.equal(onboarding.primaryAction?.href, "/register");
   });
 });

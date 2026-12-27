@@ -16,6 +16,7 @@
     "db:seed": "tsx prisma/seed.ts",
     "admin:provision": "tsx scripts/provision-admin.ts",
     "dev:seed-accounts": "tsx scripts/seed-dev-accounts.ts",
+    "prod:provision-accounts": "tsx scripts/provision-prod-accounts.ts",
     "dev:seed-demo": "tsx scripts/seed-demo-data.ts"
   },
   "dependencies": {

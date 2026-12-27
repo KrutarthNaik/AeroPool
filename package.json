@@ -22,6 +22,7 @@
     "db:seed": "npm run db:seed -w @aeropool/api",
     "admin:provision": "npm run admin:provision -w @aeropool/api --",
     "dev:seed-accounts": "npm run dev:seed-accounts -w @aeropool/api --",
+    "prod:provision-accounts": "npm run prod:provision-accounts -w @aeropool/api --",
     "dev:seed-demo": "npm run dev:seed-demo -w @aeropool/api --"
   },
   "devDependencies": {

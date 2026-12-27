@@ -18,6 +18,7 @@ out/
 !**/.env.example
 .dev-credentials.local.json
 .prod-credentials.local.json
+backups/
 *.pem
 *.key
 *service-account*.json

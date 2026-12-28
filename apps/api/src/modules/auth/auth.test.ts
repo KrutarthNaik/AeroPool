@@ -961,4 +961,100 @@ describe("@aeropool/api Supabase authentication, RBAC, relinking & verification"
     assert.equal(run3.summaries.every((s) => s.passwordStatus === "rotated"), true);
     assert.notEqual(run3.credentialsFile.accounts[validEmails.adminEmail]!.password, oldAdminPw);
   });
+
+  it("retries transient Supabase upstream failures once and maps persistent outage to 503 AUTH_VERIFIER_UNAVAILABLE", async () => {
+    let calls = 0;
+    const flakySupabase = {
+      auth: {
+        getUser: async () => {
+          calls += 1;
+          if (calls === 1) {
+            return { data: { user: null }, error: { name: "AuthRetryableFetchError", status: 503, message: "Service Unavailable" } };
+          }
+          return {
+            data: {
+              user: {
+                id: "55555555-2222-3333-4444-555555555555",
+                email: "flaky@aeropool.in",
+                email_confirmed_at: "2026-12-28T00:00:00Z",
+                phone: "",
+                user_metadata: { full_name: "Recovered User" },
+              },
+            },
+            error: null,
+          };
+        },
+      },
+    } as unknown as SupabaseClient;
+
+    const recoveringResolver = new LiveSupabaseIdentityResolver(flakySupabase, { retryDelayMs: 0 });
+    const recovered = await recoveringResolver.resolveRequestIdentity({
+      headers: { authorization: "Bearer eyJ.valid.token" },
+    } as Request);
+    assert.equal(calls, 2);
+    assert.equal(recovered?.supabaseUserId, "55555555-2222-3333-4444-555555555555");
+
+    let outageCalls = 0;
+    const downSupabase = {
+      auth: {
+        getUser: async () => {
+          outageCalls += 1;
+          throw new TypeError("fetch failed");
+        },
+      },
+    } as unknown as SupabaseClient;
+
+    const downResolver = new LiveSupabaseIdentityResolver(downSupabase, { retryDelayMs: 0 });
+    await assert.rejects(
+      () =>
+        downResolver.resolveRequestIdentity({
+          headers: { authorization: "Bearer eyJ.valid.token" },
+        } as Request),
+      (err: unknown) =>
+        err instanceof AppError &&
+        err.statusCode === 503 &&
+        err.code === "AUTH_VERIFIER_UNAVAILABLE",
+    );
+    assert.equal(outageCalls, 2);
+  });
+
+  it("retries transient DB errors once in GET /auth/me and maps persistent P1017/P2024 to 503 DATABASE_UNAVAILABLE", async () => {
+    const { baseUrl, repo } = await startTestServer({}, true);
+    const originalFind = repo.findUserBySupabaseUserId.bind(repo);
+    let attempts = 0;
+    repo.findUserBySupabaseUserId = async (id: string) => {
+      attempts += 1;
+      if (attempts === 1) {
+        const err = new Error("Server has closed the connection.") as Error & { code?: string };
+        err.code = "P1017";
+        throw err;
+      }
+      return originalFind(id);
+    };
+
+    const recoveredRes = await fetch(`${baseUrl}/auth/me`, {
+      headers: {
+        Authorization: "Bearer live-supa:66666666-2222-3333-4444-555555555555:wake@aeropool.in:verified",
+      },
+    });
+    assert.equal(recoveredRes.status, 200);
+    assert.equal(attempts, 2);
+
+    // Persistent P2024 pool timeout -> 503 DATABASE_UNAVAILABLE
+    repo.findUserBySupabaseUserId = async () => {
+      const err = new Error("Timed out fetching a new connection from the connection pool.") as Error & {
+        code?: string;
+      };
+      err.code = "P2024";
+      throw err;
+    };
+    const poolTimeoutRes = await fetch(`${baseUrl}/auth/me`, {
+      headers: {
+        Authorization: "Bearer live-supa:77777777-2222-3333-4444-555555555555:pool@aeropool.in:verified",
+      },
+    });
+    assert.equal(poolTimeoutRes.status, 503);
+    const poolTimeoutBody = (await poolTimeoutRes.json()) as { error?: { code?: string } };
+    assert.equal(poolTimeoutBody.error?.code, "DATABASE_UNAVAILABLE");
+  });
 });

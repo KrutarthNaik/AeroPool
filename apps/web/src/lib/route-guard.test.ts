@@ -170,7 +170,7 @@ describe("@aeropool/web route protection helpers", () => {
       "/sign-in",
     );
 
-    // Distinct backend/provisioning/account errors surface error_code on /sign-in
+    // Distinct backend/database/provisioning/account errors surface error_code on /sign-in
     const backendDown = resolvePostAuthRedirect({
       isSignedIn: true,
       meStatusCode: 503,
@@ -178,6 +178,37 @@ describe("@aeropool/web route protection helpers", () => {
       requestedNext: "/passenger",
     });
     assert.match(backendDown, /^\/sign-in\?error_code=backend_unavailable&error=/);
+
+    const badGateway = resolvePostAuthRedirect({
+      isSignedIn: true,
+      meStatusCode: 502,
+      requestedNext: "/passenger",
+    });
+    assert.match(badGateway, /^\/sign-in\?error_code=backend_unavailable&error=/);
+
+    const gatewayTimeout = resolvePostAuthRedirect({
+      isSignedIn: true,
+      meStatusCode: 504,
+      meErrorCode: "API_TIMEOUT",
+      requestedNext: "/driver",
+    });
+    assert.match(gatewayTimeout, /^\/sign-in\?error_code=backend_unavailable&error=/);
+
+    const verifierDown = resolvePostAuthRedirect({
+      isSignedIn: true,
+      meStatusCode: 503,
+      meErrorCode: "AUTH_VERIFIER_UNAVAILABLE",
+      requestedNext: "/admin",
+    });
+    assert.match(verifierDown, /^\/sign-in\?error_code=backend_unavailable&error=/);
+
+    const dbOutage = resolvePostAuthRedirect({
+      isSignedIn: true,
+      meStatusCode: 503,
+      meErrorCode: "DATABASE_UNAVAILABLE",
+      requestedNext: "/passenger",
+    });
+    assert.match(dbOutage, /^\/sign-in\?error_code=database_unavailable&error=/);
 
     const provisioningErr = resolvePostAuthRedirect({
       isSignedIn: true,
@@ -215,6 +246,30 @@ describe("@aeropool/web route protection helpers", () => {
       assert.match(devBlockedRole.redirectTo, /error_code=DEV_TEST_ACCOUNT_FORBIDDEN/);
     }
 
+    const transientRole = resolveRoleAccess({
+      isSignedIn: true,
+      meStatusCode: 504,
+      meErrorCode: "API_TIMEOUT",
+      requiredRole: "DRIVER",
+    });
+    assert.equal(transientRole.allow, false);
+    if (!transientRole.allow) {
+      assert.match(transientRole.redirectTo, /next=%2Fdriver/);
+      assert.match(transientRole.redirectTo, /error_code=backend_unavailable/);
+    }
+
+    const dbOutageRole = resolveRoleAccess({
+      isSignedIn: true,
+      meStatusCode: 503,
+      meErrorCode: "DATABASE_UNAVAILABLE",
+      requiredRole: "ADMIN",
+    });
+    assert.equal(dbOutageRole.allow, false);
+    if (!dbOutageRole.allow) {
+      assert.match(dbOutageRole.redirectTo, /next=%2Fadmin/);
+      assert.match(dbOutageRole.redirectTo, /error_code=database_unavailable/);
+    }
+
     const devBlocked = getActiveSessionPresentation({
       statusCode: 403,
       errorCode: "DEV_TEST_ACCOUNT_FORBIDDEN",
@@ -223,6 +278,7 @@ describe("@aeropool/web route protection helpers", () => {
     assert.equal(devBlocked.badgeLabel, "BLOCKED IN PRODUCTION");
     assert.equal(devBlocked.badgeVariant, "danger");
     assert.equal(devBlocked.isBlocked, true);
+    assert.equal(devBlocked.canRetry, false);
     assert.equal(devBlocked.primaryAction, null);
     assert.ok(devBlocked.alertMessage?.includes("DEV_TEST_ACCOUNT_FORBIDDEN"));
 
@@ -231,20 +287,46 @@ describe("@aeropool/web route protection helpers", () => {
       errorCode: "ACCOUNT_DISABLED",
     });
     assert.equal(restricted.badgeLabel, "ACCOUNT RESTRICTED");
+    assert.equal(restricted.canRetry, false);
     assert.equal(restricted.primaryAction, null);
 
     const backendDown = getActiveSessionPresentation({
       statusCode: 503,
       errorCode: "API_UNAVAILABLE",
     });
-    assert.equal(backendDown.badgeLabel, "PROFILE UNAVAILABLE");
+    assert.equal(backendDown.badgeLabel, "BACKEND WAKING UP");
+    assert.equal(backendDown.canRetry, true);
     assert.equal(backendDown.primaryAction, null);
+
+    const dbUnavailable = getActiveSessionPresentation({
+      statusCode: 503,
+      errorCode: "DATABASE_UNAVAILABLE",
+    });
+    assert.equal(dbUnavailable.badgeLabel, "DATABASE OUTAGE");
+    assert.equal(dbUnavailable.canRetry, true);
+    assert.equal(dbUnavailable.primaryAction, null);
+
+    const dbAuthErr = getActiveSessionPresentation({
+      statusCode: 503,
+      errorCode: "DATABASE_AUTH_FAILED",
+    });
+    assert.equal(dbAuthErr.badgeLabel, "DATABASE OUTAGE");
+    assert.equal(dbAuthErr.badgeVariant, "danger");
+    assert.equal(dbAuthErr.canRetry, false);
+
+    const unexpected500 = getActiveSessionPresentation({
+      statusCode: 500,
+      errorCode: "INTERNAL_ERROR",
+    });
+    assert.equal(unexpected500.badgeLabel, "TEMPORARY ERROR");
+    assert.equal(unexpected500.canRetry, true);
 
     const activeDriver = getActiveSessionPresentation({
       statusCode: 200,
       userRole: "DRIVER",
     });
     assert.equal(activeDriver.badgeLabel, "DRIVER");
+    assert.equal(activeDriver.canRetry, false);
     assert.deepEqual(activeDriver.primaryAction, {
       href: "/driver",
       label: "Continue to DRIVER Dashboard",
@@ -255,6 +337,7 @@ describe("@aeropool/web route protection helpers", () => {
       needsAccountRelink: true,
     });
     assert.equal(relink.badgeLabel, "RELINK REQUIRED");
+    assert.equal(relink.canRetry, false);
     assert.equal(relink.primaryAction?.href, "/register");
 
     const onboarding = getActiveSessionPresentation({
@@ -262,6 +345,7 @@ describe("@aeropool/web route protection helpers", () => {
       needsRegistration: true,
     });
     assert.equal(onboarding.badgeLabel, "ONBOARDING PENDING");
+    assert.equal(onboarding.canRetry, false);
     assert.equal(onboarding.primaryAction?.href, "/register");
   });
 });

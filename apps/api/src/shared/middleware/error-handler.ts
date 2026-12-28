@@ -23,7 +23,10 @@ function mapPrismaError(err: unknown): AppError | null {
     prismaErr.name === "PrismaClientInitializationError" ||
     prismaErr.code === "P1001" ||
     prismaErr.code === "P1002" ||
-    prismaErr.code === "P1003"
+    prismaErr.code === "P1003" ||
+    prismaErr.code === "P1008" ||
+    prismaErr.code === "P1017" ||
+    prismaErr.code === "P2024"
   ) {
     return new AppError(
       "Database service is unavailable. Verify PostgreSQL is running and DATABASE_URL is configured.",

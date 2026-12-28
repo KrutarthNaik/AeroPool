@@ -29,6 +29,38 @@ function timingSafeSecretEquals(provided: string | undefined, expected: string |
   return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
+const TRANSIENT_DB_ERROR_CODES = new Set(["P1001", "P1002", "P1008", "P1017", "P2024"]);
+
+function isTransientDbError(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const err = error as { name?: string; code?: string };
+  return (
+    err.name === "PrismaClientInitializationError" ||
+    (typeof err.code === "string" && TRANSIENT_DB_ERROR_CODES.has(err.code))
+  );
+}
+
+async function resolveProfileWithTransientRetry(
+  repository: AuthRepository,
+  identity: AuthIdentity,
+) {
+  try {
+    return await resolveUserOrRelinkCandidate(repository, identity);
+  } catch (error) {
+    if (!isTransientDbError(error)) {
+      throw error;
+    }
+    const errObj = error as { name?: string; code?: string };
+    console.warn("[auth] Transient database error during /auth/me; retrying once", {
+      event: "auth_me_db_retry",
+      errorName: errObj.name ?? "UnknownError",
+      errorCode: errObj.code ?? null,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    return resolveUserOrRelinkCandidate(repository, identity);
+  }
+}
+
 export function createAuthRouter(
   repository: AuthRepository,
   resolver: AuthIdentityResolver,
@@ -111,7 +143,7 @@ export function createAuthRouter(
     try {
       res.setHeader("Cache-Control", "no-store, private");
       const identity = req.authIdentity!;
-      const resolved = await resolveUserOrRelinkCandidate(repository, identity);
+      const resolved = await resolveProfileWithTransientRetry(repository, identity);
       let user = resolved.user;
       const relinkCandidate = resolved.relinkCandidate;
 

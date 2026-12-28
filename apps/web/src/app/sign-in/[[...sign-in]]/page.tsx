@@ -2,6 +2,7 @@ import { AlertCircle, CheckCircle2, PlaneLanding, ShieldCheck } from "lucide-rea
 import Link from "next/link";
 import { Suspense } from "react";
 import { AccountSwitchButton } from "@/components/auth/account-switch-button";
+import { RetryProfileButton } from "@/components/auth/retry-profile-button";
 import { SignInForm } from "@/components/auth/sign-in-form";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -59,6 +60,9 @@ async function SignInCardContent({
               <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
               <span>{alertText}</span>
             </div>
+          )}
+          {presentation.canRetry && (
+            <RetryProfileButton retryHref={postAuthUrl} className="w-full" />
           )}
           {presentation.primaryAction && (
             <Link
